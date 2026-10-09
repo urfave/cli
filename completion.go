@@ -60,13 +60,6 @@ func (cmd *Command) setupCompletion() {
 	cmd.appendCommand(completionCommand)
 	if configure != nil {
 		configure(completionCommand)
-		if !completionCommand.Hidden {
-			for _, subCmd := range completionCommand.Commands {
-				if subCmd.isCompletionCommand {
-					subCmd.Hidden = false
-				}
-			}
-		}
 	}
 }
 
@@ -85,7 +78,6 @@ func buildCompletionCommand(appName, name string) *Command {
 		},
 	}
 	for _, subCmd := range cmd.Commands {
-		subCmd.Hidden = true
 		subCmd.parent = cmd
 	}
 	return cmd

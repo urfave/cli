@@ -681,8 +681,10 @@ func TestCommand_Hidden_Recursive(t *testing.T) {
 		assert.Equal(t, []*Command{visibleSibling}, root.VisibleCommands())
 		assert.Empty(t, hiddenParent.VisibleCommands())
 		assert.Empty(t, hiddenParent.VisibleCategories())
-		assert.True(t, child.Hidden)
-		assert.True(t, grandchild.Hidden)
+		assert.False(t, child.Hidden)
+		assert.False(t, grandchild.Hidden)
+		assert.True(t, child.isHidden())
+		assert.True(t, grandchild.isHidden())
 	})
 
 	t.Run("Walk propagates hidden to descendants", func(t *testing.T) {

@@ -269,3 +269,26 @@ func TestCompletionCommand_HiddenSubcommandsOmitted(t *testing.T) {
 		}
 	})
 }
+
+func TestCompletion_DynamicHiddenInheritance(t *testing.T) {
+	compCmd := buildCompletionCommand("myapp", completionCommandName)
+	assert.True(t, compCmd.Hidden)
+	assert.True(t, compCmd.isHidden())
+
+	// Subcommands are visible by default, but isHidden() inherits true from parent
+	for _, sub := range compCmd.Commands {
+		assert.False(t, sub.Hidden, "shell subcommand should not be individually hidden")
+		assert.True(t, sub.isHidden(), "shell subcommand should inherit hidden status from parent")
+	}
+	assert.Empty(t, compCmd.VisibleCommands())
+
+	// Making completion command public dynamically reveals all subcommands
+	compCmd.Hidden = false
+	assert.False(t, compCmd.isHidden())
+	for _, sub := range compCmd.Commands {
+		assert.False(t, sub.Hidden)
+		assert.False(t, sub.isHidden())
+	}
+	visible := compCmd.VisibleCommands()
+	assert.Len(t, visible, len([]string{"bash", "zsh", "fish", "pwsh"}))
+}
