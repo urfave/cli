@@ -69,10 +69,14 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	hasBeenSet bool           // whether the flag has been set, by the command line or from Sources
 	fromSource bool           // whether the current value came from Sources
 	applied    bool           // whether PreParse has succeeded
+	isGiven    bool           // whether the Validator waits for validateGiven
 	value      Value          // value representing this flag's value
 	stringer   FlagStringFunc // optional per-flag override of FlagStringer
 
 	multiValueConfig multiValueParsingConfig // how the command wants value to be parsed
+
+	// undoes every Set that the Validator has not seen; nil if there is none
+	undoGiven func()
 
 	// text of the default Value of an interface type, as of a TextFlag or
 	// GenericFlag, which parsing changes in place; nil if not saved
@@ -241,6 +245,8 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 	f.hasBeenSet = false
 	f.fromSource = false
 	f.savedDefault = nil
+	f.isGiven = false
+	f.undoGiven = nil
 
 	// Set validates every other value, including one from Sources.
 	if f.ValidateDefaults {
@@ -281,15 +287,38 @@ func (f *FlagBase[T, C, V]) validate() error {
 	return f.Validator(f.getTypedValue())
 }
 
+// deferValidator makes the next calls of Set leave the Validator to
+// validateGiven, and reports whether the flag needs that: if it has a Validator
+// and the command line can add more values.
+func (f *FlagBase[T, C, V]) deferValidator() bool {
+	f.isGiven = f.Validator != nil && f.IsMultiValueFlag()
+	return f.isGiven
+}
+
+// validateGiven runs the Validator on all the values that Set got since
+// deferValidator. If it rejects them, the flag goes back to what it was before.
+func (f *FlagBase[T, C, V]) validateGiven() error {
+	undo := f.undoGiven
+	f.isGiven, f.undoGiven = false, nil
+	if undo == nil {
+		return nil
+	}
+	err := f.validate()
+	if err != nil {
+		undo()
+	}
+	return err
+}
+
 // rollbacker is implemented by what Set changes besides the objects of the
 // caller: the values of slices and maps, and the config of a bool flag.
 type rollbacker interface {
-	// rollback returns a function that undoes the next Set.
+	// rollback returns a function that undoes every Set after it.
 	rollback() func()
 }
 
-// rollback returns a function that undoes the next Set of the value. It leaves
-// an object of the caller alone if snapshot can't restore that.
+// rollback returns a function that undoes every Set of the value after it. It
+// leaves an object of the caller alone if snapshot can't restore that.
 func (f *FlagBase[T, C, V]) rollback() func() {
 	undoSet, undoCount := func() {}, func() {}
 	if c, ok := any(&f.Config).(rollbacker); ok {
@@ -313,7 +342,8 @@ func (f *FlagBase[T, C, V]) rollback() func() {
 }
 
 // setValue parses and validates val, and records that the flag is set. If val
-// does not parse or the Validator rejects it, nothing changes.
+// does not parse or the Validator rejects it, nothing changes. After
+// deferValidator, the Validator runs later.
 func (f *FlagBase[T, C, V]) setValue(val string) error {
 	// save the text of the default before the first value changes it; on
 	// later calls GetValue returns the saved text
@@ -331,7 +361,7 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 	// The Validator gets the value after Set has stored it. A value that does
 	// not parse is not stored, so there is nothing to undo.
 	undo := func() {}
-	if f.Validator != nil {
+	if f.Validator != nil && f.undoGiven == nil {
 		undo = f.rollback()
 	}
 
@@ -360,9 +390,17 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 		}
 		return err
 	}
-	if err := f.validate(); err != nil {
-		undo()
-		return err
+	if !f.isGiven {
+		if err := f.validate(); err != nil {
+			undo()
+			return err
+		}
+	} else if f.undoGiven == nil {
+		count, hasBeenSet, fromSource := f.count, f.hasBeenSet, f.fromSource
+		f.undoGiven = func() {
+			undo()
+			f.count, f.hasBeenSet, f.fromSource = count, hasBeenSet, fromSource
+		}
 	}
 	if f.fromSource {
 		f.fromSource = false

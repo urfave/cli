@@ -170,25 +170,27 @@ type Command struct {
 	appliedFlags []Flag
 	// flags that have been set
 	setFlags map[Flag]struct{}
+	// flags of cmd and its ancestors whose Validator has not run yet
+	given []*givenFlag
 	// The parent of this command. This value will be nil for the
 	// command at the root of the graph.
 	parent *Command
 	// parsed args
 	parsedArgs Args
-	// track state of defaults
-	didSetupDefaults bool
 	// the streams inherited from the parent, to tell them from the caller's
 	inheritedReader    io.Reader
 	inheritedWriter    io.Writer
 	inheritedErrWriter io.Writer
-	// whether in shell completion mode
-	shellCompletion bool
-	// whether the last argument is the value of the flag before it
-	lastArgIsValue bool
 	// the version flag that setup added to the root command, if any
 	versionFlag Flag
 	// the help flag that setup added, if any
 	helpFlag Flag
+	// track state of defaults
+	didSetupDefaults bool
+	// whether in shell completion mode
+	shellCompletion bool
+	// whether the last argument is the value of the flag before it
+	lastArgIsValue bool
 	// whether this is a completion command
 	isCompletionCommand bool
 	// whether ShellComplete is the default that setup added
@@ -335,10 +337,66 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 	}
 	cmd.setFlags[f] = struct{}{}
 	cmd.setMultiValueParsingConfig(f)
+	cmd.deferValidator(f, fName, val)
 	if err := f.Set(fName, val); err != nil {
-		return fmt.Errorf("invalid value %q for flag -%s: %w", val, fName, err)
+		return invalidValueError(val, fName, err)
 	}
 	return nil
+}
+
+func invalidValueError(value any, flagName string, err error) error {
+	return fmt.Errorf("invalid value %q for flag -%s: %w", value, flagName, err)
+}
+
+// givenFlag is a slice or map flag on the command line. Each command in the
+// lineage can give it more values, and the Validator has to see all of them.
+type givenFlag struct {
+	flag   lateValidator
+	cmd    *Command // the last command that gave it a value
+	name   string   // the name that this command used
+	values []string
+}
+
+// lateValidator is implemented by FlagBase, and so by every type that embeds
+// one, even if that has its own Set.
+type lateValidator interface {
+	deferValidator() bool
+	validateGiven() error
+}
+
+// deferValidator leaves the Validator of f to validateGiven if it has to wait
+// for more values than val, which the command line gives f by name.
+func (cmd *Command) deferValidator(f Flag, name, val string) {
+	lv, ok := f.(lateValidator)
+	if !ok || !lv.deferValidator() {
+		return
+	}
+	i := slices.IndexFunc(cmd.given, func(g *givenFlag) bool { return g.flag == lv })
+	if i < 0 {
+		i = len(cmd.given)
+		cmd.given = append(cmd.given, &givenFlag{flag: lv})
+	}
+	g := cmd.given[i]
+	g.cmd, g.name, g.values = cmd, name, append(g.values, val)
+}
+
+// validateGiven runs the Validators that waited for the last value and takes
+// back what they reject. It returns the first error and the command to report
+// it, which is the last one that gave the flag a value.
+func (cmd *Command) validateGiven() (giver *Command, first error) {
+	for _, g := range cmd.given {
+		err := g.flag.validateGiven()
+		if err == nil || first != nil {
+			continue
+		}
+		var value any = g.values
+		if len(g.values) == 1 {
+			value = g.values[0]
+		}
+		giver, first = g.cmd, invalidValueError(value, g.name, err)
+	}
+	cmd.given = nil
+	return giver, first
 }
 
 // isBuiltin reports whether cmd is the help or completion command. They print

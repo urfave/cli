@@ -90,8 +90,8 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 	return nil
 }
 
-// rollback returns a function that undoes the next Set. Set adds to the map in
-// place, so its old content is put back there, for other references to it.
+// rollback returns a function that undoes every Set after it. Set adds to the map
+// in place, so its old content is put back there, for other references to it.
 func (i *MapBase[T, C, VC]) rollback() func() {
 	before, dict := *i, i.Value()
 	saved := maps.Clone(dict)

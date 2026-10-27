@@ -67,8 +67,9 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	return nil
 }
 
-// rollback returns a function that undoes the next Set. An append can write to
-// the spare capacity of the slice, which the caller can see through a longer one.
+// rollback returns a function that undoes every Set after it. An append can write
+// to the spare capacity of the slice, which the caller can see through a longer
+// one.
 func (i *SliceBase[T, C, VC]) rollback() func() {
 	before, list := *i, i.Value()
 	spare := list[len(list):cap(list)]

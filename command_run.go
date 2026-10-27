@@ -132,6 +132,17 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
+	runsAfter := false
+	// ctx is the variable, so that After gets its last value.
+	defer func() {
+		// An error, or a flag that asks for help, can end the run before the
+		// Validators have seen every value.
+		_, _ = cmd.validateGiven()
+		if runsAfter {
+			deferErr = cmd.runAfter(ctx, deferErr)
+		}
+	}()
+
 	p := parser{cmd: cmd, rest: args, args: []string{}}
 	cmd.initAppliedFlags()
 	if cmd.SkipFlagParsing {
@@ -146,6 +157,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return cmd.complete(ctx, &p)
 	}
 	if err != nil {
+		_, _ = cmd.validateGiven() // OnUsageError can read the flags
 		// "app --help --undefined" asks for help, so show it and no error.
 		if cmd.checkHelp() {
 			ctx = context.WithValue(ctx, helpShownKey{}, true)
@@ -163,12 +175,14 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
-	if cmd.After != nil {
-		// ctx is the variable, so that After gets its last value.
-		defer func() { deferErr = cmd.runAfter(ctx, deferErr) }()
-	}
-
 	subCmd, err := cmd.selectSubcommand(&p)
+	if subCmd == nil {
+		// No other command can give a flag one more value.
+		if giver, invalid := cmd.validateGiven(); err == nil && invalid != nil {
+			return ctx, giver.handleUsageError(ctx, invalid)
+		}
+	}
+	runsAfter = cmd.After != nil
 	if err != nil {
 		return ctx, cmd.handleExitCoder(ctx, err)
 	}
