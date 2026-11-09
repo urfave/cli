@@ -822,6 +822,10 @@ func (cmd *Command) StringMap(name string) map[string]string
     StringMap looks up the value of a local StringMapFlag, returns nil if not
     found
 
+func (c *Command) StringMapArgs(name string) map[string]string
+    StringMapArgs returns the string map value of the positional argument with
+    the given name.
+
 func (cmd *Command) StringSlice(name string) []string
     StringSlice looks up the value of a local StringSliceFlag, returns nil if
     not found

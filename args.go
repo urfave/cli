@@ -358,6 +358,11 @@ func (c *Command) StringArgs(name string) []string {
 	return arg[[]string](name, c)
 }
 
+// StringMapArgs returns the string map value of the positional argument with the given name.
+func (c *Command) StringMapArgs(name string) map[string]string {
+	return arg[map[string]string](name, c)
+}
+
 // FloatArg returns the float64 value of the positional argument with the given name.
 func (c *Command) FloatArg(name string) float64 {
 	return arg[float64](name, c)
