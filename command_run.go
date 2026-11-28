@@ -198,8 +198,8 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			}
 			return ctx, nil
 		}
-		if cmd.OnUsageError != nil {
-			err = cmd.OnUsageError(ctx, cmd, err, cmd.parent != nil)
+		if onUsageError := findOnUsageError(cmd); onUsageError != nil {
+			err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 			err = cmd.handleExitCoder(ctx, err)
 			return ctx, err
 		}
@@ -322,8 +322,8 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
 			for _, grp := range pCmd.MutuallyExclusiveFlags {
 				if err := grp.check(cmd); err != nil {
-					if cmd.OnUsageError != nil {
-						err = cmd.OnUsageError(ctx, cmd, err, cmd.parent != nil)
+					if onUsageError := findOnUsageError(cmd); onUsageError != nil {
+						err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 					} else {
 						fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
 						if cmd.parent == nil {
@@ -394,8 +394,8 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 				if _, ok := err.(*errRequiredArguments); ok {
 					return cmd.handleRequiredError(ctx, err)
 				}
-				if cmd.OnUsageError != nil {
-					err = cmd.OnUsageError(ctx, cmd, err, cmd.parent != nil)
+				if onUsageError := findOnUsageError(cmd); onUsageError != nil {
+					err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 				}
 				err = cmd.handleExitCoder(ctx, err)
 				return ctx, err
@@ -415,8 +415,8 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 func (cmd *Command) handleRequiredError(ctx context.Context, err error) (context.Context, error) {
 	cmd.isInError = true
-	if cmd.OnUsageError != nil {
-		err = cmd.OnUsageError(ctx, cmd, err, cmd.parent != nil)
+	if onUsageError := findOnUsageError(cmd); onUsageError != nil {
+		err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 	} else {
 		fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
 		if cmd.parent == nil {
@@ -461,6 +461,16 @@ func printDeprecationWarnings(cmdChain []*Command) {
 			}
 		}
 	}
+}
+
+// findOnUsageError returns the OnUsageError of cmd, or of its nearest ancestor that sets one.
+func findOnUsageError(cmd *Command) OnUsageErrorFunc {
+	for c := cmd; c != nil; c = c.parent {
+		if c.OnUsageError != nil {
+			return c.OnUsageError
+		}
+	}
+	return nil
 }
 
 func findArgValidator(cmd *Command) ArgValidatorFunc {
