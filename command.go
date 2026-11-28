@@ -76,7 +76,8 @@ type Command struct {
 	Action ActionFunc `json:"-"`
 	// Execute this function if the proper command cannot be found
 	CommandNotFound CommandNotFoundFunc `json:"-"`
-	// Execute this function if a usage error occurs.
+	// Execute this function if a usage error occurs. If the current command does
+	// not set OnUsageError, the nearest ancestor that does is used instead.
 	OnUsageError OnUsageErrorFunc `json:"-"`
 	// Execute this function when an invalid flag is accessed from the context
 	InvalidFlagAccessHandler InvalidFlagAccessFunc `json:"-"`
