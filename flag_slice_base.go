@@ -55,7 +55,9 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 
 	if s, ok := strings.CutPrefix(value, slPfx()); ok {
 		// Deserializing assumes overwrite
-		_ = json.Unmarshal([]byte(s), i.slice)
+		if err := json.Unmarshal([]byte(s), i.slice); err != nil {
+			return err
+		}
 		i.hasBeenSet = true
 		return nil
 	}
