@@ -2560,6 +2560,11 @@ func TestStringSlice_Serialized_Set(t *testing.T) {
 	require.Equal(t, sl0.String(), sl1.String(), "pre and post serialization do not match")
 }
 
+func TestSlice_Serialized_Set_InvalidJSON(t *testing.T) {
+	sl := NewStringSlice("a", "b")
+	require.Error(t, sl.Set(slPfx()+"{invalid"))
+}
+
 func TestIntSlice_Serialized_Set(t *testing.T) {
 	sl0 := NewInt64Slice(1, 2)
 	ser0 := sl0.Serialize()
@@ -2606,6 +2611,11 @@ func TestStringMap_Serialized_Set(t *testing.T) {
 	_ = m1.Set(ser0)
 
 	require.Equal(t, m0.String(), m1.String(), "pre and post serialization do not match")
+}
+
+func TestMap_Serialized_Set_InvalidJSON(t *testing.T) {
+	m := NewStringMap(map[string]string{"a": "b"})
+	require.Error(t, m.Set(slPfx()+"{invalid"))
 }
 
 func TestSliceAndMap_SerializedNull_Set(t *testing.T) {
