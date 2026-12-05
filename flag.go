@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,6 +21,31 @@ const (
 var slPfx = sync.OnceValue(func() string {
 	return fmt.Sprintf("sl:::%d:::", time.Now().UTC().UnixNano())
 })
+
+// serializedMapText renders a serialized map value (the slPfx prefix plus a
+// JSON object) as the comma-joined "k=v" text a scalar flag expects. It
+// reports false when the value is not a serialized map, so callers leave
+// other values untouched.
+func serializedMapText(val string) (string, bool) {
+	s, ok := strings.CutPrefix(val, slPfx())
+	if !ok {
+		return "", false
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		return "", false
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(m))
+	for _, k := range keys {
+		parts = append(parts, k+defaultMapFlagKeyValueSeparator+fmt.Sprintf("%+v", m[k]))
+	}
+	return strings.Join(parts, defaultSliceFlagSeparator), true
+}
 
 // GenerateShellCompletionFlag enables shell completion
 var GenerateShellCompletionFlag Flag = &BoolFlag{

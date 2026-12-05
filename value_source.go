@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 )
 
@@ -250,9 +252,22 @@ func (mvs *mapValueSource) GoString() string {
 }
 
 func (mvs *mapValueSource) Lookup() (string, bool) {
-	if v, ok := mvs.ms.Lookup(mvs.key); !ok {
+	v, ok := mvs.ms.Lookup(mvs.key)
+	if !ok {
 		return "", false
-	} else {
-		return fmt.Sprintf("%+v", v), true
 	}
+
+	// A map flag parses a serialized map without splitting it, so the value
+	// keeps its own separators (a comma or "=" inside a key or value)
+	// instead of arriving as Go's "map[a:x b:y]" formatting, which no flag
+	// can parse. This is the map half of #2516, which reported the same for
+	// lists; open #2524 fixes the list half for slices the same way.
+	rv := reflect.ValueOf(v)
+	if rv.IsValid() && rv.Kind() == reflect.Map {
+		if b, err := json.Marshal(v); err == nil {
+			return slPfx() + string(b), true
+		}
+	}
+
+	return fmt.Sprintf("%+v", v), true
 }
