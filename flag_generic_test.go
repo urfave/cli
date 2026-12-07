@@ -284,6 +284,41 @@ func TestGenericFlagDestination(t *testing.T) {
 	}
 }
 
+func TestGenericFlagAccumulatingDestination(t *testing.T) {
+	t.Setenv("GENERIC_TAGS", "from-env")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"root", []string{"root", "--tag", "from-cli", "sub"}, []string{"from-cli"}},
+		// The root applies its source before the subcommand calls Set on the same destination.
+		{"subcommand", []string{"root", "sub", "--tag", "from-cli"}, []string{"from-env", "from-cli"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tags := NewStringSlice()
+			var destination Value = tags
+			cmd := &Command{
+				Name: "root",
+				Flags: []Flag{
+					&GenericFlag{Name: "tag", Destination: &destination, Sources: EnvVars("GENERIC_TAGS")},
+				},
+				Commands: []*Command{
+					{
+						Name: "sub",
+						Action: func(_ context.Context, cmd *Command) error {
+							require.Equal(t, tc.want, cmd.Value("tag"))
+							return nil
+						},
+					},
+				},
+			}
+			require.NoError(t, cmd.Run(buildTestContext(t), tc.args))
+			require.Equal(t, tc.want, tags.Value())
+		})
+	}
+}
+
 func TestGenericFlagDestinationDefaultPrecedence(t *testing.T) {
 	original := &genericPayloadValue{text: "original"}
 	value := &genericPayloadValue{text: "default"}
