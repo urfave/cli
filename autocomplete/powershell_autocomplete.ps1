@@ -5,14 +5,26 @@ Register-ArgumentCompleter -Native -CommandName $name -ScriptBlock {
     # Like the bash and fish scripts, ask for completions of the words before
     # the cursor and pass the word being completed only when it is a flag.
     # Otherwise a fully typed subcommand is completed as if a space followed it.
+    # Quoted words are passed by their value and nothing is evaluated, so
+    # completing never runs code typed on the command line.
     $words = @($commandAst.CommandElements |
         Where-Object { $_.Extent.EndOffset -lt $cursorPosition } |
-        ForEach-Object { $_.Extent.Text })
+        ForEach-Object {
+            if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+                $_.Value
+            } else {
+                $_.Extent.Text
+            }
+        })
     if ($wordToComplete.StartsWith('-')) {
         $words += $wordToComplete
     }
-    $other = "& $($words -join ' ') --generate-shell-completion"
-    Invoke-Expression $other | ForEach-Object {
+    if ($words.Count -eq 0) {
+        return
+    }
+    $arguments = @($words | Select-Object -Skip 1) + '--generate-shell-completion'
+    & $words[0] @arguments | ForEach-Object {
         $parts = $_.Split(':', 2)
         if ($parts.Count -eq 2) {
             $completion = $parts[0].Trim()
