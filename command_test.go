@@ -1628,6 +1628,90 @@ func TestCommand_SkipFlagParsingSourceFlagAction(t *testing.T) {
 	}
 }
 
+func TestCommand_SkipFlagParsingRequiredFlags(t *testing.T) {
+	t.Run("root skips required check", func(t *testing.T) {
+		var gotArgs []string
+		cmd := &Command{
+			SkipFlagParsing: true,
+			Flags: []Flag{
+				&StringFlag{Name: "name", Required: true},
+			},
+			Action: func(_ context.Context, cmd *Command) error {
+				gotArgs = cmd.Args().Slice()
+				return nil
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--name", "x"}))
+		assert.Equal(t, []string{"--name", "x"}, gotArgs)
+	})
+
+	t.Run("subcommand skips own required check while parent still enforces its own", func(t *testing.T) {
+		var gotArgs []string
+		newCmd := func() *Command {
+			return &Command{
+				ErrWriter: io.Discard,
+				Writer:    io.Discard,
+				Flags: []Flag{
+					&StringFlag{Name: "root-req", Required: true},
+				},
+				Commands: []*Command{
+					{
+						Name:            "sub",
+						SkipFlagParsing: true,
+						Flags: []Flag{
+							&StringFlag{Name: "sub-req", Required: true},
+						},
+						Action: func(_ context.Context, cmd *Command) error {
+							gotArgs = cmd.Args().Slice()
+							return nil
+						},
+					},
+				},
+			}
+		}
+
+		err := newCmd().Run(buildTestContext(t), []string{"app", "sub", "--sub-req", "x"})
+		require.ErrorContains(t, err, `Required flag "root-req" not set`)
+
+		require.NoError(t, newCmd().Run(buildTestContext(t), []string{"app", "--root-req", "r", "sub", "--sub-req", "x"}))
+		assert.Equal(t, []string{"--sub-req", "x"}, gotArgs)
+	})
+}
+
+func TestCommand_SkipFlagParsingPersistentAncestorFlag(t *testing.T) {
+	var actionCalls int
+	var subNumFlags int
+	var gotPersist string
+	cmd := &Command{
+		Flags: []Flag{
+			&StringFlag{
+				Name: "persist",
+				Action: func(_ context.Context, _ *Command, _ string) error {
+					actionCalls++
+					return nil
+				},
+			},
+		},
+		Commands: []*Command{
+			{
+				Name:            "sub",
+				SkipFlagParsing: true,
+				Action: func(_ context.Context, cmd *Command) error {
+					subNumFlags = cmd.NumFlags()
+					gotPersist = cmd.String("persist")
+					return nil
+				},
+			},
+		},
+	}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--persist", "v", "sub", "--raw"}))
+	assert.Equal(t, 1, actionCalls)
+	assert.Equal(t, 1, subNumFlags)
+	assert.Equal(t, "v", gotPersist)
+}
+
 func TestCommand_VisibleCommands(t *testing.T) {
 	cmd := &Command{
 		Commands: []*Command{

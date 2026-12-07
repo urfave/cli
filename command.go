@@ -511,6 +511,10 @@ func (cmd *Command) checkAllRequiredFlags() requiredFlagsErr {
 }
 
 func (cmd *Command) checkRequiredFlags() requiredFlagsErr {
+	if cmd.SkipFlagParsing {
+		return nil
+	}
+
 	tracef("checking for required flags (cmd=%[1]q)", cmd.Name)
 
 	missingFlags := []string{}

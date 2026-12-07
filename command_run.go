@@ -168,8 +168,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 	if cmd.SkipFlagParsing {
 		tracef("skipping flag parsing (cmd=%[1]q)", cmd.Name)
-		clear(cmd.setFlags)
-		cmd.appliedFlags = cmd.allFlags()
+		cmd.initAppliedFlags()
 		cmd.parsedArgs = args
 	} else {
 		cmd.parsedArgs, err = cmd.parseFlags(args)
