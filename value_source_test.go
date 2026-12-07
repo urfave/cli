@@ -460,6 +460,8 @@ func TestMapValueSourceListsWithMismatchedTypes(t *testing.T) {
 		"negative": []any{-1},
 		"withnil":  []any{80, nil},
 		"plain":    []string{"x", "y"},
+		"bytes":    []byte{1, 2},
+		"structs":  []any{struct{ A int }{1}},
 	})
 
 	for _, tc := range []struct {
@@ -497,6 +499,21 @@ func TestMapValueSourceListsWithMismatchedTypes(t *testing.T) {
 			name: "a list into a scalar flag never carries the prefix",
 			flag: &StringFlag{Name: "plain", Sources: NewValueSourceChain(NewMapValueSource("plain", ms))},
 			want: "x,y",
+		},
+		{
+			name: "a []byte is not a list of scalars, so it keeps Go's formatting",
+			flag: &StringFlag{Name: "bytes", Sources: NewValueSourceChain(NewMapValueSource("bytes", ms))},
+			want: "[1 2]",
+		},
+		{
+			name: "a []byte into a slice flag is not decoded either",
+			flag: &StringSliceFlag{Name: "bytes", Sources: NewValueSourceChain(NewMapValueSource("bytes", ms))},
+			want: []string{"[1 2]"},
+		},
+		{
+			name: "a slice of structs is not a list of scalars",
+			flag: &StringFlag{Name: "structs", Sources: NewValueSourceChain(NewMapValueSource("structs", ms))},
+			want: "[{A:1}]",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

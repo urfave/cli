@@ -260,10 +260,15 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// A slice flag parses a serialized list without splitting it, so the value
 	// keeps its own separators (a comma inside an element, or a custom
 	// SliceFlagSeparator) instead of arriving as Go's "[a b]" formatting.
+	// Only a list of scalars has a form a flag can decode: a []byte marshals to
+	// a string and a slice of structs to objects, and both would carry the
+	// internal prefix into a flag that cannot strip it.
 	rv := reflect.ValueOf(v)
 	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
 		if b, err := json.Marshal(v); err == nil {
-			return slPfx() + string(b), true
+			if _, err := serializedListElements(string(b)); err == nil {
+				return slPfx() + string(b), true
+			}
 		}
 	}
 
