@@ -23,17 +23,28 @@ var slPfx = sync.OnceValue(func() string {
 })
 
 // serializedMapText renders a serialized map value (the slPfx prefix plus a
-// JSON object) as the comma-joined "k=v" text a scalar flag expects. It
-// reports false when the value is not a serialized map, so callers leave
-// other values untouched.
-func serializedMapText(val string) (string, bool) {
+// JSON object) as the "k=v" text a scalar flag expects, joined with the
+// flag's configured separators (empty means the defaults). It reports
+// false when the value is not a serialized map, so callers leave other
+// values untouched. Once the prefix is recognized it is always stripped,
+// even when the payload cannot be parsed, so the internal prefix can
+// never reach a flag value or an error message.
+func serializedMapText(val, keyValueSeparator, sliceSeparator string) (string, bool) {
 	s, ok := strings.CutPrefix(val, slPfx())
 	if !ok {
 		return "", false
 	}
+	if keyValueSeparator == "" {
+		keyValueSeparator = defaultMapFlagKeyValueSeparator
+	}
+	if sliceSeparator == "" {
+		sliceSeparator = defaultSliceFlagSeparator
+	}
 	var m map[string]any
 	if err := json.Unmarshal([]byte(s), &m); err != nil {
-		return "", false
+		// Unparseable payload: hand back the payload without the prefix
+		// rather than the prefixed value.
+		return s, true
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -42,9 +53,9 @@ func serializedMapText(val string) (string, bool) {
 	slices.Sort(keys)
 	parts := make([]string, 0, len(m))
 	for _, k := range keys {
-		parts = append(parts, k+defaultMapFlagKeyValueSeparator+fmt.Sprintf("%+v", m[k]))
+		parts = append(parts, k+keyValueSeparator+fmt.Sprintf("%+v", m[k]))
 	}
-	return strings.Join(parts, defaultSliceFlagSeparator), true
+	return strings.Join(parts, sliceSeparator), true
 }
 
 // GenerateShellCompletionFlag enables shell completion

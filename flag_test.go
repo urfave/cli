@@ -831,7 +831,11 @@ func TestFlagFromFileSourceWithTrailingNewline(t *testing.T) {
 // of #2516, which reported the same for lists; open #2524 fixes the list half
 // for slices the same way. It now arrives serialized, so the entries
 // round-trip, including separators inside a value; a scalar flag gets the
-// entries comma-joined as "k=v" instead of the internal prefix.
+// entries joined as "k=v" with the flag's configured separators instead
+// of the internal prefix. Maps are normalized to map[string]any before
+// marshaling, because encoding/json v1 rejects map[any]any on older Go
+// toolchains; an unparseable serialized payload still has its prefix
+// stripped before it can reach a flag value or an error.
 func TestMapValueSourceFeedsMapFlag(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -841,6 +845,8 @@ func TestMapValueSourceFeedsMapFlag(t *testing.T) {
 	}{
 		{"map of any", map[any]any{"labels": map[any]any{"a": "x", "b": "y"}}, "labels", map[string]string{"a": "x", "b": "y"}},
 		{"map of string", map[any]any{"labels": map[string]string{"a": "x"}}, "labels", map[string]string{"a": "x"}},
+		{"map[string]any value", map[any]any{"labels": map[string]any{"a": "x"}}, "labels", map[string]string{"a": "x"}},
+		{"non-string keys", map[any]any{"labels": map[any]any{1: "x", 2: "y"}}, "labels", map[string]string{"1": "x", "2": "y"}},
 		{"empty map", map[any]any{"labels": map[any]any{}}, "labels", map[string]string{}},
 		{"nested dot key", map[any]any{"foo": map[any]any{"bar": map[string]string{"a": "x"}}}, "foo.bar", map[string]string{"a": "x"}},
 		{"value with comma and equals", map[any]any{"labels": map[any]any{"a": "x,y=z", "b": "w"}}, "labels", map[string]string{"a": "x,y=z", "b": "w"}},
@@ -877,6 +883,36 @@ func TestMapValueSourceFeedsMapFlag(t *testing.T) {
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), "sl:::")
 		}
+	})
+
+	t.Run("scalar flag uses the command's configured separators", func(t *testing.T) {
+		ms := NewMapSource("config", map[any]any{"labels": map[any]any{"a": "x", "b": "y"}})
+		cmd := &Command{
+			SliceFlagSeparator:       ";",
+			MapFlagKeyValueSeparator: ":",
+			Flags: []Flag{
+				&StringFlag{Name: "labels", Sources: NewValueSourceChain(NewMapValueSource("labels", ms))},
+			},
+		}
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"run"}))
+		assert.Equal(t, "a:x;b:y", cmd.String("labels"))
+	})
+
+	t.Run("unparseable serialized payload never leaks the internal prefix", func(t *testing.T) {
+		ms := NewMapSource("config", map[any]any{"labels": slPfx() + "{not json"})
+		cmd := &Command{Flags: []Flag{
+			&StringFlag{Name: "labels", Sources: NewValueSourceChain(NewMapValueSource("labels", ms))},
+		}}
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"run"}))
+		assert.Equal(t, "{not json", cmd.String("labels"))
+		assert.NotContains(t, cmd.String("labels"), "sl:::")
+
+		cmd = &Command{Flags: []Flag{
+			&BoolFlag{Name: "labels", Sources: NewValueSourceChain(NewMapValueSource("labels", ms))},
+		}}
+		err := cmd.Run(buildTestContext(t), []string{"run"})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "sl:::")
 	})
 }
 

@@ -166,9 +166,15 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 			val, found := source.Lookup()
 			// A map from a map value source arrives in the serialized form
 			// only a map flag can decode. A scalar flag gets the entries
-			// comma-joined as "k=v", never the internal prefix.
+			// joined as "k=v" with the flag's configured separators,
+			// never the internal prefix.
 			if kind != reflect.Slice && kind != reflect.Array && kind != reflect.Map {
-				if text, ok := serializedMapText(val); ok {
+				keyValueSeparator, sliceSeparator := "", ""
+				if f.multiValueConfig != nil {
+					keyValueSeparator = f.multiValueConfig.MapFlagKeyValueSeparator
+					sliceSeparator = f.multiValueConfig.SliceFlagSeparator
+				}
+				if text, ok := serializedMapText(val, keyValueSeparator, sliceSeparator); ok {
 					val = text
 				}
 			}
