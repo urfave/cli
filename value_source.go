@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 )
 
@@ -250,9 +252,61 @@ func (mvs *mapValueSource) GoString() string {
 }
 
 func (mvs *mapValueSource) Lookup() (string, bool) {
-	if v, ok := mvs.ms.Lookup(mvs.key); !ok {
+	v, ok := mvs.ms.Lookup(mvs.key)
+	if !ok {
 		return "", false
-	} else {
-		return fmt.Sprintf("%+v", v), true
+	}
+
+	// A map flag parses a serialized map without splitting it, so the value
+	// keeps its own separators (a comma or "=" inside a key or value)
+	// instead of arriving as Go's "map[a:x b:y]" formatting, which no flag
+	// can parse. This is the map half of #2516, which reported the same for
+	// lists; open #2524 fixes the list half for slices the same way.
+	rv := reflect.ValueOf(v)
+	if rv.IsValid() && rv.Kind() == reflect.Map {
+		// Marshal the normalized form, not the raw value: encoding/json v1
+		// rejects maps whose key type is not a string (such as map[any]any)
+		// on older Go toolchains, which made the serialized form
+		// unreachable and the fix unreproducible there.
+		if b, err := json.Marshal(normalizeMapKeys(v)); err == nil {
+			return slPfx() + string(b), true
+		}
+	}
+
+	return fmt.Sprintf("%+v", v), true
+}
+
+// normalizeMapKeys converts a map of any key type into a map[string]any
+// with the same entries, recursing into nested maps and slices, so the
+// value can always be marshaled with encoding/json. Non-string keys become
+// their fmt.Sprint form, the same rendering a map flag parses back.
+// Nil maps and slices pass through unchanged.
+func normalizeMapKeys(v any) any {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return v
+	}
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.IsNil() {
+			return v
+		}
+		m := make(map[string]any, rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			m[fmt.Sprint(iter.Key().Interface())] = normalizeMapKeys(iter.Value().Interface())
+		}
+		return m
+	case reflect.Slice, reflect.Array:
+		if rv.Kind() == reflect.Slice && rv.IsNil() {
+			return v
+		}
+		s := make([]any, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			s[i] = normalizeMapKeys(rv.Index(i).Interface())
+		}
+		return s
+	default:
+		return v
 	}
 }

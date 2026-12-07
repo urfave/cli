@@ -119,6 +119,13 @@ func (bif *BoolWithInverseFlag) PostParse() error {
 
 	if !bif.hasBeenSet {
 		if val, source, found := bif.Sources.LookupWithSource(); found {
+			// A map from a map value source arrives in the serialized form
+			// only a map flag can decode; a bool flag gets the entries
+			// joined as "k=v" with the default separators, never the
+			// internal prefix.
+			if text, ok := serializedMapText(val, "", ""); ok {
+				val = text
+			}
 			val = cmp.Or(strings.TrimSpace(val), "false")
 			if err := bif.Set(bif.Name, val); err != nil {
 				return fmt.Errorf(
