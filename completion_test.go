@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -336,6 +337,75 @@ done
 	r.NoError(err)
 	r.Equal(strings.Repeat("build\n$(touch${IFS}expanded)\n", 2), string(out))
 	r.NoFileExists(filepath.Join(cmd.Dir, "expanded"))
+}
+
+func TestCompletionPowershell(t *testing.T) {
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go not found")
+	}
+	var shells []string
+	for _, name := range []string{"pwsh", "powershell"} {
+		if path, err := exec.LookPath(name); err == nil {
+			shells = append(shells, path)
+		}
+	}
+	if len(shells) == 0 {
+		t.Skip("PowerShell not found")
+	}
+
+	r := require.New(t)
+	dir := t.TempDir()
+
+	script, err := shellCompletions["pwsh"](&Command{}, "myapp")
+	r.NoError(err)
+	scriptPath := filepath.Join(dir, "myapp.ps1")
+	r.NoError(os.WriteFile(scriptPath, []byte(script), 0o644))
+
+	binDir := filepath.Join(dir, "bin")
+	exe := "myapp"
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	out, err := exec.Command(goTool, "build", "-o", filepath.Join(binDir, exe), "./testdata/pwsh-completion-app").CombinedOutput()
+	r.NoError(err, string(out))
+
+	tests := []struct{ line, completions string }{
+		{"myapp st", "status"},
+		{"myapp sync", "sync"},
+		{"myapp sync ", "args="},
+		{"myapp --n", "--name,--number"},
+		{"myapp sync 'my file' ", "args=my file"},
+		{`myapp sync "$(Set-Content ran x)" `, "args=$(Set-Content ran x)"},
+	}
+	var driver strings.Builder
+	driver.WriteString(". $args[0]\n")
+	for _, tt := range tests {
+		fmt.Fprintf(&driver, "(TabExpansion2 -inputScript '%[1]s' -cursorColumn '%[1]s'.Length).CompletionMatches.CompletionText -join ','\n",
+			strings.ReplaceAll(tt.line, "'", "''"))
+	}
+	driverPath := filepath.Join(dir, "driver.ps1")
+	r.NoError(os.WriteFile(driverPath, []byte(driver.String()), 0o644))
+
+	for _, shell := range shells {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			r := require.New(t)
+			workDir := t.TempDir()
+			cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", driverPath, scriptPath)
+			cmd.Dir = workDir
+			cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			r.NoError(err, string(out))
+
+			got := strings.Split(strings.TrimRight(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
+			r.Len(got, len(tests), string(out))
+			for i, tt := range tests {
+				assert.Equal(t, tt.completions, got[i], "completing %q", tt.line)
+			}
+			// Completing must not run code typed on the command line.
+			r.NoFileExists(filepath.Join(workDir, "ran"))
+		})
+	}
 }
 
 func TestCompletionSubcommand(t *testing.T) {
