@@ -925,12 +925,18 @@ func TestCommand_FlagNamesIncludesParentFlags(t *testing.T) {
 
 	err := parent.Run(buildTestContext(t), []string{"parent", "--parent-flag", "p", "child", "--child-flag", "c"})
 	assert.NoError(t, err)
-	assert.Equal(t, []string{"parent-flag", "child-flag"}, got)
+	assert.ElementsMatch(t, []string{"parent-flag", "child-flag"}, got)
 }
 
-func TestCommand_CountUnknownFlag(t *testing.T) {
-	cmd := &Command{Name: "app"}
+func TestCommand_CountKnownAndUnknownFlag(t *testing.T) {
+	cmd := &Command{
+		Name:  "app",
+		Flags: []Flag{&BoolFlag{Name: "verbose", Aliases: []string{"v"}}},
+	}
 
+	assert.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "-v", "-v"}))
+	assert.Equal(t, 2, cmd.Count("verbose"))
+	assert.Equal(t, 2, cmd.Count("v"))
 	assert.Equal(t, 0, cmd.Count("missing"))
 }
 

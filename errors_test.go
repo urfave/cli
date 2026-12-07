@@ -115,13 +115,6 @@ func captureExit(err error) (int, bool, string) {
 	return exitCode, called, buf.String()
 }
 
-// An ExitCoder keeps its exit code and message when it is wrapped with
-// fmt.Errorf("%w"): callers add context to an Action error all the time, and
-// [exitError.Unwrap] already lets [errors.Is] and [errors.As] see through the
-// ExitCoder, so the other direction should work too.
-//
-// The test is not parallel because captureExit replaces the package level
-// OsExiter and ErrWriter, like the rest of this file.
 type formattedExitError struct {
 	msg  string
 	code int
@@ -133,7 +126,7 @@ func (e formattedExitError) Format(s fmt.State, _ rune) {
 	_, _ = fmt.Fprintf(s, "formatted(%s)", e.msg)
 }
 
-func TestHandleExitCoder_DirectErrorFormatter(t *testing.T) {
+func TestHandleExitCoder_DirectErrorFormatterValue(t *testing.T) {
 	code, called, out := captureExit(formattedExitError{msg: "boom", code: 7})
 
 	assert.True(t, called, "OsExiter was not called for a direct ErrorFormatter")
@@ -141,6 +134,13 @@ func TestHandleExitCoder_DirectErrorFormatter(t *testing.T) {
 	assert.Equal(t, "formatted(boom)\n", out)
 }
 
+// An ExitCoder keeps its exit code and message when it is wrapped with
+// fmt.Errorf("%w"): callers add context to an Action error all the time, and
+// [exitError.Unwrap] already lets [errors.Is] and [errors.As] see through the
+// ExitCoder, so the other direction should work too.
+//
+// The test is not parallel because captureExit replaces the package level
+// OsExiter and ErrWriter, like the rest of this file.
 func TestHandleExitCoder_WrappedExitCoder(t *testing.T) {
 	t.Run("direct", func(t *testing.T) {
 		code, called, out := captureExit(fmt.Errorf("deploy failed: %w", Exit("galactic perimeter breach", 9)))
