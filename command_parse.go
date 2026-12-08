@@ -97,8 +97,12 @@ func (cmd *Command) parseFlags(args Args) (Args, error) {
 		// stop parsing once we see a "--"
 		if firstArg == "--" {
 			// In shell completion mode, preserve "--" so that completion can detect
-			// when the user is completing "--" itself vs. completing after "--"
-			if cmd.Root().shellCompletion {
+			// when the user is completing "--" itself vs. completing after "--".
+			// The default command parses these args again, so it needs the "--"
+			// too, unless they start with the name of a subcommand to run instead.
+			hasDefault := cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
+			subCmdNext := len(posArgs) == 0 && len(rargs) > 1 && cmd.Command(rargs[1]) != nil
+			if cmd.Root().shellCompletion || (hasDefault && !subCmdNext) {
 				posArgs = append(posArgs, firstArg)
 			}
 			posArgs = append(posArgs, rargs[1:]...)
