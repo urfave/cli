@@ -321,6 +321,11 @@ func (f *FlagBase[T, C, V]) IsSet() bool {
 	return f.hasBeenSet
 }
 
+// isFromSource returns true if the flag's current value came from Sources
+func (f *FlagBase[T, C, V]) isFromSource() bool {
+	return f.fromSource
+}
+
 // Names returns the names of the flag
 func (f *FlagBase[T, C, V]) Names() []string {
 	return FlagNames(f.Name, f.Aliases)

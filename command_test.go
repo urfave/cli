@@ -4497,6 +4497,43 @@ func TestPersistentFlagSourceResetKeepsSliceSeparator(t *testing.T) {
 	assert.Equal(t, []string{"c", "d"}, got)
 }
 
+func TestPersistentFlagActionRunsOnceWhenSubcommandOverridesSource(t *testing.T) {
+	t.Setenv("APP_LEVEL", "from-env")
+	t.Setenv("APP_COLOR", "true")
+
+	var calls []string
+	cmd := &Command{
+		Name: "root",
+		Flags: []Flag{
+			&StringFlag{
+				Name:    "level",
+				Sources: EnvVars("APP_LEVEL"),
+				Action: func(_ context.Context, cmd *Command, v string) error {
+					calls = append(calls, cmd.Name+":level="+v)
+					return nil
+				},
+			},
+			&BoolWithInverseFlag{
+				Name:    "color",
+				Sources: EnvVars("APP_COLOR"),
+				Action: func(_ context.Context, cmd *Command, v bool) error {
+					calls = append(calls, fmt.Sprintf("%s:color=%t", cmd.Name, v))
+					return nil
+				},
+			},
+		},
+		Commands: []*Command{
+			{
+				Name:   "sub",
+				Action: func(context.Context, *Command) error { return nil },
+			},
+		},
+	}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"root", "sub", "--level", "from-cli", "--no-color"}))
+	assert.Equal(t, []string{"sub:level=from-cli", "sub:color=false"}, calls)
+}
+
 func TestRequiredFlagDelayed(t *testing.T) {
 	sf := &StringFlag{
 		Name:     "result",
