@@ -932,3 +932,93 @@ func TestCompletionShellWriteError(t *testing.T) {
 	err := cmd.Run(buildTestContext(t), []string{"foo", completionCommandName, shellName})
 	assert.ErrorContains(t, err, "writer error")
 }
+
+func TestCompletionEscapesColonsInNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		expected string
+	}{
+		{
+			name:     "command names with colons",
+			args:     []string{"app", "remote", completionFlag},
+			expected: "host\\:port:connect\ndb\\:migrate\na\\:b\\:c:run: fast\n",
+		},
+		{
+			name:     "flag names with colons",
+			args:     []string{"app", "remote", "--", completionFlag},
+			expected: "--foo\\:bar:sets foo:bar\n--baz\\:qux\n",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			cmd := &Command{
+				EnableShellCompletion: true,
+				Writer:                out,
+				Commands: []*Command{
+					{
+						Name:     "remote",
+						HideHelp: true,
+						Flags: []Flag{
+							&StringFlag{Name: "foo:bar", Usage: "sets foo:bar"},
+							&BoolFlag{Name: "baz:qux"},
+						},
+						Commands: []*Command{
+							{Name: "host:port", Usage: "connect"},
+							{Name: "db:migrate"},
+							{Name: "a:b:c", Usage: "run: fast"},
+						},
+					},
+				},
+			}
+
+			r := require.New(t)
+			r.NoError(cmd.Run(buildTestContext(t), test.args))
+			r.Equal(test.expected, out.String())
+		})
+	}
+}
+
+func TestCompletionBashHandlesColonInName(t *testing.T) {
+	r := require.New(t)
+
+	script, err := shellCompletions["bash"](&Command{}, "app")
+	r.NoError(err)
+	r.NotContains(script, "%!", "bash completion output should not contain fmt.Sprintf errors")
+
+	if runtime.GOOS == "windows" {
+		t.Skip("bash completion is not tested on Windows")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not found")
+	}
+
+	cmd := exec.Command(bash, "-c", `
+app() {
+	printf '%s\n' 'host\:port:connect' 'db\:migrate' 'a\:b\:c:run: fast' 'help:Show help'
+}
+_comp_initialize() { cur=${COMP_WORDS[COMP_CWORD]}; words=("${COMP_WORDS[@]}"); cword=$COMP_CWORD; }
+eval "$1"
+COMP_WORDS=(app remote '') COMP_CWORD=2 COMP_TYPE=9
+__app_bash_autocomplete
+printf 'T9:%s\n' "${COMPREPLY[@]}"
+COMP_WORDS=(app remote 'host:') COMP_CWORD=2 COMP_TYPE=9
+__app_bash_autocomplete
+printf 'PRE:%s\n' "${COMPREPLY[@]}"
+COMP_WORDS=(app remote '') COMP_CWORD=2 COMP_TYPE=63
+__app_bash_autocomplete
+printf 'T63:%s\n' "${COMPREPLY[@]}"
+`, "bash", script)
+
+	out, err := cmd.Output()
+	r.NoError(err)
+	r.Equal(
+		"T9:host:port\nT9:db:migrate\nT9:a:b:c\nT9:help\n"+
+			"PRE:host:port\n"+
+			"T63:host:port   -- connect\nT63:db:migrate\nT63:a:b:c       -- run: fast\nT63:help        -- Show help\n",
+		string(out),
+	)
+}

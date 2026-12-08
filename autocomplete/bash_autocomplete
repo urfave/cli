@@ -37,14 +37,34 @@ __%[1]s_bash_autocomplete() {
     local line token description
     local longest=0
     while IFS=$'\n' read -r line; do
-      token="${line%%%%:*}"
+      if [[ "${line}" == *'\:'* ]]; then
+        local rest="${line}" prefix
+        token=""
+        description=""
+        while [[ "${rest}" == *:* ]]; do
+          prefix="${rest%%%%:*}"
+          rest="${rest#*:}"
+          if [[ "${prefix}" == *'\' ]]; then
+            token+="${prefix%%\\}:"
+          else
+            token+="${prefix}"
+            description="${rest}"
+            rest=""
+            break
+          fi
+        done
+        if [[ -n "${rest}" ]]; then
+          token+="${rest}"
+        fi
+      else
+        token="${line%%%%:*}"
+        description=""
+        if [[ "${line}" == *:* ]]; then
+          description="${line#*:}"
+        fi
+      fi
       if [[ -z "${token}" || "${token}" != "${cur}"* ]]; then
         continue
-      fi
-
-      description=""
-      if [[ "${line}" == *:* ]]; then
-        description="${line#*:}"
       fi
 
       matches+=("${token}")

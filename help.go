@@ -200,12 +200,20 @@ func printCommandSuggestions(commands []*Command, writer io.Writer) {
 		if command.Hidden {
 			continue
 		}
+		name := completionEscapeName(command.Name)
 		if usage := completionUsage(command.Usage); len(usage) > 0 {
-			_, _ = fmt.Fprintf(writer, "%s:%s\n", command.Name, usage)
+			_, _ = fmt.Fprintf(writer, "%s:%s\n", name, usage)
 		} else {
-			_, _ = fmt.Fprintf(writer, "%s\n", command.Name)
+			_, _ = fmt.Fprintf(writer, "%s\n", name)
 		}
 	}
+}
+
+// completionEscapeName escapes colons in completion token names as "\:" so
+// shell completion scripts can distinguish colons inside a name from the
+// "token:description" separator (matching zsh's _describe format).
+func completionEscapeName(name string) string {
+	return strings.ReplaceAll(name, ":", `\:`)
 }
 
 // completionUsage returns the first line of usage. The shell completion
@@ -258,7 +266,7 @@ func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 			count := min(utf8.RuneCountInString(name), 2)
 			// match if last argument matches this flag and it is not repeated
 			if strings.HasPrefix(name, cur) && cur != name /* && !cliArgContains(name, os.Args)*/ {
-				flagCompletion := fmt.Sprintf("%s%s", strings.Repeat("-", count), name)
+				flagCompletion := completionEscapeName(fmt.Sprintf("%s%s", strings.Repeat("-", count), name))
 				if usage != "" {
 					flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)
 				}
