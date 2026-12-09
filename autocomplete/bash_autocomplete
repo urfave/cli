@@ -21,8 +21,11 @@ __%[1]s_bash_autocomplete() {
 
     COMPREPLY=()
     cur="${words[$cword]}"
-    # Match bash-completion's -n "=:" filtering without depending on it.
-    cur="${cur##*[=:]}"
+    # With a custom COMP_WORDBREAKS that keeps '=' inside the word, complete
+    # the value after the first '=' of a long flag instead of the whole token.
+    if [[ "${cur}" == -*=* ]]; then
+      cur="${cur#*=}"
+    fi
 
     request_comp="$(__%[1]s_build_completion_request)"
     opts=$(eval "${request_comp}" 2>/dev/null)

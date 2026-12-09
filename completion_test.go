@@ -361,6 +361,11 @@ eval "$1"
 COMP_WORDS=(app '--verb') COMP_CWORD=1
 __app_bash_autocomplete
 printf '%s\n' "${COMPREPLY[@]}"
+# With the default COMP_WORDBREAKS, bash splits --format=po at '='.
+COMP_WORDS=(app '--format' 'po') COMP_CWORD=2
+__app_bash_autocomplete
+printf '%s\n' "${COMPREPLY[@]}"
+# A custom COMP_WORDBREAKS can keep '=' inside the word.
 COMP_WORDS=(app '--format=po') COMP_CWORD=1
 __app_bash_autocomplete
 printf '%s\n' "${COMPREPLY[@]}"
@@ -369,8 +374,7 @@ printf '%s\n' "${COMPREPLY[@]}"
 	out, err := cmd.CombinedOutput()
 	r.NoError(err)
 	r.NotContains(string(out), "command not found")
-	r.Contains(strings.TrimSpace(string(out)), "--verbose")
-	r.Contains(strings.TrimSpace(string(out)), "port")
+	r.Equal("--verbose\nport\nport\n", string(out))
 }
 
 func TestCompletionSubcommand(t *testing.T) {
