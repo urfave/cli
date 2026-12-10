@@ -12,7 +12,7 @@
 //		cmd := &cli.Command{
 //	  		Name: "greet",
 //	  		Usage: "say a greeting",
-//	  		Action: func(c *cli.Context) error {
+//	  		Action: func(context.Context, *cli.Command) error {
 //	  			fmt.Println("Greetings")
 //	  			return nil
 //	  		},
