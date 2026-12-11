@@ -101,7 +101,15 @@ func (cmd *Command) parseFlags(args Args) (Args, error) {
 			// The default command parses these args again, so it needs the "--"
 			// too, unless they start with the name of a subcommand to run instead.
 			hasDefault := cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
-			subCmdNext := len(posArgs) == 0 && len(rargs) > 1 && cmd.Command(rargs[1]) != nil
+			subCmdNext := false
+			if len(posArgs) == 0 && len(rargs) > 1 {
+				// resolve the name the way the dispatch in run does
+				name := rargs[1]
+				if cmd.SuggestCommandFunc != nil {
+					name = cmd.SuggestCommandFunc(cmd.Commands, name)
+				}
+				subCmdNext = cmd.Command(name) != nil
+			}
 			if cmd.Root().shellCompletion || (hasDefault && !subCmdNext) {
 				posArgs = append(posArgs, firstArg)
 			}
