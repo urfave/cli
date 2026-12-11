@@ -416,7 +416,7 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 	// A persistent flag's Sources value is replaced by this one (see
 	// FlagBase.Set), so the ancestor that read it no longer counts it as set
 	// and the flag's action runs once.
-	if sf, ok := f.(interface{ isFromSource() bool }); ok && sf.isFromSource() {
+	if sf, ok := f.(sourceFlag); ok && sf.isFromSource() {
 		for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
 			delete(pCmd.setFlags, f)
 		}
