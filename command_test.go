@@ -624,6 +624,155 @@ func TestCommand_OnUsageError_ReturnsNil(t *testing.T) {
 	}
 }
 
+func TestCommand_OnUsageError_InheritsFromParent(t *testing.T) {
+	var handled *Command
+
+	root := &Command{
+		Name: "root",
+		OnUsageError: func(_ context.Context, cmd *Command, err error, isSubcommand bool) error {
+			handled = cmd
+			assert.True(t, isSubcommand)
+			return errors.New("intercepted: " + err.Error())
+		},
+		Commands: []*Command{
+			{
+				Name:   "sub",
+				Flags:  []Flag{&Int64Flag{Name: "flag"}},
+				Action: func(context.Context, *Command) error { return nil },
+			},
+		},
+	}
+
+	err := root.Run(buildTestContext(t), []string{"root", "sub", "--flag=wrong"})
+	require.ErrorContains(t, err, "intercepted: invalid value \"wrong\" for flag -flag")
+	require.NotNil(t, handled)
+	assert.Equal(t, "sub", handled.Name)
+}
+
+func TestCommand_OnUsageError_InheritedForRequiredFlags(t *testing.T) {
+	root := &Command{
+		Name: "root",
+		OnUsageError: func(_ context.Context, _ *Command, err error, _ bool) error {
+			return errors.New("intercepted: " + err.Error())
+		},
+		Commands: []*Command{
+			{
+				Name:   "sub",
+				Flags:  []Flag{&StringFlag{Name: "name", Required: true}},
+				Action: func(context.Context, *Command) error { return nil },
+			},
+		},
+	}
+
+	err := root.Run(buildTestContext(t), []string{"root", "sub"})
+	require.ErrorContains(t, err, "intercepted: Required flag \"name\" not set")
+}
+
+func TestCommand_OnUsageError_SubcommandOverride(t *testing.T) {
+	root := &Command{
+		Name: "root",
+		OnUsageError: func(context.Context, *Command, error, bool) error {
+			return errors.New("root handler")
+		},
+		Commands: []*Command{
+			{
+				Name:  "sub",
+				Flags: []Flag{&Int64Flag{Name: "flag"}},
+				OnUsageError: func(context.Context, *Command, error, bool) error {
+					return errors.New("sub handler")
+				},
+				Action: func(context.Context, *Command) error { return nil },
+			},
+		},
+	}
+
+	err := root.Run(buildTestContext(t), []string{"root", "sub", "--flag=wrong"})
+	require.EqualError(t, err, "sub handler")
+}
+
+func TestCommand_OnUsageError_InheritsFromNearestAncestor(t *testing.T) {
+	var handled *Command
+
+	root := &Command{
+		Name: "root",
+		OnUsageError: func(context.Context, *Command, error, bool) error {
+			return errors.New("root handler")
+		},
+		Commands: []*Command{
+			{
+				Name: "middle",
+				OnUsageError: func(_ context.Context, cmd *Command, err error, isSubcommand bool) error {
+					handled = cmd
+					assert.True(t, isSubcommand)
+					return errors.New("middle handler: " + err.Error())
+				},
+				Commands: []*Command{
+					{
+						Name:   "leaf",
+						Flags:  []Flag{&Int64Flag{Name: "flag"}},
+						Action: func(context.Context, *Command) error { return nil },
+					},
+				},
+			},
+		},
+	}
+
+	err := root.Run(buildTestContext(t), []string{"root", "middle", "leaf", "--flag=wrong"})
+	require.ErrorContains(t, err, "middle handler: invalid value \"wrong\" for flag -flag")
+	require.NotNil(t, handled)
+	assert.Equal(t, "leaf", handled.Name)
+}
+
+func TestCommand_OnUsageError_InheritedReturnsNil(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "wrong flag value", args: []string{"root", "sub", "--name=x", "--flag=wrong"}},
+		{name: "missing required flag", args: []string{"root", "sub"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			handlerCalled := false
+			actionCalled := false
+
+			root := &Command{
+				Name:      "root",
+				Writer:    &out,
+				ErrWriter: &errOut,
+				OnUsageError: func(context.Context, *Command, error, bool) error {
+					handlerCalled = true
+					return nil
+				},
+				Commands: []*Command{
+					{
+						Name: "sub",
+						Flags: []Flag{
+							&Int64Flag{Name: "flag"},
+							&StringFlag{Name: "name", Required: true},
+						},
+						Action: func(context.Context, *Command) error {
+							actionCalled = true
+							return nil
+						},
+					},
+				},
+			}
+
+			// The inherited handler swallows the error as the subcommand's own
+			// would: Run returns nil, the action does not run and neither
+			// "Incorrect Usage" nor help is printed.
+			require.NoError(t, root.Run(buildTestContext(t), test.args))
+			assert.True(t, handlerCalled)
+			assert.False(t, actionCalled)
+			assert.Empty(t, out.String())
+			assert.Empty(t, errOut.String())
+		})
+	}
+}
+
 func TestCommand_Run_SubcommandsCanUseErrWriter(t *testing.T) {
 	cmd := &Command{
 		ErrWriter: io.Discard,

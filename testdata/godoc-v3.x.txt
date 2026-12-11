@@ -537,7 +537,8 @@ type Command struct {
 	Action ActionFunc `json:"-"`
 	// Execute this function if the proper command cannot be found
 	CommandNotFound CommandNotFoundFunc `json:"-"`
-	// Execute this function if a usage error occurs.
+	// Execute this function if a usage error occurs. If the current command does
+	// not set OnUsageError, the nearest ancestor that does is used instead.
 	OnUsageError OnUsageErrorFunc `json:"-"`
 	// Execute this function when an invalid flag is accessed from the context
 	InvalidFlagAccessHandler InvalidFlagAccessFunc `json:"-"`
@@ -1484,7 +1485,8 @@ type OnUsageErrorFunc func(ctx context.Context, cmd *Command, err error, isSubco
     OnUsageErrorFunc is executed if a usage error occurs. This is useful for
     displaying customized usage error messages. This function is able to replace
     the original error messages. If this function is not set, the "Incorrect
-    usage" is displayed and the execution is interrupted.
+    usage" is displayed and the execution is interrupted. If the current command
+    does not set OnUsageError, the nearest ancestor that does is used instead.
 
 type RequiredFlag interface {
 	// whether the flag is a required flag or not

@@ -33,7 +33,8 @@ type ConfigureShellCompletionCommand func(*Command)
 // OnUsageErrorFunc is executed if a usage error occurs. This is useful for displaying
 // customized usage error messages.  This function is able to replace the
 // original error messages.  If this function is not set, the "Incorrect usage"
-// is displayed and the execution is interrupted.
+// is displayed and the execution is interrupted. If the current command does not
+// set OnUsageError, the nearest ancestor that does is used instead.
 type OnUsageErrorFunc func(ctx context.Context, cmd *Command, err error, isSubcommand bool) error
 
 // InvalidFlagAccessFunc is executed when an invalid flag is accessed from the context.
