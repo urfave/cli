@@ -331,6 +331,40 @@ func TestMapValueSource(t *testing.T) {
 	}
 }
 
+func TestMapSourceLookupNilValue(t *testing.T) {
+	source := NewMapSource("config", map[any]any{
+		"server": map[string]any{"host": nil},
+	})
+
+	value, ok := source.Lookup("server.host")
+	require.True(t, ok)
+	assert.Nil(t, value)
+
+	_, ok = source.Lookup("server.port")
+	assert.False(t, ok)
+	_, ok = source.Lookup("server.host.name")
+	assert.False(t, ok)
+}
+
+func BenchmarkMapSourceLookup(b *testing.B) {
+	for _, size := range []int{1, 10, 100} {
+		b.Run(fmt.Sprintf("keys=%d", size), func(b *testing.B) {
+			server := map[string]any{"port": 8080}
+			for i := 1; i < size; i++ {
+				server[fmt.Sprint(i)] = i
+			}
+			source := NewMapSource("config", map[any]any{"server": server})
+
+			b.ReportAllocs()
+			for b.Loop() {
+				if value, ok := source.Lookup("server.port"); !ok || value != 8080 {
+					b.Fatalf("got (%v, %t), want (8080, true)", value, ok)
+				}
+			}
+		})
+	}
+}
+
 func TestMapValueSourceStringer(t *testing.T) {
 	m := map[any]any{
 		"foo": map[any]any{
