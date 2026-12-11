@@ -8202,6 +8202,50 @@ func TestDefaultCommandWithShortFlagHandling(t *testing.T) {
 	assert.True(t, actionRun, "expected run action to be executed")
 }
 
+func TestDefaultCommandWithDoubleDash(t *testing.T) {
+	// Args after "--" are not flags, also when they go to the default command
+	tests := []struct {
+		args         []string
+		prefixMatch  bool
+		expectedArgs []string
+	}{
+		{[]string{"c", "--", "--foo", "--bar"}, false, []string{"--foo", "--bar"}},
+		{[]string{"c", "x", "--", "--foo"}, false, []string{"x", "--foo"}},
+		// a subcommand name right after "--" still runs that subcommand
+		{[]string{"c", "--", "run", "x"}, false, []string{"x"}},
+		// ... also when the name is resolved by PrefixMatchCommands
+		{[]string{"c", "--", "ru", "x"}, true, []string{"x"}},
+		{[]string{"c", "--", "--foo", "--bar"}, true, []string{"--foo", "--bar"}},
+	}
+
+	for _, test := range tests {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			var args []string
+			cmd := &Command{
+				DefaultCommand:      "run",
+				PrefixMatchCommands: test.prefixMatch,
+				Commands: []*Command{
+					{
+						Name: "run",
+						Action: func(ctx context.Context, cmd *Command) error {
+							args = cmd.Args().Slice()
+							return nil
+						},
+						Flags: []Flag{
+							&BoolFlag{Name: "foo"},
+						},
+					},
+				},
+			}
+
+			err := cmd.Run(buildTestContext(t), test.args)
+			assert.NoError(t, err)
+			assert.Equal(t, test.expectedArgs, args)
+			assert.False(t, cmd.Command("run").Bool("foo"))
+		})
+	}
+}
+
 func TestCommand_Path(t *testing.T) {
 	subCmd := &Command{Name: "bar"}
 	subSubCmd := &Command{Name: "baz"}
