@@ -63,6 +63,10 @@ func (bif *BoolWithInverseFlag) IsSet() bool {
 	return bif.hasBeenSet
 }
 
+func (bif *BoolWithInverseFlag) isFromSource() bool {
+	return bif.fromSource
+}
+
 func (bif *BoolWithInverseFlag) Get() any {
 	if bif.value != nil {
 		return bif.value.Get()
