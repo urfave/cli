@@ -1653,6 +1653,143 @@ func TestCommand_SkipFlagParsing(t *testing.T) {
 	assert.Equal(t, "notAFlagAtAll", args.Get(2))
 }
 
+func TestCommand_SkipFlagParsingSourceFlagAction(t *testing.T) {
+	const envVar = "URFAVE_CLI_TEST_SKIP_FLAG_PARSING_SOURCE"
+	for _, tt := range []struct {
+		name            string
+		skipFlagParsing bool
+		wantArgs        []string
+	}{
+		{name: "skip parsing", skipFlagParsing: true, wantArgs: []string{"--other=argv", "arg"}},
+		{name: "parse flags", wantArgs: []string{"arg"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(envVar, "from-env")
+			var calls []string
+			var value string
+			var isSet bool
+			cmd := &Command{
+				SkipFlagParsing: tt.skipFlagParsing,
+				Flags: []Flag{
+					&StringFlag{Name: "other"},
+					&StringFlag{
+						Name:    "source",
+						Sources: EnvVars(envVar),
+						Action: func(_ context.Context, _ *Command, value string) error {
+							calls = append(calls, "flag:"+value)
+							return nil
+						},
+					},
+				},
+				Action: func(_ context.Context, cmd *Command) error {
+					assert.Equal(t, tt.wantArgs, cmd.Args().Slice())
+					value = cmd.String("source")
+					isSet = cmd.IsSet("source")
+					calls = append(calls, "command")
+					return nil
+				},
+			}
+			args := []string{"app", "--other=argv", "arg"}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), args))
+			assert.Equal(t, "from-env", value)
+			assert.True(t, isSet)
+			assert.Equal(t, []string{"flag:from-env", "command"}, calls)
+
+			require.NoError(t, os.Unsetenv(envVar))
+			calls = nil
+			require.NoError(t, cmd.Run(buildTestContext(t), args))
+			assert.Empty(t, value)
+			assert.False(t, isSet)
+			assert.Equal(t, []string{"command"}, calls)
+		})
+	}
+}
+
+func TestCommand_SkipFlagParsingRequiredFlags(t *testing.T) {
+	t.Run("root skips required check", func(t *testing.T) {
+		var gotArgs []string
+		cmd := &Command{
+			SkipFlagParsing: true,
+			Flags: []Flag{
+				&StringFlag{Name: "name", Required: true},
+			},
+			Action: func(_ context.Context, cmd *Command) error {
+				gotArgs = cmd.Args().Slice()
+				return nil
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--name", "x"}))
+		assert.Equal(t, []string{"--name", "x"}, gotArgs)
+	})
+
+	t.Run("subcommand skips own required check while parent still enforces its own", func(t *testing.T) {
+		var gotArgs []string
+		newCmd := func() *Command {
+			return &Command{
+				ErrWriter: io.Discard,
+				Writer:    io.Discard,
+				Flags: []Flag{
+					&StringFlag{Name: "root-req", Required: true},
+				},
+				Commands: []*Command{
+					{
+						Name:            "sub",
+						SkipFlagParsing: true,
+						Flags: []Flag{
+							&StringFlag{Name: "sub-req", Required: true},
+						},
+						Action: func(_ context.Context, cmd *Command) error {
+							gotArgs = cmd.Args().Slice()
+							return nil
+						},
+					},
+				},
+			}
+		}
+
+		err := newCmd().Run(buildTestContext(t), []string{"app", "sub", "--sub-req", "x"})
+		require.ErrorContains(t, err, `Required flag "root-req" not set`)
+
+		require.NoError(t, newCmd().Run(buildTestContext(t), []string{"app", "--root-req", "r", "sub", "--sub-req", "x"}))
+		assert.Equal(t, []string{"--sub-req", "x"}, gotArgs)
+	})
+}
+
+func TestCommand_SkipFlagParsingPersistentAncestorFlag(t *testing.T) {
+	var actionCalls int
+	var subNumFlags int
+	var gotPersist string
+	cmd := &Command{
+		Flags: []Flag{
+			&StringFlag{
+				Name: "persist",
+				Action: func(_ context.Context, _ *Command, _ string) error {
+					actionCalls++
+					return nil
+				},
+			},
+		},
+		Commands: []*Command{
+			{
+				Name:            "sub",
+				SkipFlagParsing: true,
+				Action: func(_ context.Context, cmd *Command) error {
+					subNumFlags = cmd.NumFlags()
+					gotPersist = cmd.String("persist")
+					return nil
+				},
+			},
+		},
+	}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--persist", "v", "sub", "--raw"}))
+	assert.Equal(t, 1, actionCalls)
+	assert.Equal(t, 1, subNumFlags)
+	assert.Equal(t, "v", gotPersist)
+}
+
 func TestCommand_VisibleCommands(t *testing.T) {
 	cmd := &Command{
 		Commands: []*Command{

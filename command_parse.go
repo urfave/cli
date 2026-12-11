@@ -23,9 +23,7 @@ func flagFromError(err error) (string, error) {
 	return trimmed, nil
 }
 
-func (cmd *Command) parseFlags(args Args) (Args, error) {
-	tracef("parsing flags from arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
-
+func (cmd *Command) initAppliedFlags() {
 	cmd.setFlags = map[Flag]struct{}{}
 	cmd.appliedFlags = cmd.allFlags()
 
@@ -71,6 +69,12 @@ func (cmd *Command) parseFlags(args Args) (Args, error) {
 			cmd.appliedFlags = append(cmd.appliedFlags, fl)
 		}
 	}
+}
+
+func (cmd *Command) parseFlags(args Args) (Args, error) {
+	tracef("parsing flags from arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
+
+	cmd.initAppliedFlags()
 
 	tracef("parsing flags iteratively tail=%[1]q (cmd=%[2]q)", args.Tail(), cmd.Name)
 	defer tracef("done parsing flags (cmd=%[1]q)", cmd.Name)
