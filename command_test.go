@@ -5307,6 +5307,87 @@ func TestShorthandCommand(t *testing.T) {
 	assert.True(t, cmd1 == 0 && cmd2 == 1, "Expected command1 to be triggered once")
 }
 
+func TestPrefixMatchCommandParsesChildFlags(t *testing.T) {
+	for _, name := range []string{"deploy", "depl", "rele"} {
+		t.Run(name, func(t *testing.T) {
+			var region, zone string
+			cmd := &Command{
+				Name:                "app",
+				PrefixMatchCommands: true,
+				Flags:               []Flag{&StringFlag{Name: "region"}},
+				Commands: []*Command{{
+					Name:    "deploy",
+					Aliases: []string{"release"},
+					Flags:   []Flag{&StringFlag{Name: "region"}, &StringFlag{Name: "zone"}},
+					Action: func(_ context.Context, c *Command) error {
+						region, zone = c.String("region"), c.String("zone")
+						return nil
+					},
+				}},
+			}
+			err := cmd.Run(buildTestContext(t), []string{"app", "--region", "root", name, "--region", "child", "--zone", "west"})
+			require.NoError(t, err)
+			assert.Equal(t, "root", cmd.String("region"))
+			assert.Equal(t, "child", region)
+			assert.Equal(t, "west", zone)
+		})
+	}
+}
+
+func TestPrefixMatchCommandRespectsCustomMatcher(t *testing.T) {
+	for _, tc := range []struct {
+		arg, match, wantRoot, wantChild string
+	}{
+		{"depl", "deploy", "", "west"},
+		{"dploy", "deploy", "west", ""},
+		{"depl", "", "west", ""},
+	} {
+		t.Run(tc.arg+"-"+tc.match, func(t *testing.T) {
+			calls := 0
+			cmd := &Command{
+				Name:                "app",
+				PrefixMatchCommands: true,
+				Flags:               []Flag{&StringFlag{Name: "region"}},
+				Action:              func(context.Context, *Command) error { return nil },
+				SuggestCommandFunc: func(_ []*Command, arg string) string {
+					calls++
+					assert.Equal(t, tc.arg, arg)
+					return tc.match
+				},
+				Commands: []*Command{{
+					Name:   "deploy",
+					Flags:  []Flag{&StringFlag{Name: "region"}},
+					Action: func(context.Context, *Command) error { return nil },
+				}},
+			}
+			err := cmd.Run(buildTestContext(t), []string{"app", tc.arg, "--region", "west"})
+			require.NoError(t, err)
+			assert.Equal(t, 1, calls)
+			assert.Equal(t, tc.wantRoot, cmd.String("region"))
+			assert.Equal(t, tc.wantChild, cmd.Command("deploy").String("region"))
+		})
+	}
+}
+
+func TestPrefixMatchCommandSkipsMatcherForParentHelpAndVersion(t *testing.T) {
+	for _, flag := range []string{"--help", "--version"} {
+		t.Run(flag, func(t *testing.T) {
+			cmd := &Command{
+				Name:                "app",
+				Version:             "1.0",
+				Writer:              io.Discard,
+				PrefixMatchCommands: true,
+				Commands:            []*Command{{Name: "deploy"}},
+				SuggestCommandFunc: func(_ []*Command, arg string) string {
+					t.Fatalf("unexpected command lookup for %q", arg)
+					return ""
+				},
+			}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", flag, "depl", "arg"}))
+		})
+	}
+}
+
 func TestCommand_Int(t *testing.T) {
 	pCmd := &Command{
 		Flags: []Flag{
