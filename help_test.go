@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // newHelpTestCommand returns a root command with the command "leaf" and the
@@ -792,4 +793,53 @@ func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {
 	}
 
 	assert.Contains(t, mustRun(t, cmd), "USAGE:\n   app [command [command options]] <file>\n")
+}
+
+func TestShowCommandHelp_HiddenCommand_SubcommandsHidden(t *testing.T) {
+	newCmd := func() *Command {
+		return &Command{
+			Name: "app",
+			Commands: []*Command{
+				{
+					Name:   "visible",
+					Action: noop,
+				},
+				{
+					Name:   "secret",
+					Hidden: true,
+					Commands: []*Command{
+						{
+							Name:   "subsecret",
+							Usage:  "classified operation",
+							Action: noop,
+							Commands: []*Command{
+								{
+									Name:   "deepsecret",
+									Usage:  "deep classified operation",
+									Action: noop,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("root help omits hidden command and its subcommands", func(t *testing.T) {
+		out := mustRun(t, newCmd(), "--help")
+
+		assert.Contains(t, out, "visible")
+		assert.NotContains(t, out, "secret")
+		assert.NotContains(t, out, "subsecret")
+		assert.NotContains(t, out, "deepsecret")
+	})
+
+	t.Run("subcommand help on hidden command omits its subcommands", func(t *testing.T) {
+		out := mustRun(t, newCmd(), "secret", "--help")
+
+		assert.NotContains(t, out, "COMMANDS:")
+		assert.NotContains(t, out, "subsecret")
+		assert.NotContains(t, out, "deepsecret")
+	})
 }

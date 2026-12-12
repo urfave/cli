@@ -49,6 +49,9 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 
 	for _, subCmd := range cmd.Commands {
 		subCmd.parent = cmd
+		if cmd.isHidden() && !subCmd.builtInHelp {
+			subCmd.Hidden = true
+		}
 	}
 
 	cmd.ensureHelp()
@@ -104,6 +107,9 @@ func (cmd *Command) setupCommandGraph() {
 		sub.setMultiValueParsingConfig(sub.allFlags()...)
 		for _, subCmd := range sub.Commands {
 			subCmd.parent = sub
+			if sub.isHidden() && !subCmd.builtInHelp {
+				subCmd.Hidden = true
+			}
 			subCmd.addGoFlags()
 			subCmd.ensureHelp()
 			subCmd.setupFlagGroups()

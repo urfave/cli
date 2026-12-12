@@ -60,11 +60,18 @@ func (cmd *Command) setupCompletion() {
 	cmd.appendCommand(completionCommand)
 	if configure != nil {
 		configure(completionCommand)
+		if !completionCommand.Hidden {
+			for _, subCmd := range completionCommand.Commands {
+				if subCmd.isCompletionCommand {
+					subCmd.Hidden = false
+				}
+			}
+		}
 	}
 }
 
 func buildCompletionCommand(appName, name string) *Command {
-	return &Command{
+	cmd := &Command{
 		Name:                name,
 		Hidden:              true,
 		Usage:               "Output shell completion script for bash, zsh, fish, or Powershell",
@@ -77,6 +84,11 @@ func buildCompletionCommand(appName, name string) *Command {
 			buildShellCompletionSubcommand("pwsh", pwshScript, appName),
 		},
 	}
+	for _, subCmd := range cmd.Commands {
+		subCmd.Hidden = true
+		subCmd.parent = cmd
+	}
+	return cmd
 }
 
 func buildShellCompletionSubcommand(shell, script, appName string) *Command {

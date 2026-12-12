@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -53,7 +54,7 @@ func TestCompletionCommandHelp(t *testing.T) {
    app completion - Output shell completion script for bash, zsh, fish, or Powershell
 
 USAGE:
-   app completion [command [command options]]
+   app completion [options]
 
 DESCRIPTION:
    Output shell completion script for bash, zsh, fish, or Powershell.
@@ -71,12 +72,6 @@ DESCRIPTION:
    # Powershell
    Output the script to path/to/autocomplete/app.ps1 and run it.
 
-
-COMMANDS:
-   bash  Output bash completion script
-   zsh   Output zsh completion script
-   fish  Output fish completion script
-   pwsh  Output pwsh completion script
 
 OPTIONS:
    --help, -h  show help
@@ -217,4 +212,60 @@ func TestCompletionCommandSkipsArgValidator(t *testing.T) {
 		Action:                failAction,
 	}, "completion", "bash")
 	assert.Contains(t, out, "complete -o bashdefault")
+}
+
+func TestCompletionCommand_HiddenSubcommandsOmitted(t *testing.T) {
+	newCmd := func(unhide bool) *Command {
+		cmd := &Command{
+			Name:                  "foo",
+			EnableShellCompletion: true,
+			Commands: []*Command{
+				{
+					Name:   "public",
+					Action: noop,
+				},
+			},
+		}
+		if unhide {
+			cmd.ConfigureShellCompletionCommand = func(c *Command) {
+				c.Hidden = false
+			}
+		}
+		return cmd
+	}
+
+	t.Run("built-in completion command omits subcommands when hidden", func(t *testing.T) {
+		out := mustRun(t, newCmd(false), completionCommandName, completionFlag)
+
+		for _, shell := range []string{"bash", "zsh", "fish", "pwsh"} {
+			assert.NotContains(t, out, shell)
+		}
+	})
+
+	t.Run("built-in completion command suggests subcommands when unhidden", func(t *testing.T) {
+		out := mustRun(t, newCmd(true), completionCommandName, completionFlag)
+
+		for _, shell := range []string{"bash", "zsh", "fish", "pwsh"} {
+			assert.Contains(t, out, shell)
+		}
+	})
+
+	t.Run("built-in completion command help omits subcommands when hidden", func(t *testing.T) {
+		out := mustRun(t, newCmd(false), completionCommandName, "--help")
+
+		assert.NotContains(t, out, "COMMANDS:")
+		for _, shell := range []string{"bash", "zsh", "fish", "pwsh"} {
+			assert.NotContains(t, out, fmt.Sprintf("Output %s completion script", shell))
+		}
+	})
+
+	t.Run("built-in completion command help includes subcommands when unhidden", func(t *testing.T) {
+		out := mustRun(t, newCmd(true), completionCommandName, "--help")
+
+		assert.Contains(t, out, "COMMANDS:")
+		for _, shell := range []string{"bash", "zsh", "fish", "pwsh"} {
+			assert.Contains(t, out, shell)
+			assert.Contains(t, out, fmt.Sprintf("Output %s completion script", shell))
+		}
+	})
 }

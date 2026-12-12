@@ -73,7 +73,7 @@ func (c *commandCategory) VisibleCommands() []*Command {
 func visibleCommands(commands []*Command) []*Command {
 	var visible []*Command
 	for _, command := range commands {
-		if !command.Hidden {
+		if !command.isHidden() {
 			visible = append(visible, command)
 		}
 	}

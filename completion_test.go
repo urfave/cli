@@ -911,3 +911,52 @@ func TestCompletionSharedFlagSources(t *testing.T) {
 	}}
 	assert.Equal(t, "[a b]\n", tabComplete(t, cmd, "deploy"))
 }
+
+func TestCompletion_HiddenCommand_SubcommandsOmitted(t *testing.T) {
+	newCmd := func() *Command {
+		return &Command{
+			Name:                  "foo",
+			EnableShellCompletion: true,
+			Commands: []*Command{
+				{
+					Name:   "public",
+					Action: noop,
+				},
+				{
+					Name:   "secret",
+					Hidden: true,
+					Commands: []*Command{
+						{
+							Name:   "subsecret",
+							Usage:  "classified operation",
+							Action: noop,
+							Commands: []*Command{
+								{
+									Name:   "deepsecret",
+									Usage:  "deep operation",
+									Action: noop,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("root completion omits hidden command", func(t *testing.T) {
+		swap(t, &os.Args, []string{"foo", completionFlag})
+		out := tabComplete(t, newCmd())
+
+		assert.Contains(t, out, "public")
+		assert.NotContains(t, out, "secret")
+		assert.NotContains(t, out, "subsecret")
+	})
+
+	t.Run("hidden subcommand completion omits its subcommands", func(t *testing.T) {
+		out := tabComplete(t, newCmd(), "secret")
+
+		assert.NotContains(t, out, "subsecret")
+		assert.NotContains(t, out, "deepsecret")
+	})
+}
