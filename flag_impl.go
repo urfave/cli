@@ -294,6 +294,11 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 	// before a subcommand parses the flag from the command line.
 	if f.fromSource {
 		f.fromSource = false
+		// the value from Sources was counted in Config as well, e.g. in
+		// BoolConfig.Count, so it is taken back out of there too
+		if u, ok := any(&f.Config).(interface{ uncount(int) }); ok {
+			u.uncount(f.count)
+		}
 		f.count = 0
 		f.value = f.newValue()
 		if f.multiValueConfig != nil {
