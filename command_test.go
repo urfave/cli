@@ -8280,6 +8280,136 @@ func TestCommand_Walk_Hidden(t *testing.T) {
 	assert.Equal(t, []string{"foo", "bar", "baz"}, visited)
 }
 
+func TestCommand_HasHiddenParent(t *testing.T) {
+	t.Run("nil command", func(t *testing.T) {
+		var cmd *Command
+		assert.False(t, cmd.HasHiddenParent())
+	})
+
+	t.Run("root command", func(t *testing.T) {
+		cmd := &Command{Name: "root"}
+		assert.False(t, cmd.HasHiddenParent())
+	})
+
+	t.Run("direct hidden parent", func(t *testing.T) {
+		parent := &Command{Name: "parent", Hidden: true}
+		child := &Command{Name: "child", parent: parent}
+		assert.True(t, child.HasHiddenParent())
+	})
+
+	t.Run("non-hidden parent", func(t *testing.T) {
+		parent := &Command{Name: "parent"}
+		child := &Command{Name: "child", parent: parent}
+		assert.False(t, child.HasHiddenParent())
+	})
+
+	t.Run("grandparent is hidden", func(t *testing.T) {
+		grandparent := &Command{Name: "grandparent", Hidden: true}
+		parent := &Command{Name: "parent", parent: grandparent}
+		child := &Command{Name: "child", parent: parent}
+		assert.True(t, child.HasHiddenParent())
+	})
+
+	t.Run("toggling parent Hidden updates HasHiddenParent dynamically", func(t *testing.T) {
+		parent := &Command{Name: "parent", Hidden: true}
+		child := &Command{Name: "child", parent: parent}
+		assert.True(t, child.HasHiddenParent())
+
+		parent.Hidden = false
+		assert.False(t, child.HasHiddenParent())
+	})
+}
+
+func TestCommand_Hidden_Recursive(t *testing.T) {
+	grandchild := &Command{Name: "grandchild"}
+	child := &Command{
+		Name:     "child",
+		Commands: []*Command{grandchild},
+	}
+	hiddenParent := &Command{
+		Name:     "hidden-parent",
+		Hidden:   true,
+		Commands: []*Command{child},
+	}
+	visibleSibling := &Command{Name: "visible-sibling"}
+	root := &Command{
+		Name:     "root",
+		Commands: []*Command{hiddenParent, visibleSibling},
+	}
+
+	t.Run("VisibleCommands excludes hidden branch without mutating tree", func(t *testing.T) {
+		assert.Equal(t, []*Command{visibleSibling}, root.VisibleCommands())
+		assert.Empty(t, hiddenParent.VisibleCommands())
+		assert.Empty(t, hiddenParent.VisibleCategories())
+		// Un-setup tree has nil parent on child, so VisibleCommands does not mutate parent.
+		assert.Nil(t, hiddenParent.parent)
+		assert.Nil(t, child.parent)
+		assert.Equal(t, []*Command{grandchild}, child.VisibleCommands())
+	})
+
+	t.Run("Walk resolves HasHiddenParent without mutating Hidden", func(t *testing.T) {
+		gc := &Command{Name: "gc"}
+		c := &Command{Name: "c", Commands: []*Command{gc}}
+		hp := &Command{Name: "hp", Hidden: true, Commands: []*Command{c}}
+		vis := &Command{Name: "vis"}
+		r := &Command{Name: "r", Commands: []*Command{hp, vis}}
+
+		var visitedNames []string
+		var hiddenNames []string
+		err := r.Walk(func(cmd *Command) error {
+			visitedNames = append(visitedNames, cmd.Name)
+			if cmd.Hidden || cmd.HasHiddenParent() {
+				hiddenNames = append(hiddenNames, cmd.Name)
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"r", "hp", "c", "gc", "vis"}, visitedNames)
+		assert.Equal(t, []string{"hp", "c", "gc"}, hiddenNames)
+		assert.False(t, c.Hidden)
+		assert.False(t, gc.Hidden)
+	})
+
+	t.Run("Walk allows skipping hidden commands and their subcommands", func(t *testing.T) {
+		gc := &Command{Name: "gc"}
+		c := &Command{Name: "c", Commands: []*Command{gc}}
+		hp := &Command{Name: "hp", Hidden: true, Commands: []*Command{c}}
+		vis := &Command{Name: "vis"}
+		r := &Command{Name: "r", Commands: []*Command{hp, vis}}
+
+		var visibleOnly []string
+		err := r.Walk(func(cmd *Command) error {
+			if cmd.Hidden || cmd.HasHiddenParent() {
+				return nil
+			}
+			visibleOnly = append(visibleOnly, cmd.Name)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"r", "vis"}, visibleOnly)
+	})
+
+	t.Run("setupDefaults and setupCommandGraph wire parents for HasHiddenParent", func(t *testing.T) {
+		gc := &Command{Name: "gc"}
+		c := &Command{Name: "c", Commands: []*Command{gc}}
+		hp := &Command{Name: "hp", Hidden: true, Commands: []*Command{c}}
+		r := &Command{Name: "r", Commands: []*Command{hp}}
+
+		r.setupDefaults([]string{"r"})
+		r.setupCommandGraph()
+
+		assert.True(t, hp.Hidden)
+		assert.False(t, c.Hidden)
+		assert.False(t, gc.Hidden)
+		assert.False(t, hp.HasHiddenParent())
+		assert.True(t, c.HasHiddenParent())
+		assert.True(t, gc.HasHiddenParent())
+		assert.Empty(t, hp.VisibleCommands())
+		assert.Empty(t, c.VisibleCommands())
+		assert.Empty(t, gc.VisibleCommands())
+	})
+}
+
 func TestCommand_Walk_NilFn(t *testing.T) {
 	cmd := &Command{Name: "foo"}
 	assert.Nil(t, cmd.Walk(nil))

@@ -302,6 +302,9 @@ func (cmd *Command) HasName(name string) bool {
 // VisibleCategories returns a slice of categories and commands that are
 // Hidden=false
 func (cmd *Command) VisibleCategories() []CommandCategory {
+	if cmd.isHidden() {
+		return nil
+	}
 	ret := []CommandCategory{}
 	for _, category := range cmd.categories.Categories() {
 		if visible := func() CommandCategory {
@@ -318,9 +321,12 @@ func (cmd *Command) VisibleCategories() []CommandCategory {
 
 // VisibleCommands returns a slice of the Commands with Hidden=false
 func (cmd *Command) VisibleCommands() []*Command {
+	if cmd.isHidden() {
+		return nil
+	}
 	var ret []*Command
 	for _, command := range cmd.Commands {
-		if command.Hidden || command.Name == helpName {
+		if command.isHidden() || command.Name == helpName {
 			continue
 		}
 		ret = append(ret, command)
@@ -374,6 +380,28 @@ func (cmd *Command) VisiblePersistentFlags() []Flag {
 		}
 	}
 	return visibleFlags(flags)
+}
+
+// HasHiddenParent returns true if any ancestor of this command has
+// Hidden set to true.
+func (cmd *Command) HasHiddenParent() bool {
+	if cmd == nil {
+		return false
+	}
+	for c := cmd.parent; c != nil; c = c.parent {
+		if c.Hidden {
+			return true
+		}
+	}
+	return false
+}
+
+func (cmd *Command) isHidden() bool {
+	// Built-in help is deliberately exempt so help remains accessible on hidden commands.
+	if cmd == nil || cmd.builtInHelp {
+		return false
+	}
+	return cmd.Hidden || cmd.HasHiddenParent()
 }
 
 func (cmd *Command) appendCommand(aCmd *Command) {
@@ -721,6 +749,17 @@ func (cmd *Command) Path() []string {
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the
 // walk terminates and the error is returned to the caller.
+//
+// To skip subcommands of hidden commands in the walk, check both Hidden and
+// HasHiddenParent in the callback:
+//
+//	cmd.Walk(func(c *cli.Command) error {
+//	    if c.Hidden || c.HasHiddenParent() {
+//	        return nil
+//	    }
+//	    // process visible commands only
+//	    return nil
+//	})
 func (cmd *Command) Walk(fn func(*Command) error) error {
 	if fn == nil {
 		return nil
@@ -729,6 +768,9 @@ func (cmd *Command) Walk(fn func(*Command) error) error {
 		return err
 	}
 	for _, sub := range cmd.Commands {
+		if sub.parent == nil {
+			sub.parent = cmd
+		}
 		if err := sub.Walk(fn); err != nil {
 			return err
 		}
