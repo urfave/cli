@@ -1378,7 +1378,7 @@ func TestCompletion_HiddenCommand_SubcommandsOmitted(t *testing.T) {
 }
 
 func TestCompletion_DynamicHiddenInheritance(t *testing.T) {
-	compCmd := buildCompletionCommand("myapp")
+	compCmd := buildCompletionCommand("myapp", completionCommandName)
 	assert.True(t, compCmd.Hidden)
 	assert.True(t, compCmd.isHidden())
 
