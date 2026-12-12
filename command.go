@@ -326,9 +326,6 @@ func (cmd *Command) VisibleCommands() []*Command {
 	}
 	var ret []*Command
 	for _, command := range cmd.Commands {
-		if command.parent == nil {
-			command.parent = cmd
-		}
 		if command.isHidden() || command.Name == helpName {
 			continue
 		}
@@ -385,16 +382,26 @@ func (cmd *Command) VisiblePersistentFlags() []Flag {
 	return visibleFlags(flags)
 }
 
-func (cmd *Command) isHidden() bool {
-	if cmd == nil || cmd.builtInHelp {
+// HasHiddenParent returns true if any ancestor of this command has
+// Hidden set to true.
+func (cmd *Command) HasHiddenParent() bool {
+	if cmd == nil {
 		return false
 	}
-	for c := cmd; c != nil; c = c.parent {
+	for c := cmd.parent; c != nil; c = c.parent {
 		if c.Hidden {
 			return true
 		}
 	}
 	return false
+}
+
+func (cmd *Command) isHidden() bool {
+	// Built-in help is deliberately exempt so help remains accessible on hidden commands.
+	if cmd == nil || cmd.builtInHelp {
+		return false
+	}
+	return cmd.Hidden || cmd.HasHiddenParent()
 }
 
 func (cmd *Command) appendCommand(aCmd *Command) {
@@ -742,6 +749,17 @@ func (cmd *Command) Path() []string {
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the
 // walk terminates and the error is returned to the caller.
+//
+// To skip subcommands of hidden commands in the walk, check both Hidden and
+// HasHiddenParent in the callback:
+//
+//	cmd.Walk(func(c *cli.Command) error {
+//	    if c.Hidden || c.HasHiddenParent() {
+//	        return nil
+//	    }
+//	    // process visible commands only
+//	    return nil
+//	})
 func (cmd *Command) Walk(fn func(*Command) error) error {
 	if fn == nil {
 		return nil
@@ -752,9 +770,6 @@ func (cmd *Command) Walk(fn func(*Command) error) error {
 	for _, sub := range cmd.Commands {
 		if sub.parent == nil {
 			sub.parent = cmd
-		}
-		if cmd.isHidden() && !sub.builtInHelp {
-			sub.Hidden = true
 		}
 		if err := sub.Walk(fn); err != nil {
 			return err
