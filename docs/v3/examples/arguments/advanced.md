@@ -265,6 +265,48 @@ the following to the end of the Arguments slice and retrieve them as a slice
 },
 ```
 
+## Map arguments
+
+`StringMapArgs` parses a comma-separated list of `key=value` pairs into a `map[string]string`:
+
+<!-- {
+  "args" : ["a=1,b=2"],
+  "output": "map&#91;a:1 b:2&#93;"
+} -->
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/urfave/cli/v3"
+)
+
+func main() {
+	cmd := &cli.Command{
+		Arguments: []cli.Argument{
+			&cli.StringMapArgs{Name: "labels"},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			fmt.Println(cmd.StringMapArgs("labels"))
+			return nil
+		},
+	}
+
+	if err := cmd.Run(context.Background(), os.Args); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+```sh-session
+$ greet a=1,b=2
+map[a:1 b:2]
+```
+
 ## Mixing named arguments with `cmd.Args()`
 
 When a command declares named arguments in `Arguments`, each named argument consumes the positional arguments it needs
