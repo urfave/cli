@@ -105,7 +105,7 @@ func (cmd *Command) parseFlags(args Args) (Args, error) {
 			if len(posArgs) == 0 && len(rargs) > 1 {
 				// resolve the name the way the dispatch in run does
 				name := rargs[1]
-				if cmd.SuggestCommandFunc != nil {
+				if cmd.SuggestCommandFunc != nil && name != "--" {
 					name = cmd.SuggestCommandFunc(cmd.Commands, name)
 				}
 				subCmdNext = cmd.Command(name) != nil

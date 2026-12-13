@@ -7949,6 +7949,34 @@ func TestDefaultCommandWithDoubleDash(t *testing.T) {
 	}
 }
 
+func TestDefaultCommandDoubleDashNotPassedToMatcher(t *testing.T) {
+	// Like the dispatch, the parser must not ask a custom matcher about "--"
+	var args []string
+	cmd := &Command{
+		DefaultCommand: "run",
+		SuggestCommandFunc: func(commands []*Command, name string) string {
+			if name == "--" {
+				return "other"
+			}
+			return name
+		},
+		Commands: []*Command{
+			{
+				Name: "run",
+				Action: func(ctx context.Context, cmd *Command) error {
+					args = cmd.Args().Slice()
+					return nil
+				},
+			},
+			{Name: "other"},
+		},
+	}
+
+	err := cmd.Run(buildTestContext(t), []string{"c", "--", "--", "foo"})
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"--", "foo"}, args)
+}
+
 func TestCommand_Path(t *testing.T) {
 	subCmd := &Command{Name: "bar"}
 	subSubCmd := &Command{Name: "baz"}
