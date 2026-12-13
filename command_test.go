@@ -8842,3 +8842,85 @@ func TestCommand_RunAgainChecksRequiredFlagsAndSources(t *testing.T) {
 	r.NoError(cmd.Run(buildTestContext(t), []string{"app"}))
 	r.Equal("from-env", cmd.String("name"))
 }
+
+func TestCommand_CommandNameAfterPositionalArg(t *testing.T) {
+	// Only the first positional argument selects a subcommand, so a
+	// command name later on is a plain argument and the flags after it
+	// still belong to the command being parsed.
+	tests := []struct {
+		name        string
+		args        []string
+		wantVerbose bool
+		wantArgs    []string
+		wantDeploy  bool
+	}{
+		{
+			name:        "command name after a positional arg",
+			args:        []string{"app", "file", "deploy", "--verbose"},
+			wantVerbose: true,
+			wantArgs:    []string{"file", "deploy"},
+		},
+		{
+			name:        "alias after a positional arg",
+			args:        []string{"app", "file", "d", "--verbose"},
+			wantVerbose: true,
+			wantArgs:    []string{"file", "d"},
+		},
+		{
+			name:        "padded command name",
+			args:        []string{"app", " deploy ", "--verbose"},
+			wantVerbose: true,
+			wantArgs:    []string{" deploy "},
+		},
+		{
+			name:        "plain word after a positional arg",
+			args:        []string{"app", "file", "other", "--verbose"},
+			wantVerbose: true,
+			wantArgs:    []string{"file", "other"},
+		},
+		{
+			name:        "command name first",
+			args:        []string{"app", "deploy", "--verbose"},
+			wantVerbose: true,
+			wantArgs:    []string{},
+			wantDeploy:  true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				gotVerbose bool
+				gotArgs    []string
+				gotDeploy  bool
+			)
+			cmd := &Command{
+				Name:  "app",
+				Flags: []Flag{&BoolFlag{Name: "verbose"}},
+				Commands: []*Command{
+					{
+						Name:    "deploy",
+						Aliases: []string{"d"},
+						Action: func(_ context.Context, cmd *Command) error {
+							gotDeploy = true
+							gotVerbose = cmd.Bool("verbose")
+							gotArgs = cmd.Args().Slice()
+							return nil
+						},
+					},
+				},
+				Action: func(_ context.Context, cmd *Command) error {
+					gotVerbose = cmd.Bool("verbose")
+					gotArgs = cmd.Args().Slice()
+					return nil
+				},
+			}
+
+			r := require.New(t)
+			r.NoError(cmd.Run(buildTestContext(t), tc.args))
+			r.Equal(tc.wantDeploy, gotDeploy)
+			r.Equal(tc.wantVerbose, gotVerbose)
+			r.Equal(tc.wantArgs, gotArgs)
+		})
+	}
+}

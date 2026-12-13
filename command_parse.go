@@ -122,9 +122,12 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) *Comm
 			// positional argument probably
 			tracef("rearrange-3 (cmd=%[1]q) check %[2]q", cmd.Name, firstArg)
 
-			// Let the selected child parse the flags after its name or abbreviation.
-			if cmd.Command(firstArg) != nil ||
-				(len(posArgs) == 0 && len(rargs) > 1 && cmd.matchesCommandPrefix(rargs[0], resolveFirstCommand)) {
+			// Let the selected child parse the flags after its name or
+			// abbreviation. Only the exact first positional argument can
+			// select a command (see run), so a later argument that happens
+			// to be a command name must not stop flag parsing.
+			if len(posArgs) == 0 && (cmd.Command(rargs[0]) != nil ||
+				(len(rargs) > 1 && cmd.matchesCommandPrefix(rargs[0], resolveFirstCommand))) {
 				posArgs = append(posArgs, rargs...)
 				return &stringSliceArgs{posArgs}, nil
 			}
