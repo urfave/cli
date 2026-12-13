@@ -162,6 +162,11 @@ type ActionableFlag interface {
 	RunAction(context.Context, *Command) error
 }
 
+// sourceFlag is implemented by flags whose value can come from Sources.
+type sourceFlag interface {
+	isFromSource() bool
+}
+
 // Flag is a common interface related to parsing flags in cli.
 // For more advanced flag parsing techniques, it is recommended that
 // this interface be implemented.
