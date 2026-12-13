@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -3992,6 +3993,34 @@ func TestStringMapFlagTrimsKeyLikeValue(t *testing.T) {
 			}
 			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--m", "a=1, b= 2 "}))
 			assert.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+func TestBoolConfigCountSourceReplacedBySubcommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag func(*int) Flag
+	}{
+		{"bool", func(n *int) Flag {
+			return &BoolFlag{Name: "v", Sources: EnvVars("BOOL_COUNT_V"), Config: BoolConfig{Count: n}}
+		}},
+		{"inverse", func(n *int) Flag {
+			return &BoolWithInverseFlag{Name: "v", Sources: EnvVars("BOOL_COUNT_V"), Config: BoolConfig{Count: n}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BOOL_COUNT_V", "true")
+			n := 0
+			cmd := &Command{
+				Name:     "app",
+				Writer:   io.Discard,
+				Flags:    []Flag{tc.flag(&n)},
+				Commands: []*Command{{Name: "sub"}},
+			}
+			require.NoError(t, cmd.Run(context.Background(), []string{"app", "sub", "--v"}))
+			assert.Equal(t, 1, n)
+			assert.Equal(t, 1, cmd.Command("sub").Count("v"))
 		})
 	}
 }

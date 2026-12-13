@@ -153,6 +153,7 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 	// replaces it (see FlagBase.Set).
 	if bif.fromSource {
 		bif.fromSource = false
+		bif.Config.uncount(bif.count)
 		bif.count = 0
 		bif.pset = false
 		bif.nset = false

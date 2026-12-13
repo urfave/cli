@@ -12,6 +12,14 @@ type BoolConfig struct {
 	Count *int
 }
 
+// uncount takes n back out of Count
+func (c *BoolConfig) uncount(n int) {
+	// c is nil for a config type that embeds a nil *BoolConfig
+	if c != nil && c.Count != nil {
+		*c.Count -= n
+	}
+}
+
 // boolValue needs to implement the boolFlag internal interface in flag
 // to be able to capture bool fields and values
 //
