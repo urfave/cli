@@ -23,7 +23,7 @@ func flagFromError(err error) (string, error) {
 	return trimmed, nil
 }
 
-func (cmd *Command) parseFlags(args Args) (Args, error) {
+func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) *Command) (Args, error) {
 	tracef("parsing flags from arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
 
 	cmd.setFlags = map[Flag]struct{}{}
@@ -122,9 +122,9 @@ func (cmd *Command) parseFlags(args Args) (Args, error) {
 			// positional argument probably
 			tracef("rearrange-3 (cmd=%[1]q) check %[2]q", cmd.Name, firstArg)
 
-			// if there is a command by that name let the command handle the
-			// rest of the parsing
-			if cmd.Command(firstArg) != nil {
+			// Let the selected child parse the flags after its name or abbreviation.
+			if cmd.Command(firstArg) != nil ||
+				(len(posArgs) == 0 && len(rargs) > 1 && cmd.matchesCommandPrefix(rargs[0], resolveFirstCommand)) {
 				posArgs = append(posArgs, rargs...)
 				return &stringSliceArgs{posArgs}, nil
 			}
@@ -299,6 +299,34 @@ func (cmd *Command) parseFlags(args Args) (Args, error) {
 
 	tracef("returning-2 (cmd=%[1]q) args %[2]q", cmd.Name, posArgs)
 	return &stringSliceArgs{posArgs}, nil
+}
+
+func (cmd *Command) matchesCommandPrefix(arg string, resolve func(string) *Command) bool {
+	if !cmd.PrefixMatchCommands || cmd.Root().shellCompletion {
+		return false
+	}
+	hasPrefix := func(child *Command) bool {
+		if strings.HasPrefix(child.Name, arg) {
+			return true
+		}
+		for _, alias := range child.Aliases {
+			if strings.HasPrefix(alias, arg) {
+				return true
+			}
+		}
+		return false
+	}
+	// The suggestion may be a fuzzy match. Only a literal name or alias prefix
+	// hands the remaining flags to a child.
+	if !slices.ContainsFunc(cmd.Commands, hasPrefix) {
+		return false
+	}
+	// Help and version flags on this command take precedence over dispatch.
+	if cmd.checkHelp() || (cmd.parent == nil && !cmd.HideVersion && checkVersion(cmd)) {
+		return false
+	}
+	child := resolve(arg)
+	return child != nil && hasPrefix(child)
 }
 
 // startsWithAppliedFlag reports whether a single-dash argument, given without
