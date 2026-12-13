@@ -219,7 +219,7 @@ cmd := &cli.Command{
 			Name: "meeting",
 			Config: cli.TimestampConfig{
 				Timezone: time.Local,
-				AvailableLayouts: []string{"2006-01-02T15:04:05"},
+				Layouts:  []string{"2006-01-02T15:04:05"},
 			},
 		},
 	},

@@ -38,6 +38,38 @@ func Test_ShowRootCommandHelp_NoVersion(t *testing.T) {
 	}
 }
 
+func TestArgumentRequiredUsageInCommandHelp(t *testing.T) {
+	tests := []struct {
+		name     string
+		required bool
+		expected string
+	}{
+		{name: "optional", expected: "test run [options] [sa]"},
+		{name: "required", required: true, expected: "test run [options] sa"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			output := &bytes.Buffer{}
+			cmd := &Command{
+				Name:   "test",
+				Writer: output,
+				Commands: []*Command{
+					{
+						Name: "run",
+						Arguments: []Argument{
+							&StringArg{Name: "sa", Required: test.required},
+						},
+					},
+				},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"test", "run", "--help"}))
+			require.Contains(t, output.String(), test.expected)
+		})
+	}
+}
+
 func Test_ShowRootCommandHelp_HideVersion(t *testing.T) {
 	output := new(bytes.Buffer)
 	cmd := &Command{Writer: output}
@@ -77,7 +109,7 @@ func TestShowCommandHelpAndExit(t *testing.T) {
 		Writer: output,
 	}
 
-	ShowCommandHelpAndExit(context.Background(), cmd, "ok", 42)
+	ShowCommandHelpAndExit(t.Context(), cmd, "ok", 42)
 
 	require.Equal(t, 42, lastExitCode)
 }
@@ -271,9 +303,9 @@ func Test_Version_Custom_Flags(t *testing.T) {
 func Test_helpCommand_Action_ErrorIfNoTopic(t *testing.T) {
 	cmd := &Command{}
 
-	_ = cmd.Run(context.Background(), []string{"foo", "bar"})
+	_ = cmd.Run(t.Context(), []string{"foo", "bar"})
 
-	err := helpCommandAction(context.Background(), cmd)
+	err := helpCommandAction(t.Context(), cmd)
 	require.Error(t, err, "expected error from helpCommandAction()")
 
 	exitErr, ok := err.(*exitError)
@@ -367,6 +399,62 @@ func TestHelpCommand_FullName(t *testing.T) {
 	}
 }
 
+func TestHelpCommand_NestedPath(t *testing.T) {
+	testCases := []struct {
+		name     string
+		args     []string
+		contains string
+	}{
+		{
+			name:     "help with a subcommand path",
+			args:     []string{"app", "help", "cmd", "subcmd"},
+			contains: "app cmd subcmd - runs subcmd",
+		},
+		{
+			name:     "help with a subcommand alias in the path",
+			args:     []string{"app", "help", "cmd", "s"},
+			contains: "app cmd subcmd - runs subcmd",
+		},
+		{
+			name:     "help flag with a subcommand path",
+			args:     []string{"app", "-h", "cmd", "subcmd"},
+			contains: "app cmd subcmd - runs subcmd",
+		},
+		{
+			name:     "help stops at an arg that is not a subcommand",
+			args:     []string{"app", "help", "cmd", "nope"},
+			contains: "app cmd - runs cmd",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			cmd := &Command{
+				Name: "app",
+				Commands: []*Command{
+					{
+						Name:  "cmd",
+						Usage: "runs cmd",
+						Commands: []*Command{
+							{
+								Name:    "subcmd",
+								Aliases: []string{"s"},
+								Usage:   "runs subcmd",
+							},
+						},
+					},
+				},
+				Writer:    out,
+				ErrWriter: out,
+			}
+
+			r := require.New(t)
+			r.NoError(cmd.Run(buildTestContext(t), tc.args))
+			r.Contains(out.String(), tc.contains)
+		})
+	}
+}
+
 func Test_helpCommand_HideHelpCommand(t *testing.T) {
 	buf := &bytes.Buffer{}
 	cmd := &Command{
@@ -390,9 +478,9 @@ func Test_helpCommand_HideHelpFlag(t *testing.T) {
 
 func Test_helpSubcommand_Action_ErrorIfNoTopic(t *testing.T) {
 	cmd := &Command{}
-	_ = cmd.Run(context.Background(), []string{"foo", "bar"})
+	_ = cmd.Run(t.Context(), []string{"foo", "bar"})
 
-	err := helpCommandAction(context.Background(), cmd)
+	err := helpCommandAction(t.Context(), cmd)
 	require.Error(t, err, "expected error from helpCommandAction(), but got nil")
 
 	exitErr, ok := err.(*exitError)
@@ -619,6 +707,9 @@ func TestShowCommandHelp_HelpPrinterCustom(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.template != "" {
+				skipIfNoTemplates(t)
+			}
 			r := require.New(t)
 
 			defer func(old HelpPrinterCustomFunc) {
@@ -694,6 +785,8 @@ func TestShowSubcommandHelp_CommandAliases(t *testing.T) {
 }
 
 func TestShowCommandHelp_Customtemplate(t *testing.T) {
+	skipIfNoTemplates(t)
+
 	cmd := &Command{
 		Name: "foo",
 		Commands: []*Command{
@@ -872,6 +965,38 @@ GLOBAL OPTIONS:
 	assert.Contains(t, output.String(), expected, "expected output to include global options")
 }
 
+func TestShowSubcommandHelp_InheritedPersistentOptions(t *testing.T) {
+	cmd := &Command{
+		Flags: []Flag{
+			&StringFlag{Name: "root-persistent"},
+			&StringFlag{Name: "shared", Usage: "from root"},
+		},
+		Commands: []*Command{
+			{
+				Name: "mid",
+				Flags: []Flag{
+					&StringFlag{Name: "mid-persistent"},
+					&StringFlag{Name: "shared", Usage: "from intermediate"},
+				},
+				Commands: []*Command{
+					{
+						Name: "leaf",
+					},
+				},
+			},
+		},
+	}
+
+	output := &bytes.Buffer{}
+	cmd.Writer = output
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"root", "mid", "leaf", "--help"}))
+	assert.Contains(t, output.String(), "--root-persistent string")
+	assert.Contains(t, output.String(), "--mid-persistent string")
+	assert.Contains(t, output.String(), "from intermediate")
+	assert.NotContains(t, output.String(), "from root")
+}
+
 func TestShowSubcommandHelp_SubcommandUsageText(t *testing.T) {
 	cmd := &Command{
 		Commands: []*Command{
@@ -997,6 +1122,9 @@ func TestShowRootCommandHelp_HelpPrinter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.template != "" {
+				skipIfNoTemplates(t)
+			}
 			defer func(old HelpPrinterFunc) {
 				HelpPrinter = old
 			}(HelpPrinter)
@@ -1056,6 +1184,9 @@ func TestShowRootCommandHelp_HelpPrinterCustom(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.template != "" {
+				skipIfNoTemplates(t)
+			}
 			defer func(old HelpPrinterCustomFunc) {
 				HelpPrinterCustom = old
 			}(HelpPrinterCustom)
@@ -1080,6 +1211,8 @@ func TestShowRootCommandHelp_HelpPrinterCustom(t *testing.T) {
 }
 
 func TestShowRootCommandHelp_CustomAppTemplate(t *testing.T) {
+	skipIfNoTemplates(t)
+
 	cmd := &Command{
 		Commands: []*Command{
 			{
@@ -1271,8 +1404,11 @@ func TestHideHelpCommand_WithHideHelp(t *testing.T) {
 }
 
 func TestHideHelpCommand_WithSubcommands(t *testing.T) {
+	out := &bytes.Buffer{}
 	cmd := &Command{
 		HideHelpCommand: true,
+		Writer:          out,
+		ErrWriter:       out,
 		Commands: []*Command{
 			{
 				Name: "nully",
@@ -1289,7 +1425,72 @@ func TestHideHelpCommand_WithSubcommands(t *testing.T) {
 
 	r.ErrorContains(cmd.Run(buildTestContext(t), []string{"cli.test", "help"}), "No help topic for 'help'")
 	r.NoError(cmd.Run(buildTestContext(t), []string{"cli.test", "--help"}))
+
+	out.Reset()
+	r.ErrorContains(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "help"}), "No help topic for 'help'")
+	r.NoError(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "--help"}))
+	r.NotContains(out.String(), "help, h")
+
+	out.Reset()
+	r.ErrorContains(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "nully2", "help"}), "No help topic for 'help'")
+	r.NoError(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "nully2", "--help"}))
+	r.NotContains(out.String(), "help, h")
 }
+
+// A subcommand cannot re-enable the help command once an ancestor has hidden
+// it. This mirrors HideHelp, which has always been inherited the same way.
+func TestHideHelpCommand_SubcommandCannotOptBackIn(t *testing.T) {
+	out := &bytes.Buffer{}
+	cmd := &Command{
+		HideHelpCommand: true,
+		Writer:          out,
+		ErrWriter:       out,
+		Commands: []*Command{
+			{
+				Name:            "nully",
+				HideHelpCommand: false, // ignored, the root already hid it
+			},
+		},
+	}
+
+	r := require.New(t)
+
+	r.ErrorContains(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "help"}), "No help topic for 'help'")
+	r.NoError(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "--help"}))
+	r.NotContains(out.String(), "help, h")
+}
+
+// The same inheritance already applies to HideHelp, so the two fields stay
+// consistent with each other.
+func TestHideHelp_SubcommandCannotOptBackIn(t *testing.T) {
+	cmd := &Command{
+		HideHelp: true,
+		Writer:   io.Discard,
+		Commands: []*Command{
+			{
+				Name:     "nully",
+				HideHelp: false, // ignored, the root already hid it
+			},
+		},
+	}
+
+	r := require.New(t)
+
+	r.ErrorContains(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "help"}), "No help topic for 'help'")
+	r.ErrorContains(cmd.Run(buildTestContext(t), []string{"cli.test", "nully", "--help"}), providedButNotDefinedErrMsg)
+}
+
+type completionOnlyFlag struct {
+	name string
+}
+
+func (f *completionOnlyFlag) String() string           { return "" }
+func (f *completionOnlyFlag) Get() any                 { return nil }
+func (f *completionOnlyFlag) PreParse() error          { return nil }
+func (f *completionOnlyFlag) PostParse() error         { return nil }
+func (f *completionOnlyFlag) Set(string, string) error { return nil }
+func (f *completionOnlyFlag) Names() []string          { return []string{f.name} }
+func (f *completionOnlyFlag) IsSet() bool              { return false }
 
 func TestDefaultCompleteWithFlags(t *testing.T) {
 	origArgv := os.Args
@@ -1308,6 +1509,24 @@ func TestDefaultCompleteWithFlags(t *testing.T) {
 			argv:     []string{"prog", "cmd"},
 			env:      map[string]string{"SHELL": "bash"},
 			expected: "",
+		},
+		{
+			name: "persistent-flag-after-positional-argument",
+			cmd: &Command{
+				Name: "add",
+				Arguments: []Argument{
+					&StringArg{Name: "arg1"},
+				},
+				parent: &Command{
+					Name: "app",
+					Flags: []Flag{
+						&StringFlag{Name: "config", Usage: "path to config file"},
+					},
+				},
+			},
+			argv:     []string{"app", "add", "value", "--conf", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--config:path to config file\n",
 		},
 		{
 			name: "typical-flag-suggestion",
@@ -1329,7 +1548,56 @@ func TestDefaultCompleteWithFlags(t *testing.T) {
 			},
 			argv:     []string{"cmd", "--e", completionFlag},
 			env:      map[string]string{"SHELL": "bash"},
-			expected: "--excitement\n",
+			expected: "--excitement\n--everybody-jump-on\n",
+		},
+		{
+			name: "shared-local-and-persistent-flag-is-suggested-once",
+			cmd: func() *Command {
+				shared := &BoolFlag{Name: "verbose"}
+				return &Command{
+					Flags:  []Flag{shared},
+					parent: &Command{Name: "app", Flags: []Flag{shared}},
+				}
+			}(),
+			argv:     []string{"app", "sub", "--ver", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--verbose\n",
+		},
+		{
+			name: "custom-flag-without-visible-flag-is-suggested",
+			cmd: &Command{
+				Flags: []Flag{&completionOnlyFlag{name: "custom"}},
+			},
+			argv:     []string{"app", "--cus", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--custom\n",
+		},
+		{
+			name: "mutually-exclusive-flags-are-suggested",
+			cmd: &Command{
+				MutuallyExclusiveFlags: []MutuallyExclusiveFlags{{
+					Flags: [][]Flag{
+						{&BoolFlag{Name: "alpha"}},
+						{&BoolFlag{Name: "also"}},
+					},
+				}},
+			},
+			argv:     []string{"app", "--al", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--alpha\n--also\n",
+		},
+		{
+			name: "skip-flag-parsing-does-not-suggest-parent-flags",
+			cmd: &Command{
+				SkipFlagParsing: true,
+				parent: &Command{
+					Name:  "app",
+					Flags: []Flag{&BoolFlag{Name: "root-flag"}},
+				},
+			},
+			argv:     []string{"app", "sub", "--r", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "",
 		},
 		{
 			name: "typical-flag-suggestion-hidden-bool",
@@ -1351,7 +1619,102 @@ func TestDefaultCompleteWithFlags(t *testing.T) {
 			},
 			argv:     []string{"cmd", "--e", completionFlag},
 			env:      map[string]string{"SHELL": "bash"},
-			expected: "",
+			expected: "--everybody-jump-on\n",
+		},
+		{
+			name: "typical-flag-suggestion-hidden-non-bool",
+			cmd: &Command{
+				Flags: []Flag{
+					&StringFlag{Name: "excellent", Hidden: true},
+					&StringFlag{Name: "excitement"},
+				},
+				parent: &Command{
+					Name: "cmd",
+					Flags: []Flag{
+						&BoolFlag{Name: "happiness"},
+						&Int64Flag{Name: "everybody-jump-on"},
+					},
+					Commands: []*Command{
+						{Name: "putz"},
+					},
+				},
+			},
+			argv:     []string{"cmd", "--e", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--excitement\n--everybody-jump-on\n",
+		},
+		{
+			name: "typical-flag-suggestion-hidden-bool-with-inverse",
+			cmd: &Command{
+				Flags: []Flag{
+					&BoolWithInverseFlag{Name: "excellent", Hidden: true},
+					&BoolWithInverseFlag{Name: "excitement"},
+				},
+				parent: &Command{
+					Name: "cmd",
+					Flags: []Flag{
+						&BoolFlag{Name: "happiness"},
+						&Int64Flag{Name: "everybody-jump-on"},
+					},
+					Commands: []*Command{
+						{Name: "putz"},
+					},
+				},
+			},
+			argv:     []string{"cmd", "--e", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--excitement\n--everybody-jump-on\n",
+		},
+		{
+			name: "flag-suggestion-long-alias-of-short-flag",
+			cmd: &Command{
+				Flags: []Flag{
+					&BoolFlag{Name: "v", Aliases: []string{"verbose"}},
+					&BoolFlag{Name: "x"},
+				},
+				parent: &Command{Name: "cmd"},
+			},
+			argv:     []string{"cmd", "--", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--verbose\n",
+		},
+		{
+			name: "flag-suggestion-short-flag-after-single-dash",
+			cmd: &Command{
+				Flags: []Flag{
+					&BoolFlag{Name: "v", Aliases: []string{"verbose"}},
+				},
+				parent: &Command{Name: "cmd"},
+			},
+			argv:     []string{"cmd", "-", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "-v\n",
+		},
+		{
+			name: "flag-suggestion-bool-with-inverse",
+			cmd: &Command{
+				Flags: []Flag{
+					&BoolWithInverseFlag{Name: "color"},
+					&BoolWithInverseFlag{Name: "d", Aliases: []string{"dry-run"}},
+					&BoolWithInverseFlag{Name: "keep", InversePrefix: "dont-"},
+				},
+				parent: &Command{Name: "cmd"},
+			},
+			argv:     []string{"cmd", "--no", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--no-color\n--no-dry-run\n",
+		},
+		{
+			name: "flag-suggestion-bool-with-inverse-custom-prefix",
+			cmd: &Command{
+				Flags: []Flag{
+					&BoolWithInverseFlag{Name: "keep", InversePrefix: "dont-"},
+				},
+				parent: &Command{Name: "cmd"},
+			},
+			argv:     []string{"cmd", "--", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--keep\n--dont-keep\n",
 		},
 		{
 			name: "flag-suggestion-double-dash-shows-all-flags",
@@ -1373,7 +1736,7 @@ func TestDefaultCompleteWithFlags(t *testing.T) {
 			},
 			argv:     []string{"cmd", "--e", "--", completionFlag},
 			env:      map[string]string{"SHELL": "bash"},
-			expected: "--excitement\n--hat-shape\n",
+			expected: "--excitement\n--hat-shape\n--happiness\n--everybody-jump-on\n",
 		},
 		{
 			name: "typical-command-suggestion",
@@ -1439,7 +1802,7 @@ func TestDefaultCompleteWithFlags(t *testing.T) {
 			},
 			argv:     []string{"cmd", "putz", "-e", completionFlag},
 			env:      map[string]string{"SHELL": "zsh"},
-			expected: "--excitement:an exciting flag\n",
+			expected: "--excitement:an exciting flag\n--everybody-jump-on\n",
 		},
 		{
 			name: "zsh-autocomplete-with-empty-flag-descriptions",
@@ -1459,7 +1822,7 @@ func TestDefaultCompleteWithFlags(t *testing.T) {
 			},
 			argv:     []string{"cmd", "putz", "-e", completionFlag},
 			env:      map[string]string{"SHELL": "zsh"},
-			expected: "--excitement\n",
+			expected: "--excitement\n--everybody-jump-on\n",
 		},
 	} {
 		t.Run(tc.name, func(ct *testing.T) {
@@ -1505,6 +1868,42 @@ func TestMutuallyExclusiveFlags(t *testing.T) {
 	_ = ShowRootCommandHelp(cmd)
 
 	assert.Contains(t, writer.String(), "--s1", "written help does not include mutex flag")
+}
+
+func TestMutuallyExclusiveFlags_StringerInHelpOutput(t *testing.T) {
+	writer := &bytes.Buffer{}
+	cmd := &Command{
+		Name:   "cmd",
+		Writer: writer,
+		MutuallyExclusiveFlags: []MutuallyExclusiveFlags{
+			{
+				Stringer: func(f Flag) string {
+					return "--" + f.Names()[0] + "\tcustom stringer output"
+				},
+				Flags: [][]Flag{
+					{
+						&StringFlag{Name: "s1"},
+					},
+					{
+						&StringFlag{Name: "s2"},
+					},
+				},
+			},
+		},
+	}
+
+	r, w, _ := os.Pipe()
+	cmd.Writer = w
+
+	assert.NoError(t, cmd.Run(buildTestContext(t), []string{"cmd", "--help"}))
+
+	w.Close()
+	buf := make([]byte, 4096)
+	n, _ := r.Read(buf)
+	out := string(buf[:n])
+
+	assert.Contains(t, out, "custom stringer output", "help output does not reflect the group's custom Stringer")
+	assert.NotContains(t, out, "(default:", "help output should not fall back to the default FlagStringer format")
 }
 
 func TestWrap(t *testing.T) {
@@ -1638,7 +2037,7 @@ func TestWrappedCommandHelp(t *testing.T) {
 
 	r := require.New(t)
 
-	r.NoError(ShowCommandHelp(context.Background(), cmd, "add"))
+	r.NoError(ShowCommandHelp(t.Context(), cmd, "add"))
 	r.Equal(`NAME:
    cli.test add - add a task
                   to the list
@@ -1800,6 +2199,25 @@ OPTIONS:
 	)
 }
 
+func TestCategorizedFlagsBeforeGlobalOptions(t *testing.T) {
+	output := new(bytes.Buffer)
+	cmd := &Command{
+		Name:   "app",
+		Writer: output,
+		Flags:  []Flag{&BoolFlag{Name: "verbose", Usage: "more output"}},
+		Commands: []*Command{
+			{
+				Name:   "deploy",
+				Flags:  []Flag{&BoolFlag{Name: "force", Usage: "force it", Category: "Danger"}},
+				Action: func(context.Context, *Command) error { return nil },
+			},
+		},
+	}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "deploy", "--help"}))
+	assert.Contains(t, output.String(), "   --force  force it\n\nGLOBAL OPTIONS:\n")
+}
+
 func TestCategorizedHelp(t *testing.T) {
 	// Reset HelpPrinter after this test.
 	defer func(old HelpPrinterFunc) {
@@ -1880,7 +2298,6 @@ GLOBAL OPTIONS:
 
    --intd int, --altd1 int, --altd2 int  (default: 0)
    --m1 string                           
-
 `, output.String())
 }
 
@@ -1891,6 +2308,7 @@ func Test_checkShellCompleteFlag(t *testing.T) {
 		cmd                 *Command
 		arguments           []string
 		wantShellCompletion bool
+		wantPastDoubleDash  bool
 		wantArgs            []string
 	}{
 		{
@@ -1919,12 +2337,11 @@ func Test_checkShellCompleteFlag(t *testing.T) {
 			wantArgs:            []string{"foo"},
 		},
 		{
-			name:      "arguments include double dash",
-			arguments: []string{"--", "foo", completionFlag},
-			cmd: &Command{
-				EnableShellCompletion: true,
-			},
-			wantShellCompletion: false,
+			name:                "arguments include double dash",
+			arguments:           []string{"--", "foo", completionFlag},
+			cmd:                 &Command{EnableShellCompletion: true},
+			wantShellCompletion: true,
+			wantPastDoubleDash:  true,
 			wantArgs:            []string{"--", "foo"},
 		},
 		{
@@ -1945,14 +2362,23 @@ func Test_checkShellCompleteFlag(t *testing.T) {
 			wantShellCompletion: true,
 			wantArgs:            []string{"foo", "--"},
 		},
+		{
+			name:      "no arguments at all",
+			arguments: []string{},
+			cmd: &Command{
+				EnableShellCompletion: true,
+			},
+			wantShellCompletion: false,
+			wantArgs:            []string{},
+		},
 	}
 
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			shellCompletion, args := checkShellCompleteFlag(tt.cmd, tt.arguments)
 			assert.Equal(t, tt.wantShellCompletion, shellCompletion)
+			assert.Equal(t, tt.wantPastDoubleDash, tt.cmd.shellCompletionPastDoubleDash)
 			assert.Equal(t, tt.wantArgs, args)
 		})
 	}
@@ -2073,15 +2499,71 @@ func TestCommandHelpSuggest(t *testing.T) {
 
 	cmd.setupDefaults([]string{"foo"})
 
-	err := ShowCommandHelp(context.Background(), cmd, "put")
-	assert.ErrorContains(t, err, "No help topic for 'put'. putz")
+	err := ShowCommandHelp(t.Context(), cmd, "put")
+	assert.EqualError(t, err, `No help topic for 'put'. Did you mean "putz"?`)
+}
+
+func TestCommandHelpSuggestFromRun(t *testing.T) {
+	for _, args := range [][]string{
+		{"app", "instal"},
+		{"app", "help", "instal"},
+	} {
+		t.Run(strings.Join(args[1:], " "), func(t *testing.T) {
+			cmd := &Command{
+				Name:    "app",
+				Suggest: true,
+				Writer:  io.Discard,
+				Commands: []*Command{
+					{
+						Name:   "install",
+						Action: func(context.Context, *Command) error { return nil },
+					},
+				},
+			}
+
+			err := cmd.Run(buildTestContext(t), args)
+
+			assert.EqualError(t, err, `No help topic for 'instal'. Did you mean "install"?`)
+			var exitErr ExitCoder
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, 3, exitErr.ExitCode())
+		})
+	}
+}
+
+func TestCommandHelpSuggestHiddenCommand(t *testing.T) {
+	cmd := &Command{
+		Suggest: true,
+		Commands: []*Command{
+			{
+				Name:   "putz",
+				Hidden: true,
+			},
+			{
+				Name: "pull",
+			},
+		},
+	}
+
+	cmd.setupDefaults([]string{"foo"})
+
+	err := ShowCommandHelp(t.Context(), cmd, "put")
+	assert.EqualError(t, err, `No help topic for 'put'. Did you mean "pull"?`)
 }
 
 func TestWrapLine(t *testing.T) {
 	assert.Equal(t, "    ", wrapLine("    ", 0, 3, " "))
 }
 
+func TestWrapLineCountsRunes(t *testing.T) {
+	// "é" is one column but two bytes.
+	assert.Equal(t, "ab  éé", wrapLine("ab  éé", 0, 6, ""))
+	assert.Equal(t, "éé éé éé\néé éé éé\néé", wrapLine("éé éé éé éé éé éé éé", 0, 8, ""))
+}
+
 func TestPrintHelpCustomTemplateError(t *testing.T) {
+	skipIfNoTemplates(t)
+
 	tmpls := []*string{
 		&helpNameTemplate,
 		&argsTemplate,
@@ -2143,4 +2625,37 @@ func TestCustomUsageCommandHelp(t *testing.T) {
 
 	_ = cmd.Run(buildTestContext(t), []string{"app", "help"})
 	assert.Contains(t, out.String(), UsageCommandHelp)
+}
+
+func skipIfNoTemplates(t *testing.T) {
+	t.Helper()
+	if !templatesSupported {
+		t.Skip("custom templates are not supported with urfave_cli_no_template build tag")
+	}
+}
+
+func TestCommandListAlignsNonASCIINames(t *testing.T) {
+	out := &bytes.Buffer{}
+	cmd := &Command{
+		Name:            "app",
+		Writer:          out,
+		HideHelpCommand: true,
+		Commands: []*Command{
+			{Name: "café", Usage: "order a coffee"},
+			{Name: "tea", Usage: "order a tea"},
+			{Name: "naïve", Usage: "skip the checks\nand the prompts", Category: "modes"},
+			{Name: "fast", Usage: "go fast", Category: "modes"},
+		},
+	}
+
+	require.NoError(t, cmd.Run(t.Context(), []string{"app", "--help"}))
+	require.Contains(t, out.String(), `COMMANDS:
+   café  order a coffee
+   tea   order a tea
+
+   modes:
+     naïve  skip the checks
+            and the prompts
+     fast   go fast
+`)
 }

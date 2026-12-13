@@ -5,10 +5,12 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"math"
 	"net/http"
@@ -29,7 +31,7 @@ const (
 	goodNewsEmoji     = "✨"
 	checksPassedEmoji = "✅"
 
-	gfmrunVersion = "v1.3.0"
+	gfmrunVersion = "v1.3.3"
 
 	v3diffWarning = `
 # The unified diff above indicates that the public API surface area
@@ -195,8 +197,8 @@ func runCmd(ctx context.Context, arg string, args ...string) error {
 	return cmd.Run()
 }
 
-func downloadFile(src, dest string, dirPerm, perm os.FileMode) error {
-	req, err := http.NewRequest(http.MethodGet, src, nil)
+func downloadFile(ctx context.Context, src, dest string, dirPerm, perm os.FileMode) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -329,22 +331,19 @@ func GfmrunActionFunc(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	dirPath := cmd.Args().Get(0)
-	if dirPath == "" {
-		dirPath = "README.md"
-	}
+	dirPath := cmp.Or(cmd.Args().Get(0), "README.md")
 
 	walk := cmd.Bool("walk")
 	sources := []string{}
 
 	if walk {
 		// Walk the directory and find all markdown files.
-		err := filepath.Walk(dirPath, func(path string, info os.FileInfo, err error) error {
+		err := filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 
-			if info.IsDir() {
+			if d.IsDir() {
 				return nil
 			}
 
@@ -438,40 +437,31 @@ func GfmrunActionFunc(ctx context.Context, cmd *cli.Command) error {
 // of https://github.com/urfave/cli/issues/1057
 func checkBinarySizeActionFunc(ctx context.Context, cmd *cli.Command) (err error) {
 	const (
-		cliSourceFilePath    = "./examples/example-cli/example-cli.go"
-		cliBuiltFilePath     = "./examples/example-cli/built-example"
-		helloSourceFilePath  = "./examples/example-hello-world/example-hello-world.go"
-		helloBuiltFilePath   = "./examples/example-hello-world/built-example"
-		desiredMaxBinarySize = 2.2
-		desiredMinBinarySize = 1.49
+		desiredMaxBinarySize = 2.3
+		desiredMinBinarySize = 1.59
 		mbStringFormatter    = "%.1fMB"
 	)
 
 	tags := cmd.String("tags")
 
-	// get cli example size
-	cliSize, err := getSize(ctx, cliSourceFilePath, cliBuiltFilePath, tags)
+	cliSizeDiff, err := getCLISize(ctx, tags)
 	if err != nil {
 		return err
 	}
 
-	// get hello world size
-	helloSize, err := getSize(ctx, helloSourceFilePath, helloBuiltFilePath, tags)
+	// Also get the size with urfave_cli_no_template build tag,
+	// for informational purposes.
+	noTmplTags := "urfave_cli_no_template"
+	if tags != "" {
+		noTmplTags = tags + "," + noTmplTags
+	}
+	noTmplSizeDiff, err := getCLISize(ctx, noTmplTags)
 	if err != nil {
 		return err
 	}
 
-	// The CLI size diff is the number we are interested in.
-	// This tells us how much our CLI package contributes to the binary size.
-	cliSizeDiff := cliSize - helloSize
-
-	// get human readable size, in MB with one decimal place.
-	// example output is: 35.2MB. (note: this simply an example)
-	// that output is much easier to reason about than the `35223432`
-	// that you would see output without the rounding
-	fileSizeInMB := float64(cliSizeDiff) / float64(1000000)
-	roundedFileSize := math.Round(fileSizeInMB*10) / 10
-	roundedFileSizeString := fmt.Sprintf(mbStringFormatter, roundedFileSize)
+	roundedFileSize := roundToMB(cliSizeDiff)
+	roundedFileSizeString := roundToMBString(cliSizeDiff)
 
 	// check against bounds
 	isLessThanDesiredMin := roundedFileSize < desiredMinBinarySize
@@ -481,6 +471,7 @@ func checkBinarySizeActionFunc(ctx context.Context, cmd *cli.Command) (err error
 
 	// show guidance
 	fmt.Printf("\n%s is the current binary size\n", roundedFileSizeString)
+	fmt.Printf("%s is the current binary size with urfave_cli_no_template build tag\n", roundToMBString(noTmplSizeDiff))
 	// show guidance for min size
 	if isLessThanDesiredMin {
 		fmt.Printf("  %s %s is the target min size\n", goodNewsEmoji, desiredMinSizeString)
@@ -587,7 +578,7 @@ func EnsureGfmrunActionFunc(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	return downloadFile(gfmrunURL.String(), gfmrunExe, 0o755, 0o755)
+	return downloadFile(ctx, gfmrunURL.String(), gfmrunExe, 0o755, 0o755)
 }
 
 func EnsureMkdocsActionFunc(ctx context.Context, cmd *cli.Command) error {
@@ -678,6 +669,44 @@ func V3Diff(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	return err
+}
+
+// getCLISize returns how much the cli package contributes to the binary size,
+// by comparing the sizes of the cli example and the hello world example.
+func getCLISize(ctx context.Context, tags string) (int64, error) {
+	const (
+		cliSourceFilePath   = "./examples/example-cli/example-cli.go"
+		cliBuiltFilePath    = "./examples/example-cli/built-example"
+		helloSourceFilePath = "./examples/example-hello-world/example-hello-world.go"
+		helloBuiltFilePath  = "./examples/example-hello-world/built-example"
+	)
+
+	// get cli example size
+	cliSize, err := getSize(ctx, cliSourceFilePath, cliBuiltFilePath, tags)
+	if err != nil {
+		return 0, err
+	}
+
+	// get hello world size
+	helloSize, err := getSize(ctx, helloSourceFilePath, helloBuiltFilePath, tags)
+	if err != nil {
+		return 0, err
+	}
+
+	// The CLI size diff is the number we are interested in.
+	// This tells us how much our CLI package contributes to the binary size.
+	return cliSize - helloSize, nil
+}
+
+// roundToMB returns size in MB, rounded to one decimal place.
+func roundToMB(size int64) float64 {
+	return math.Round(float64(size)/1e6*10) / 10
+}
+
+// roundToMBString returns size in MB, in a human readable form,
+// such as 35.2MB. This is much easier to reason about than 35223432.
+func roundToMBString(size int64) string {
+	return fmt.Sprintf("%.1fMB", roundToMB(size))
 }
 
 func getSize(ctx context.Context, sourcePath, builtPath, tags string) (int64, error) {

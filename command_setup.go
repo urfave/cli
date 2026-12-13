@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,7 +25,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		cmd.ShellComplete = DefaultCompleteWithFlags
 	}
 
-	if cmd.Name == "" && isRoot {
+	if cmd.Name == "" && isRoot && len(osArgs) > 0 {
 		name := filepath.Base(osArgs[0])
 		tracef("setting cmd.Name from first arg basename (cmd=%[1]q)", name)
 		cmd.Name = name
@@ -79,9 +80,13 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		tracef("visiting all flags given AllowExtFlags=true (cmd=%[1]q)", cmd.Name)
 		// add global flags added by other packages
 		flag.VisitAll(func(f *flag.Flag) {
-			// skip test flags
-			if !strings.HasPrefix(f.Name, ignoreFlagPrefix) {
-				cmd.Flags = append(cmd.Flags, &extFlag{f})
+			// skip test flags, and flags whose name a flag of this command
+			// or a persistent flag of an ancestor already has, as that flag
+			// wins. An ancestor's Go flags are persistent too.
+			if !strings.HasPrefix(f.Name, ignoreFlagPrefix) &&
+				!flagNamesInUse(cmd.allFlags(), []string{f.Name}) &&
+				!cmd.hasPersistentFlagNameOnAncestor(f.Name) {
+				cmd.Flags = append(cmd.Flags, &extFlag{f: f, set: flag.CommandLine.Set})
 			}
 		})
 	}
@@ -122,16 +127,17 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	}
 
 	if isRoot && cmd.EnableShellCompletion || cmd.ConfigureShellCompletionCommand != nil {
-		completionCommand := buildCompletionCommand(cmd.Name)
-
+		name := completionCommandName
 		if cmd.ShellCompletionCommandName != "" {
 			tracef(
 				"setting completion command name (%[1]q) from "+
 					"cmd.ShellCompletionCommandName (cmd=%[2]q)",
 				cmd.ShellCompletionCommandName, cmd.Name,
 			)
-			completionCommand.Name = cmd.ShellCompletionCommandName
+			name = cmd.ShellCompletionCommandName
 		}
+
+		completionCommand := buildCompletionCommand(cmd.Name, name)
 
 		tracef("appending completionCommand (cmd=%[1]q)", cmd.Name)
 		cmd.appendCommand(completionCommand)
@@ -153,6 +159,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	tracef("setting category on mutually exclusive flags (cmd=%[1]q)", cmd.Name)
 	for _, grp := range cmd.MutuallyExclusiveFlags {
 		grp.propagateCategory()
+		grp.propagateStringer()
 	}
 
 	tracef("setting flag categories (cmd=%[1]q)", cmd.Name)
@@ -170,6 +177,11 @@ func (cmd *Command) setupCommandGraph() {
 	tracef("setting up command graph (cmd=%[1]q)", cmd.Name)
 
 	_ = cmd.Walk(func(sub *Command) error {
+		// help can show a command's flags before it runs, or without running
+		// it, and a map flag's help shows the key-value separator
+		for _, f := range sub.allFlags() {
+			sub.setMultiValueParsingConfig(f)
+		}
 		for _, subCmd := range sub.Commands {
 			subCmd.parent = sub
 			subCmd.setupSubcommand()
@@ -196,6 +208,7 @@ func (cmd *Command) setupSubcommand() {
 	tracef("setting category on mutually exclusive flags (cmd=%[1]q)", cmd.Name)
 	for _, grp := range cmd.MutuallyExclusiveFlags {
 		grp.propagateCategory()
+		grp.propagateStringer()
 	}
 
 	tracef("setting flag categories (cmd=%[1]q)", cmd.Name)
@@ -205,10 +218,8 @@ func (cmd *Command) setupSubcommand() {
 func flagNamesInUse(flags []Flag, names []string) bool {
 	for _, name := range names {
 		for _, fl := range flags {
-			for _, flagName := range fl.Names() {
-				if flagName == name {
-					return true
-				}
+			if slices.Contains(fl.Names(), name) {
+				return true
 			}
 		}
 	}
@@ -227,6 +238,17 @@ func (cmd *Command) hideHelp() bool {
 	return false
 }
 
+func (cmd *Command) hideHelpCommand() bool {
+	tracef("hide help command (cmd=%[1]q)", cmd.Name)
+	for c := cmd; c != nil; c = c.parent {
+		if c.HideHelpCommand {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (cmd *Command) ensureHelp() {
 	tracef("ensuring help (cmd=%[1]q)", cmd.Name)
 
@@ -234,7 +256,13 @@ func (cmd *Command) ensureHelp() {
 
 	if !cmd.hideHelp() {
 		if cmd.Command(helpCommand.Name) == nil {
-			if !cmd.HideHelpCommand {
+			if !cmd.hideHelpCommand() {
+				// Drop any alias a user command already claims (e.g. h
+				// for history) so the user command wins and help does not
+				// list it, as for the help and version flags.
+				helpCommand.Aliases = slices.DeleteFunc(helpCommand.Aliases, func(alias string) bool {
+					return cmd.Command(alias) != nil
+				})
 				tracef("appending helpCommand (cmd=%[1]q)", cmd.Name)
 				cmd.appendCommand(helpCommand)
 			}
@@ -245,14 +273,21 @@ func (cmd *Command) ensureHelp() {
 				var localHelpFlag Flag
 				if globalHelpFlag, ok := HelpFlag.(*BoolFlag); ok {
 					flag := *globalHelpFlag
+					// Drop any alias a user flag already claims (e.g. -h
+					// for --host) so the user flag wins but --help still
+					// works, as for the version flag.
+					flag.Aliases = dropClashingAliases(flag.Aliases, cmd.allFlags(), flag.Name)
 					localHelpFlag = &flag
 				} else {
 					localHelpFlag = HelpFlag
 				}
 
-				tracef("appending HelpFlag (cmd=%[1]q)", cmd.Name)
-				cmd.appendFlag(localHelpFlag)
-				cmd.globaHelpFlagAdded = true
+				if !flagNamesInUse(cmd.allFlags(), localHelpFlag.Names()) {
+					tracef("appending HelpFlag (cmd=%[1]q)", cmd.Name)
+					cmd.appendFlag(localHelpFlag)
+					cmd.helpFlag = localHelpFlag
+					cmd.globaHelpFlagAdded = true
+				}
 			} else {
 				tracef("HelpFlag already added, skip (cmd=%[1]q)", cmd.Name)
 			}

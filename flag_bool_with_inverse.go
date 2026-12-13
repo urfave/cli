@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -18,7 +21,8 @@ type BoolWithInverseFlag struct {
 	Sources          ValueSourceChain                            `json:"-"`                // sources to load flag value from
 	Required         bool                                        `json:"required"`         // whether the flag is required or not
 	Hidden           bool                                        `json:"hidden"`           // whether to hide the flag in help output
-	Local            bool                                        `json:"local"`            // whether the flag needs to be applied to subcommands as well
+	Deprecated       string                                      `json:"deprecated"`       // deprecation message, if set a warning is printed when the flag is set
+	Local            bool                                        `json:"local"`            // whether the flag is only for this command and not accepted by subcommands
 	Value            bool                                        `json:"defaultValue"`     // default value for this flag if not set by from any source
 	Destination      *bool                                       `json:"-"`                // destination pointer for value when set
 	Aliases          []string                                    `json:"aliases"`          // Aliases that are allowed for this flag
@@ -33,18 +37,41 @@ type BoolWithInverseFlag struct {
 	// unexported fields for internal use
 	count      int   // number of times the flag has been set
 	hasBeenSet bool  // whether the flag has been set from env or file
+	fromSource bool  // whether the current value came from Sources
 	applied    bool  // whether the flag has been applied to a flag set already
 	value      Value // value representing this flag's value
 	pset       bool
 	nset       bool
+	stringer   FlagStringFunc // optional per-flag override of FlagStringer
+}
+
+// SetStringer overrides the [FlagStringFunc] used by this flag's String
+// method. Passing nil restores the default behavior of using the
+// package-level [FlagStringer]. This is used e.g. by
+// [MutuallyExclusiveFlags.Stringer].
+//
+// Note: unlike [FlagBase], BoolWithInverseFlag.String only honors the
+// stringer partially. The names segment (the part before the first tab,
+// e.g. "--[no-]env, -e") is always recomputed from Name/Aliases/InversePrefix
+// and cannot be overridden; only the tab-delimited details after it come
+// from the stringer's output.
+func (bif *BoolWithInverseFlag) SetStringer(s FlagStringFunc) {
+	bif.stringer = s
 }
 
 func (bif *BoolWithInverseFlag) IsSet() bool {
 	return bif.hasBeenSet
 }
 
+func (bif *BoolWithInverseFlag) isFromSource() bool {
+	return bif.fromSource
+}
+
 func (bif *BoolWithInverseFlag) Get() any {
-	return bif.value.Get()
+	if bif.value != nil {
+		return bif.value.Get()
+	}
+	return bif.Value
 }
 
 func (bif *BoolWithInverseFlag) RunAction(ctx context.Context, cmd *Command) error {
@@ -68,18 +95,20 @@ func (bif *BoolWithInverseFlag) inversePrefix() string {
 }
 
 func (bif *BoolWithInverseFlag) PreParse() error {
-	count := bif.Config.Count
-	if count == nil {
-		count = &bif.count
-	}
 	dest := bif.Destination
 	if dest == nil {
 		dest = new(bool)
 	}
 	*dest = bif.Value
+	// flag state is per-run, see FlagBase.PreParse
+	bif.count = 0
+	bif.hasBeenSet = false
+	bif.fromSource = false
+	bif.pset = false
+	bif.nset = false
 	bif.value = &boolValue{
 		destination: dest,
-		count:       count,
+		count:       bif.Config.Count,
 	}
 
 	// Validate the given default or values set from external sources as well
@@ -97,9 +126,7 @@ func (bif *BoolWithInverseFlag) PostParse() error {
 
 	if !bif.hasBeenSet {
 		if val, source, found := bif.Sources.LookupWithSource(); found {
-			if val == "" {
-				val = "false"
-			}
+			val = cmp.Or(strings.TrimSpace(val), "false")
 			if err := bif.Set(bif.Name, val); err != nil {
 				return fmt.Errorf(
 					"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
@@ -108,6 +135,7 @@ func (bif *BoolWithInverseFlag) PostParse() error {
 			}
 
 			bif.hasBeenSet = true
+			bif.fromSource = true
 		}
 	}
 
@@ -115,6 +143,22 @@ func (bif *BoolWithInverseFlag) PostParse() error {
 }
 
 func (bif *BoolWithInverseFlag) Set(name, val string) error {
+	if !bif.applied {
+		if err := bif.PreParse(); err != nil {
+			return err
+		}
+	}
+
+	// A value from Sources is only a fallback, so a value set afterwards
+	// replaces it (see FlagBase.Set).
+	if bif.fromSource {
+		bif.fromSource = false
+		bif.Config.uncount(bif.count)
+		bif.count = 0
+		bif.pset = false
+		bif.nset = false
+	}
+
 	if bif.count > 0 && bif.OnlyOnce {
 		return fmt.Errorf("can't duplicate this flag")
 	}
@@ -123,7 +167,7 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 
 	if slices.Contains(append([]string{bif.Name}, bif.Aliases...), name) {
 		if bif.nset {
-			return fmt.Errorf("cannot set both flags `--%s` and `--%s`", bif.Name, bif.inversePrefix()+bif.Name)
+			return bif.errBothSet()
 		}
 		if err := bif.value.Set(val); err != nil {
 			return err
@@ -131,18 +175,32 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		bif.pset = true
 	} else {
 		if bif.pset {
-			return fmt.Errorf("cannot set both flags `--%s` and `--%s`", bif.Name, bif.inversePrefix()+bif.Name)
+			return bif.errBothSet()
 		}
-		if err := bif.value.Set("false"); err != nil {
+		// the inverse name sets the opposite of its value, so
+		// --no-env=false is the same as --env=true
+		v, err := strconv.ParseBool(val)
+		if err != nil {
+			return errors.New("parse error")
+		}
+		if err := bif.value.Set(strconv.FormatBool(!v)); err != nil {
 			return err
 		}
 		bif.nset = true
 	}
+	bif.count++
 
 	if bif.Validator != nil {
 		return bif.Validator(bif.value.Get().(bool))
 	}
 	return nil
+}
+
+// errBothSet reports that both the flag and its inverse were set, with the
+// same `-` or `--` prefix the help output uses.
+func (bif *BoolWithInverseFlag) errBothSet() error {
+	inverse := bif.inversePrefix() + bif.Name
+	return fmt.Errorf("cannot set both flags `%s%s` and `%s%s`", prefixFor(bif.Name), bif.Name, prefixFor(inverse), inverse)
 }
 
 func (bif *BoolWithInverseFlag) Names() []string {
@@ -171,16 +229,16 @@ func (bif *BoolWithInverseFlag) IsVisible() bool {
 // Example for BoolFlag{Name: "env", Aliases: []string{"e"}}
 // --[no-]env, -e	(default: false)
 func (bif *BoolWithInverseFlag) String() string {
-	out := FlagStringer(bif)
+	fs := FlagStringer
+	if bif.stringer != nil {
+		fs = bif.stringer
+	}
+	out := fs(bif)
 
 	i := strings.Index(out, "\t")
 
-	prefix := "--"
-
 	// single character flags are prefixed with `-` instead of `--`
-	if len(bif.Name) == 1 {
-		prefix = "-"
-	}
+	prefix := prefixFor(bif.Name)
 
 	// Guard against a FlagStringer that returns a string without a tab (e.g.
 	// a custom stringer or the default stringer when the flag does not
@@ -192,11 +250,7 @@ func (bif *BoolWithInverseFlag) String() string {
 
 	var aliasParts []string
 	for _, alias := range bif.Aliases {
-		aPrefix := "--"
-		if len(alias) == 1 {
-			aPrefix = "-"
-		}
-		aliasParts = append(aliasParts, aPrefix+alias)
+		aliasParts = append(aliasParts, prefixFor(alias)+alias)
 	}
 
 	names := fmt.Sprintf("%s[%s]%s", prefix, bif.inversePrefix(), bif.Name)
@@ -219,10 +273,15 @@ func (bif *BoolWithInverseFlag) Count() int {
 
 // GetDefaultText returns the default text for this flag
 func (bif *BoolWithInverseFlag) GetDefaultText() string {
-	if bif.Required {
+	if bif.DefaultText != "" {
 		return bif.DefaultText
 	}
 	return boolValue{}.ToString(bif.Value)
+}
+
+// GetDeprecated returns the deprecation message of the flag
+func (bif *BoolWithInverseFlag) GetDeprecated() string {
+	return bif.Deprecated
 }
 
 // GetCategory returns the category of the flag

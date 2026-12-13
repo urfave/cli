@@ -5,10 +5,11 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 func prefixFor(name string) (prefix string) {
-	if len(name) == 1 {
+	if utf8.RuneCountInString(name) == 1 {
 		prefix = "-"
 	} else {
 		prefix = "--"
@@ -70,6 +71,11 @@ func withEnvHint(envVars []string, str string) string {
 	} else {
 		envText = envFormat(envVars, "%", "%, %", "%")
 	}
+	// A flag with no usage text: the hint starts the usage column, so it
+	// must not add a space in front of it.
+	if strings.HasSuffix(str, "\t") {
+		envText = strings.TrimPrefix(envText, " ")
+	}
 	return str + envText
 }
 
@@ -118,11 +124,11 @@ func stringifyFlag(f Flag) string {
 
 	usageWithDefault := strings.TrimSpace(usage + defaultValueString)
 
-	pn := prefixedNames(f.Names(), placeholder)
+	pn := FlagNamePrefixer(f.Names(), placeholder)
 	sliceFlag, ok := f.(DocGenerationMultiValueFlag)
 	if ok && sliceFlag.IsMultiValueFlag() {
 		pn = pn + " [ " + pn + " ]"
 	}
 
-	return withEnvHint(df.GetEnvVars(), fmt.Sprintf("%s\t%s", pn, usageWithDefault))
+	return FlagEnvHinter(df.GetEnvVars(), fmt.Sprintf("%s\t%s", pn, usageWithDefault))
 }

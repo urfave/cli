@@ -7,8 +7,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"text/tabwriter"
-	"text/template"
 	"unicode/utf8"
 )
 
@@ -83,6 +81,7 @@ func buildHelpCommand(withAction bool) *Command {
 func helpCommandAction(ctx context.Context, cmd *Command) error {
 	args := cmd.Args()
 	firstArg := args.First()
+	helpFromFlag := ctx.Value(helpFlagKey{}) != nil
 
 	tracef("doing help for cmd %[1]q with args %[2]q", cmd, args)
 
@@ -98,7 +97,9 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 	//   $ app --help / -h      # flag; show root help (ignores subsequent args)
 	//   $ app help / h         # subcommand; show root help
 	//   $ app help / h foo     # subcommand; show help for subcommand "foo"
-	//   $ app --help / -h foo  # flag; show help for subcommand "foo"
+	//   $ app help / h foo bar # subcommand; show help for foo's subcommand "bar"
+	//   $ app --help / -h foo  # flag; show help for subcommand "foo" if it
+	//                          # matches a child command; otherwise ignore it
 	//   $ app foo --help / -h  # flag on subcommand; show help for "foo"
 	//   $ app foo help / h     # subcommand on subcommand; show help for "foo"
 	//   $ app foo (no action)  # default action on subcommand; show help for "foo"
@@ -117,11 +118,21 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 	// Case 4. $ app help foo
 	// foo is the command for which help needs to be shown
 	if firstArg != "" {
-		/*	if firstArg == "--" {
-			return nil
-		}*/
-		tracef("returning ShowCommandHelp with %[1]q", firstArg)
-		return ShowCommandHelp(ctx, cmd, firstArg)
+		if !helpFromFlag || cmd.Command(firstArg) != nil {
+			// follow the args down as long as they name subcommands
+			parent, name := cmd, firstArg
+			for _, arg := range args.Tail() {
+				child := parent.Command(name)
+				if child == nil || child.Command(arg) == nil {
+					break
+				}
+				parent, name = child, arg
+			}
+			tracef("returning ShowCommandHelp with %[1]q", name)
+			return ShowCommandHelp(ctx, parent, name)
+		}
+
+		tracef("ignoring positional help argument %[1]q that is not a child command", firstArg)
 	}
 
 	// Case 1 & 2
@@ -189,21 +200,36 @@ func printCommandSuggestions(commands []*Command, writer io.Writer) {
 		if command.Hidden {
 			continue
 		}
-		if len(command.Usage) > 0 {
-			_, _ = fmt.Fprintf(writer, "%s:%s\n", command.Name, command.Usage)
+		name := completionEscapeName(command.Name)
+		if usage := completionUsage(command.Usage); len(usage) > 0 {
+			_, _ = fmt.Fprintf(writer, "%s:%s\n", name, usage)
 		} else {
-			_, _ = fmt.Fprintf(writer, "%s\n", command.Name)
+			_, _ = fmt.Fprintf(writer, "%s\n", name)
 		}
 	}
 }
 
+// completionEscapeName escapes colons in completion token names as "\:" so
+// shell completion scripts can distinguish colons inside a name from the
+// "token:description" separator (matching zsh's _describe format).
+func completionEscapeName(name string) string {
+	return strings.ReplaceAll(name, ":", `\:`)
+}
+
+// completionUsage returns the first line of usage. The shell completion
+// scripts read one suggestion per line, so any further lines of a multiline
+// usage would be offered as suggestions of their own.
+func completionUsage(usage string) string {
+	if i := strings.IndexAny(usage, "\r\n"); i >= 0 {
+		return usage[:i]
+	}
+	return usage
+}
+
 func cliArgContains(flagName string, args []string) bool {
-	for _, name := range strings.Split(flagName, ",") {
+	for name := range strings.SplitSeq(flagName, ",") {
 		name = strings.TrimSpace(name)
-		count := utf8.RuneCountInString(name)
-		if count > 2 {
-			count = 2
-		}
+		count := min(utf8.RuneCountInString(name), 2)
 		flag := fmt.Sprintf("%s%s", strings.Repeat("-", count), name)
 		if slices.Contains(args, flag) {
 			return true
@@ -215,36 +241,87 @@ func cliArgContains(flagName string, args []string) bool {
 func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 	// Trim to handle both "-short" and "--long" flags.
 	cur := strings.TrimLeft(lastArg, "-")
+	// A short flag written out in full, such as "-c", is that flag and not
+	// the start of a long one, so there is nothing to suggest.
+	if lastArg == "-"+cur && utf8.RuneCountInString(cur) == 1 {
+		for _, flag := range flags {
+			if slices.Contains(flag.Names(), cur) {
+				return
+			}
+		}
+	}
 	for _, flag := range flags {
-		if bflag, ok := flag.(*BoolFlag); ok && bflag.Hidden {
+		if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() {
 			continue
 		}
 
 		usage := ""
 		if docFlag, ok := flag.(DocGenerationFlag); ok {
-			usage = docFlag.GetUsage()
+			usage = completionUsage(docFlag.GetUsage())
 		}
 
-		name := strings.TrimSpace(flag.Names()[0])
-		// this will get total count utf8 letters in flag name
-		count := utf8.RuneCountInString(name)
-		if count > 2 {
-			count = 2 // reuse this count to generate single - or -- in flag completion
-		}
-		// if flag name has more than one utf8 letter and last argument in cli has -- prefix then
-		// skip flag completion for short flags example -v or -x
-		if strings.HasPrefix(lastArg, "--") && count == 1 {
-			continue
-		}
-		// match if last argument matches this flag and it is not repeated
-		if strings.HasPrefix(name, cur) && cur != name /* && !cliArgContains(name, os.Args)*/ {
-			flagCompletion := fmt.Sprintf("%s%s", strings.Repeat("-", count), name)
-			if usage != "" {
-				flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)
+		for _, name := range completionNames(flag, lastArg) {
+			// this will get total count utf8 letters in flag name
+			// reuse this count to generate single - or -- in flag completion
+			count := min(utf8.RuneCountInString(name), 2)
+			// match if last argument matches this flag and it is not repeated
+			if strings.HasPrefix(name, cur) && cur != name /* && !cliArgContains(name, os.Args)*/ {
+				flagCompletion := completionEscapeName(fmt.Sprintf("%s%s", strings.Repeat("-", count), name))
+				if usage != "" {
+					flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)
+				}
+				fmt.Fprintln(writer, flagCompletion)
 			}
-			fmt.Fprintln(writer, flagCompletion)
 		}
 	}
+}
+
+// completionNames returns the names to suggest for flag: its first name, or
+// after "--" its first long name, since "--v" is not a flag, and for a
+// BoolWithInverseFlag also the inverse of that name. These are the long names
+// the fish completion offers too.
+func completionNames(flag Flag, lastArg string) []string {
+	names := flag.Names()
+	bif, isInverse := flag.(*BoolWithInverseFlag)
+	if isInverse {
+		names = append([]string{bif.Name}, bif.Aliases...)
+	}
+
+	name := strings.TrimSpace(names[0])
+	if strings.HasPrefix(lastArg, "--") && utf8.RuneCountInString(name) == 1 {
+		name = ""
+		for _, alias := range names[1:] {
+			if alias = strings.TrimSpace(alias); utf8.RuneCountInString(alias) > 1 {
+				name = alias
+				break
+			}
+		}
+		if name == "" {
+			return nil
+		}
+	}
+
+	if isInverse {
+		return []string{name, bif.inversePrefix() + name}
+	}
+	return []string{name}
+}
+
+// isCompleteFlag reports whether arg is a flag that needs nothing more: one
+// that takes no value, or one given its value after "=".
+func isCompleteFlag(arg string, flags []Flag) bool {
+	name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+	for _, flag := range flags {
+		if !slices.Contains(flag.Names(), name) {
+			continue
+		}
+		if hasValue {
+			return true
+		}
+		docFlag, ok := flag.(DocGenerationFlag)
+		return ok && !docFlag.TakesValue()
+	}
+	return false
 }
 
 func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
@@ -252,17 +329,21 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	if cmd != nil && cmd.parent != nil {
 		args = cmd.Args().Slice()
 		tracef("running default complete with flags[%v] on command %[2]q", args, cmd.Name)
+	} else if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
+		args = runArgs
+		tracef("running default complete with Run arguments[%v]", args)
 	} else {
 		tracef("running default complete with os.Args flags[%v]", args)
 	}
 	argsLen := len(args)
 	lastArg := ""
-	// parent command will have --generate-shell-completion so we need
-	// to account for that
-	if argsLen > 1 {
-		lastArg = args[argsLen-2]
-	} else if argsLen > 0 {
+	// os.Args and the arguments passed to Run retain the completion marker,
+	// but a child's parsed arguments have already had it removed.
+	if argsLen > 0 {
 		lastArg = args[argsLen-1]
+		if lastArg == completionFlag && argsLen > 1 {
+			lastArg = args[argsLen-2]
+		}
 	}
 
 	if lastArg == completionFlag {
@@ -271,8 +352,22 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 
 	if strings.HasPrefix(lastArg, "-") {
 		tracef("printing flag suggestion for flag[%v] on command %[1]q", lastArg, cmd.Name)
-		printFlagSuggestions(lastArg, cmd.Flags, cmd.Root().Writer)
-		return
+		flags := cmd.allFlags()
+		if !cmd.SkipFlagParsing {
+			for _, fl := range cmd.VisiblePersistentFlags() {
+				if !hasFlag(flags, fl) {
+					flags = append(flags, fl)
+				}
+			}
+		}
+		printFlagSuggestions(lastArg, flags, cmd.Root().Writer)
+		// The last argument may be the flag being typed, as in "app --debug<TAB>",
+		// or one before the cursor, as in "app --debug <TAB>". The bash, zsh and
+		// fish scripts keep only the suggestions that match the word being typed,
+		// so after a complete flag, suggest the subcommands too.
+		if !isCompleteFlag(lastArg, flags) {
+			return
+		}
 	}
 
 	if cmd != nil {
@@ -319,8 +414,17 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 		errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
 
 		if cmd.Suggest {
-			if suggestion := SuggestCommand(cmd.Commands, commandName); suggestion != "" {
-				errMsg += ". " + suggestion
+			// Hidden commands must not be suggested, as in shell completion.
+			var commands []*Command
+			for _, subCmd := range cmd.Commands {
+				if !subCmd.Hidden {
+					commands = append(commands, subCmd)
+				}
+			}
+			// SuggestCommand returns a bare command name, so word the hint
+			// the same way suggestFlagFromError does for flags.
+			if suggestion := SuggestCommand(commands, commandName); suggestion != "" {
+				errMsg += ". " + fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion)
 			}
 		}
 
@@ -369,110 +473,27 @@ func handleTemplateError(err error) {
 	}
 }
 
-// DefaultPrintHelpCustom is the default implementation of HelpPrinterCustom.
-//
-// The customFuncs map will be combined with a default template.FuncMap to
-// allow using arbitrary functions in template rendering.
-func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs map[string]any) {
-	const maxLineLength = 10000
-
-	tracef("building default funcMap")
-	funcMap := template.FuncMap{
-		"join":           strings.Join,
-		"subtract":       subtract,
-		"indent":         indent,
-		"nindent":        nindent,
-		"trim":           strings.TrimSpace,
-		"wrap":           func(input string, offset int) string { return wrap(input, offset, maxLineLength) },
-		"offset":         offset,
-		"offsetCommands": offsetCommands,
-	}
-
-	if wa, ok := customFuncs["wrapAt"]; ok {
-		if wrapAtFunc, ok := wa.(func() int); ok {
-			wrapAt := wrapAtFunc()
-			customFuncs["wrap"] = func(input string, offset int) string {
-				return wrap(input, offset, wrapAt)
-			}
-		}
-	}
-
-	for key, value := range customFuncs {
-		funcMap[key] = value
-	}
-
-	w := tabwriter.NewWriter(out, 1, 8, 2, ' ', 0)
-	t := template.Must(template.New("help").Funcs(funcMap).Parse(templ))
-
-	if _, err := t.New("helpNameTemplate").Parse(helpNameTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("argsTemplate").Parse(argsTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("usageTemplate").Parse(usageTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("descriptionTemplate").Parse(descriptionTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("visibleCommandTemplate").Parse(visibleCommandTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("copyrightTemplate").Parse(copyrightTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("versionTemplate").Parse(versionTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("visibleFlagCategoryTemplate").Parse(visibleFlagCategoryTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("visibleFlagTemplate").Parse(visibleFlagTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("visiblePersistentFlagTemplate").Parse(visiblePersistentFlagTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("visibleGlobalFlagCategoryTemplate").Parse(strings.ReplaceAll(visibleFlagCategoryTemplate, "OPTIONS", "GLOBAL OPTIONS")); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("authorsTemplate").Parse(authorsTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	if _, err := t.New("visibleCommandCategoryTemplate").Parse(visibleCommandCategoryTemplate); err != nil {
-		handleTemplateError(err)
-	}
-
-	tracef("executing template")
-	handleTemplateError(t.Execute(w, data))
-
-	_ = w.Flush()
-}
-
 // DefaultPrintHelp is the default implementation of HelpPrinter.
 func DefaultPrintHelp(out io.Writer, templ string, data any) {
 	HelpPrinterCustom(out, templ, data, nil)
 }
 
 func checkVersion(cmd *Command) bool {
-	return cmd.versionFlag != nil && cmd.versionFlag.IsSet()
+	if cmd.versionFlag == nil || !cmd.versionFlag.IsSet() {
+		return false
+	}
+	// --version=false does not ask for the version, as --help=false does
+	// not ask for help. A custom VersionFlag need not be a bool flag.
+	v, isBool := cmd.versionFlag.Get().(bool)
+	return !isBool || v
 }
 
 func checkShellCompleteFlag(c *Command, arguments []string) (bool, []string) {
 	if (c.parent == nil && !c.EnableShellCompletion) || (c.parent != nil && !c.Root().shellCompletion) {
+		return false, arguments
+	}
+
+	if len(arguments) == 0 {
 		return false, arguments
 	}
 
@@ -483,13 +504,16 @@ func checkShellCompleteFlag(c *Command, arguments []string) (bool, []string) {
 		return false, arguments
 	}
 
-	// If arguments include "--" before the token being completed, shell completion
-	// is disabled because after "--" only positional arguments are accepted.
+	// If the token being completed is preceded by a "--", only positional
+	// arguments are accepted after it, so nothing will be suggested.
 	// https://unix.stackexchange.com/a/11382
 	// Note: The token being completed is at position pos-1 (immediately before completionFlag).
-	// We only check arguments before that position, so completing "--" itself still works.
+	// A "--" at exactly that position is the token being completed, not a
+	// separator, so completing "--" itself still suggests flags.
+	// The request is still recognized as a completion so that the command
+	// action is never executed (https://github.com/urfave/cli/issues/1993).
 	if pos >= 1 && slices.Contains(arguments[:pos-1], "--") {
-		return false, arguments[:pos]
+		c.shellCompletionPastDoubleDash = true
 	}
 
 	return true, arguments[:pos]
@@ -516,6 +540,13 @@ func shouldRunCompletion(cmd *Command) bool {
 }
 
 func runCompletion(ctx context.Context, cmd *Command) {
+	// Nothing is suggested past a "--": after it, only positional arguments
+	// are accepted. The request is still treated as a completion so that the
+	// command action is never executed (https://github.com/urfave/cli/issues/1993).
+	if cmd.Root().shellCompletionPastDoubleDash {
+		tracef("completion requested past double dash; suggesting nothing (cmd=%[1]q)", cmd.Name)
+		return
+	}
 	if cmd.ShellComplete != nil {
 		tracef("running shell completion func for command %[1]q", cmd.Name)
 		cmd.ShellComplete(ctx, cmd)
@@ -560,33 +591,39 @@ func wrap(input string, offset int, wrapAt int) string {
 }
 
 func wrapLine(input string, offset int, wrapAt int, padding string) string {
-	if wrapAt <= offset || len(input) <= wrapAt-offset {
+	lineWidth := wrapAt - offset
+
+	// Like offset, count runes rather than bytes.
+	if lineWidth <= 0 || utf8.RuneCountInString(input) <= lineWidth {
 		return input
 	}
 
-	lineWidth := wrapAt - offset
 	words := strings.Fields(input)
 	if len(words) == 0 {
 		return input
 	}
 
-	wrapped := words[0]
-	spaceLeft := lineWidth - len(wrapped)
+	var wrapped strings.Builder
+	wrapped.WriteString(words[0])
+	spaceLeft := lineWidth - utf8.RuneCountInString(words[0])
 	for _, word := range words[1:] {
-		if len(word)+1 > spaceLeft {
-			wrapped += "\n" + padding + word
-			spaceLeft = lineWidth - len(word)
+		width := utf8.RuneCountInString(word)
+		if width+1 > spaceLeft {
+			wrapped.WriteString("\n" + padding + word)
+			spaceLeft = lineWidth - width
 		} else {
-			wrapped += " " + word
-			spaceLeft -= 1 + len(word)
+			wrapped.WriteString(" " + word)
+			spaceLeft -= 1 + width
 		}
 	}
 
-	return wrapped
+	return wrapped.String()
 }
 
+// offset counts runes, not bytes, the same way the tabwriter that aligns
+// the help output does.
 func offset(input string, fixed int) int {
-	return len(input) + fixed
+	return utf8.RuneCountInString(input) + fixed
 }
 
 // this function tries to find the max width of the names column
@@ -606,9 +643,8 @@ func offset(input string, fixed int) int {
 func offsetCommands(cmds []*Command, fixed int) int {
 	max := 0
 	for _, cmd := range cmds {
-		s := strings.Join(cmd.Names(), ", ")
-		if len(s) > max {
-			max = len(s)
+		if n := utf8.RuneCountInString(strings.Join(cmd.Names(), ", ")); n > max {
+			max = n
 		}
 	}
 	return max + fixed

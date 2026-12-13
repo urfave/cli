@@ -30,8 +30,12 @@ func (i SliceBase[T, C, VC]) Create(val []T, p *[]T, c C) Value {
 
 // NewSliceBase makes a *SliceBase with default values
 func NewSliceBase[T any, C any, VC ValueCreator[T, C]](defaults ...T) *SliceBase[T, C, VC] {
+	var t T
+	var c C
+	var vc VC
 	return &SliceBase[T, C, VC]{
 		slice: &defaults,
+		value: vc.Create(t, new(T), c),
 	}
 }
 
@@ -44,14 +48,35 @@ func (i *SliceBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConf
 
 // Set parses the value and appends it to the list of values
 func (i *SliceBase[T, C, VC]) Set(value string) error {
-	if !i.hasBeenSet {
-		*i.slice = []T{}
-		i.hasBeenSet = true
-	}
+	if s, ok := strings.CutPrefix(value, slPfx()); ok {
+		elems, err := serializedListElements(s)
+		if err != nil {
+			return err
+		}
+		if elems == nil {
+			*i.slice = nil
+			i.hasBeenSet = true
+			return nil
+		}
+		// Deserializing assumes overwrite, as it always has. The elements are
+		// built aside so a rejected one leaves the current list untouched.
+		parsed := make([]T, 0, len(elems))
+		for _, tok := range elems {
+			// A JSON string is text input for the flag's parser. A bare number or
+			// bool is a value, decoded in T, so the flag's input config (e.g.
+			// IntegerConfig.Base) cannot re-read a decimal token in another base.
+			var elem T
+			if tok[0] != '"' && json.Unmarshal([]byte(tok), &elem) == nil {
+				parsed = append(parsed, elem)
 
-	if strings.HasPrefix(value, slPfx) {
-		// Deserializing assumes overwrite
-		_ = json.Unmarshal([]byte(strings.Replace(value, slPfx, "", 1)), &i.slice)
+				continue
+			}
+			if err := i.value.Set(listTokenText(tok)); err != nil {
+				return err
+			}
+			parsed = append(parsed, i.value.Get().(T))
+		}
+		*i.slice = parsed
 		i.hasBeenSet = true
 		return nil
 	}
@@ -66,6 +91,12 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 		trimSpace = false
 	}
 
+	// Only the first successful Set replaces the defaults. Keep the new
+	// length local until every element has parsed, so a retry starts clean.
+	var parsed []T
+	if i.hasBeenSet {
+		parsed = *i.slice
+	}
 	tracef("splitting slice value '%s', separator '%s', disable separator:%v", value, i.sliceSeparator, i.disableSliceSeparator)
 	for _, s := range flagSplitMultiValues(value, i.sliceSeparator, i.disableSliceSeparator) {
 		if trimSpace {
@@ -74,9 +105,11 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 		if err := i.value.Set(s); err != nil {
 			return err
 		}
-		*i.slice = append(*i.slice, i.value.Get().(T))
+		parsed = append(parsed, i.value.Get().(T))
 	}
 
+	*i.slice = parsed
+	i.hasBeenSet = true
 	return nil
 }
 
@@ -84,8 +117,13 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 func (i *SliceBase[T, C, VC]) String() string {
 	var defaultVals []string
 	var v VC
+	toString := v.ToString
+	// The element value was created with the flag's Config (e.g. IntegerConfig.Base)
+	if cv, ok := i.value.(interface{ ToString(T) string }); ok {
+		toString = cv.ToString
+	}
 	for _, s := range *i.slice {
-		defaultVals = append(defaultVals, v.ToString(s))
+		defaultVals = append(defaultVals, toString(s))
 	}
 	return strings.Join(defaultVals, ", ")
 }
@@ -93,7 +131,7 @@ func (i *SliceBase[T, C, VC]) String() string {
 // Serialize allows SliceBase to fulfill Serializer
 func (i *SliceBase[T, C, VC]) Serialize() string {
 	jsonBytes, _ := json.Marshal(i.slice)
-	return fmt.Sprintf("%s%s", slPfx, string(jsonBytes))
+	return fmt.Sprintf("%s%s", slPfx(), string(jsonBytes))
 }
 
 // Value returns the slice of values set by this flag

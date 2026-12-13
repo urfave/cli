@@ -22,7 +22,7 @@ func expectFileContent(t *testing.T, file, got string) {
 }
 
 func buildTestContext(t *testing.T) context.Context {
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	t.Cleanup(cancel)
 
 	return ctx
@@ -36,17 +36,17 @@ func TestTracing(t *testing.T) {
 		isTracingOn = oldtracing
 	}()
 
-	file, err := os.CreateTemp(os.TempDir(), "cli*")
+	file, err := os.CreateTemp(t.TempDir(), "cli*")
 	assert.NoError(t, err)
 	os.Stderr = file
 
 	// Note we can't really set the env since the isTracingOn
-	// is read at module startup so any changes mid code
-	// won't take effect
-	isTracingOn = false
+	// result is cached after the first call so any changes
+	// mid code won't take effect
+	isTracingOn = func() bool { return false }
 	tracef("something")
 
-	isTracingOn = true
+	isTracingOn = func() bool { return true }
 	tracef("foothing")
 
 	assert.NoError(t, file.Close())

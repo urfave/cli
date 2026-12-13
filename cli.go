@@ -12,7 +12,7 @@
 //		cmd := &cli.Command{
 //	  		Name: "greet",
 //	  		Usage: "say a greeting",
-//	  		Action: func(c *cli.Context) error {
+//	  		Action: func(context.Context, *cli.Command) error {
 //	  			fmt.Println("Greetings")
 //	  			return nil
 //	  		},
@@ -27,12 +27,15 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 )
 
-var isTracingOn = os.Getenv("URFAVE_CLI_TRACING") == "on"
+var isTracingOn = sync.OnceValue(func() bool {
+	return os.Getenv("URFAVE_CLI_TRACING") == "on"
+})
 
 func tracef(format string, a ...any) {
-	if !isTracingOn {
+	if !isTracingOn() {
 		return
 	}
 

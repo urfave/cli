@@ -10,7 +10,11 @@ type genericValue struct {
 // Below functions are to satisfy the ValueCreator interface
 
 func (f genericValue) Create(val Value, p *Value, c NoConfig) Value {
-	*p = val
+	// Preserve an existing destination when no default was provided: unlike
+	// concrete values, the nil interface cannot be used to parse input.
+	if val != nil {
+		*p = val
+	}
 	return &genericValue{
 		val: *p,
 	}
@@ -55,9 +59,16 @@ func (f *genericValue) IsBoolFlag() bool {
 // Generic looks up the value of a local GenericFlag, returns
 // nil if not found
 func (cmd *Command) Generic(name string) Value {
-	if v, ok := cmd.Value(name).(Value); ok {
-		tracef("generic available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
-		return v
+	if fl := cmd.lookupFlag(name); fl != nil {
+		if v, ok := fl.Get().(Value); ok {
+			tracef("generic available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
+			return v
+		}
+		if fl, ok := fl.(*GenericFlag); ok {
+			if value, ok := fl.value.(*genericValue); ok {
+				return value.val
+			}
+		}
 	}
 
 	tracef("generic NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)

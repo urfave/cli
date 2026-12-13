@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/template"
+	"unicode/utf8"
 )
 
 // ToFishCompletion creates a fish completion string for the `*Command`
 // The function errors if either parsing or writing of the string fails.
 func (cmd *Command) ToFishCompletion() (string, error) {
+	// The completions of a subcommand are scoped by its lineage, which needs
+	// the parent links that are otherwise only set up by Run
+	cmd.setupCommandGraph()
+
 	var w bytes.Buffer
 	if err := cmd.writeFishCompletionTemplate(&w); err != nil {
 		return "", err
@@ -25,12 +29,6 @@ type fishCommandCompletionTemplate struct {
 }
 
 func (cmd *Command) writeFishCompletionTemplate(w io.Writer) error {
-	const name = "cli"
-	t, err := template.New(name).Parse(FishCompletionTemplate)
-	if err != nil {
-		return err
-	}
-
 	// Add global flags
 	completions := prepareFishFlags(cmd.Name, cmd)
 
@@ -57,7 +55,7 @@ func (cmd *Command) writeFishCompletionTemplate(w io.Writer) error {
 		toplevelCommandNames = append(toplevelCommandNames, child.Names()...)
 	}
 
-	return t.ExecuteTemplate(w, name, &fishCommandCompletionTemplate{
+	return renderFishCompletion(w, &fishCommandCompletionTemplate{
 		Command:     cmd,
 		Completions: completions,
 		AllCommands: toplevelCommandNames,
@@ -77,10 +75,10 @@ func prepareFishCommands(binary string, parent *Command) []string {
 				command.Name,
 			)
 
-			if command.Usage != "" {
+			if usage := completionUsage(command.Usage); usage != "" {
 				fmt.Fprintf(&completion,
 					" -d '%s'",
-					escapeSingleQuotes(command.Usage))
+					escapeSingleQuotes(usage))
 			}
 			completions = append(completions, completion.String())
 		}
@@ -121,6 +119,15 @@ func prepareFishCommands(binary string, parent *Command) []string {
 
 func prepareFishFlags(binary string, owner *Command) []string {
 	flags := owner.VisibleFlags()
+	// a subcommand also accepts the persistent flags of its ancestors, which
+	// its help lists as global options, unless it skips flag parsing
+	if !owner.SkipFlagParsing {
+		for _, fl := range owner.VisiblePersistentFlags() {
+			if !hasFlag(flags, fl) {
+				flags = append(flags, fl)
+			}
+		}
+	}
 	completions := []string{}
 	for _, f := range flags {
 		completion := &strings.Builder{}
@@ -132,15 +139,15 @@ func prepareFishFlags(binary string, owner *Command) []string {
 
 		fishAddFileFlag(f, completion)
 
-		for idx, opt := range f.Names() {
-			if idx == 0 {
-				fmt.Fprintf(completion,
-					" -l %s", strings.TrimSpace(opt),
-				)
+		for _, opt := range f.Names() {
+			opt = strings.TrimSpace(opt)
+			// fish's -s takes a single character and a longer string is read as
+			// a group of one-character options, so only a one-character name
+			// is a short option. Any other name is a long option.
+			if utf8.RuneCountInString(opt) == 1 {
+				fmt.Fprintf(completion, " -s %s", opt)
 			} else {
-				fmt.Fprintf(completion,
-					" -s %s", strings.TrimSpace(opt),
-				)
+				fmt.Fprintf(completion, " -l %s", opt)
 			}
 		}
 
@@ -149,10 +156,10 @@ func prepareFishFlags(binary string, owner *Command) []string {
 				completion.WriteString(" -r")
 			}
 
-			if flag.GetUsage() != "" {
+			if usage := completionUsage(flag.GetUsage()); usage != "" {
 				fmt.Fprintf(completion,
 					" -d '%s'",
-					escapeSingleQuotes(flag.GetUsage()))
+					escapeSingleQuotes(usage))
 			}
 		}
 
@@ -163,16 +170,10 @@ func prepareFishFlags(binary string, owner *Command) []string {
 }
 
 func fishAddFileFlag(flag Flag, completion *strings.Builder) {
-	switch f := flag.(type) {
-	case *StringFlag:
-		if f.TakesFile {
-			return
-		}
-	case *StringSliceFlag:
-		if f.TakesFile {
-			return
-		}
+	if f, ok := flag.(interface{ takesFile() bool }); ok && f.takesFile() {
+		return
 	}
+	// -f stops fish from completing file names for the flag's value
 	completion.WriteString(" -f")
 }
 

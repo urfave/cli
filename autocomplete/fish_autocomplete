@@ -22,7 +22,15 @@ function __%[1]s_perform_completion
     end
 
     for line in $results
-        if not string match -q -- "%[1]s*" $line
+        if string match -q -- '*\\:*' "$line"
+            set -l matched (string match -r -- '^((?:[^:]|\\\\:)*)(?::(.*))?$' "$line")
+            set -l token (string replace -a -- '\\:' ':' "$matched[2]")
+            if test (count $matched) -eq 3
+                printf "%%s\t%%s\n" "$token" "$matched[3]"
+            else
+                printf "%%s\n" "$token"
+            end
+        else
             set -l parts (string split -m 1 ":" -- "$line")
             if test (count $parts) -eq 2
                 printf "%%s\t%%s\n" "$parts[1]" "$parts[2]"

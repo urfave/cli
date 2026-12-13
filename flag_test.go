@@ -5,13 +5,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -483,6 +486,11 @@ func TestFlagStringifying(t *testing.T) {
 			expected: "--vividly, --no-vividly\t(default: false)",
 		},
 		{
+			name:     "bool-inv-flag-with-default-text",
+			fl:       &BoolWithInverseFlag{Name: "vividly", DefaultText: "auto"},
+			expected: "--vividly, --no-vividly\t(default: auto)",
+		},
+		{
 			name:     "duration-flag",
 			fl:       &DurationFlag{Name: "scream-for"},
 			expected: "--scream-for duration\t(default: 0s)",
@@ -663,6 +671,163 @@ func TestStringFlagDefaultText(t *testing.T) {
 	assert.Equal(t, expected, fl.String())
 }
 
+// An empty value from a source can only be a value for a string, and reads as
+// false for a bool. For any other kind there is nothing to parse, so the source
+// must not count as setting the flag: that would satisfy Required with a zero
+// value, report IsSet for a flag that only holds its default, and hide a later
+// source in the chain that does carry a value.
+func TestFlagsFromEmptyEnv(t *testing.T) {
+	testCases := []struct {
+		name        string
+		env         map[string]string
+		fl          Flag
+		wantValue   any
+		wantIsSet   bool
+		errContains string
+	}{
+		{
+			name:        "required int from an empty env var is not set",
+			env:         map[string]string{"PORT": ""},
+			fl:          &IntFlag{Name: "port", Required: true, Sources: EnvVars("PORT")},
+			errContains: `Required flag "port" not set`,
+		},
+		{
+			name:        "required duration from an empty env var is not set",
+			env:         map[string]string{"TIMEOUT": ""},
+			fl:          &DurationFlag{Name: "timeout", Required: true, Sources: EnvVars("TIMEOUT")},
+			errContains: `Required flag "timeout" not set`,
+		},
+		{
+			name:      "int keeps its default and is not set",
+			env:       map[string]string{"PORT": ""},
+			fl:        &IntFlag{Name: "port", Value: 80, Sources: EnvVars("PORT")},
+			wantValue: 80,
+		},
+		{
+			name:      "string slice keeps its default and is not set",
+			env:       map[string]string{"TAGS": ""},
+			fl:        &StringSliceFlag{Name: "tags", Value: []string{"a"}, Sources: EnvVars("TAGS")},
+			wantValue: []string{"a"},
+		},
+		{
+			name:      "an empty env var does not hide a later one",
+			env:       map[string]string{"LEGACY_PORT": "", "PORT": "8080"},
+			fl:        &IntFlag{Name: "port", Value: 80, Sources: EnvVars("LEGACY_PORT", "PORT")},
+			wantValue: 8080,
+			wantIsSet: true,
+		},
+		{
+			name:        "an unparsable env var still fails before a later one",
+			env:         map[string]string{"LEGACY_PORT": "abc", "PORT": "8080"},
+			fl:          &IntFlag{Name: "port", Sources: EnvVars("LEGACY_PORT", "PORT")},
+			errContains: `could not parse "abc" as int value from environment variable "LEGACY_PORT"`,
+		},
+		{
+			name:      "an empty string is still a value",
+			env:       map[string]string{"NAME": ""},
+			fl:        &StringFlag{Name: "name", Value: "def", Sources: EnvVars("NAME")},
+			wantValue: "",
+			wantIsSet: true,
+		},
+		{
+			name:      "an empty bool still reads as false",
+			env:       map[string]string{"DEBUG": ""},
+			fl:        &BoolFlag{Name: "debug", Value: true, Sources: EnvVars("DEBUG")},
+			wantValue: false,
+			wantIsSet: true,
+		},
+		{
+			name: "an empty bool still runs the validator",
+			env:  map[string]string{"DEBUG": ""},
+			fl: &BoolFlag{Name: "debug", Value: true, Sources: EnvVars("DEBUG"), Validator: func(b bool) error {
+				if !b {
+					return errors.New("debug must be true")
+				}
+				return nil
+			}},
+			errContains: "debug must be true",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+
+			name := tc.fl.Names()[0]
+			var gotValue any
+			var gotIsSet bool
+			cmd := &Command{
+				Flags: []Flag{tc.fl},
+				Action: func(_ context.Context, cmd *Command) error {
+					gotValue = cmd.Value(name)
+					gotIsSet = cmd.IsSet(name)
+					return nil
+				},
+			}
+
+			err := cmd.Run(buildTestContext(t), []string{"run"})
+			if tc.errContains != "" {
+				require.ErrorContains(t, err, tc.errContains)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantValue, gotValue)
+			assert.Equal(t, tc.wantIsSet, gotIsSet)
+		})
+	}
+}
+
+// The skip applies to every source in the chain, not only to environment
+// variables, so an empty file is treated the same way as an empty variable.
+func TestFlagFromEmptyFileSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "port")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	cmd := &Command{
+		Flags: []Flag{&IntFlag{Name: "port", Required: true, Sources: Files(path)}},
+	}
+
+	err := cmd.Run(buildTestContext(t), []string{"run"})
+	require.ErrorContains(t, err, `Required flag "port" not set`)
+}
+
+// A file usually ends in a newline. It can't be part of a bool, number,
+// duration or timestamp, so it is dropped for those, while a string keeps it
+// unless StringConfig.TrimSpace is set.
+func TestFlagFromFileSourceWithTrailingNewline(t *testing.T) {
+	tests := []struct {
+		name     string
+		flag     func(src ValueSourceChain) Flag
+		content  string
+		expected any
+	}{
+		{"int", func(src ValueSourceChain) Flag { return &IntFlag{Name: "x", Sources: src} }, "8080\n", 8080},
+		{"uint", func(src ValueSourceChain) Flag { return &UintFlag{Name: "x", Sources: src} }, "8080\r\n", uint(8080)},
+		{"float", func(src ValueSourceChain) Flag { return &FloatFlag{Name: "x", Sources: src} }, "1.5\n", 1.5},
+		{"bool", func(src ValueSourceChain) Flag { return &BoolFlag{Name: "x", Sources: src} }, "true\n", true},
+		{"bool with inverse", func(src ValueSourceChain) Flag { return &BoolWithInverseFlag{Name: "x", Sources: src} }, "true\n", true},
+		{"duration", func(src ValueSourceChain) Flag { return &DurationFlag{Name: "x", Sources: src} }, "5s\n", 5 * time.Second},
+		{"timestamp", func(src ValueSourceChain) Flag {
+			return &TimestampFlag{Name: "x", Sources: src, Config: TimestampConfig{Layouts: []string{time.DateOnly}}}
+		}, "2024-03-15\n", time.Date(2024, time.March, 15, 0, 0, 0, 0, time.UTC)},
+		{"string", func(src ValueSourceChain) Flag { return &StringFlag{Name: "x", Sources: src} }, "secret\n", "secret\n"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "value")
+			require.NoError(t, os.WriteFile(path, []byte(test.content), 0o600))
+
+			cmd := &Command{Flags: []Flag{test.flag(Files(path))}}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"run"}))
+			assert.Equal(t, test.expected, cmd.Value("x"))
+		})
+	}
+}
+
 func TestStringFlagWithEnvVarHelpOutput(t *testing.T) {
 	t.Setenv("APP_FOO", "derp")
 
@@ -670,39 +835,11 @@ func TestStringFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &StringFlag{Name: test.name, Aliases: test.aliases, Value: test.value, Sources: EnvVars("APP_FOO")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_FOO"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_FOO"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%s does not end with"+expectedSuffix, output)
 		}
 	}
-}
-
-var _ = []struct {
-	name     string
-	aliases  []string
-	usage    string
-	value    string
-	prefixer FlagNamePrefixFunc
-	expected string
-}{
-	{name: "foo", usage: "", value: "", prefixer: func(a []string, b string) string {
-		return fmt.Sprintf("name: %s, ph: %s", a, b)
-	}, expected: "name: foo, ph: value\t"},
-	{name: "f", usage: "", value: "", prefixer: func(a []string, b string) string {
-		return fmt.Sprintf("name: %s, ph: %s", a, b)
-	}, expected: "name: f, ph: value\t"},
-	{name: "f", usage: "The total `foo` desired", value: "all", prefixer: func(a []string, b string) string {
-		return fmt.Sprintf("name: %s, ph: %s", a, b)
-	}, expected: "name: f, ph: foo\tThe total foo desired (default: \"all\")"},
-	{name: "test", usage: "", value: "Something", prefixer: func(a []string, b string) string {
-		return fmt.Sprintf("name: %s, ph: %s", a, b)
-	}, expected: "name: test, ph: value\t(default: \"Something\")"},
-	{name: "config", aliases: []string{"c"}, usage: "Load configuration from `FILE`", value: "", prefixer: func(a []string, b string) string {
-		return fmt.Sprintf("name: %s, ph: %s", a, b)
-	}, expected: "name: config,c, ph: FILE\tLoad configuration from FILE"},
-	{name: "config", aliases: []string{"c"}, usage: "Load configuration from `CONFIG`", value: "config.json", prefixer: func(a []string, b string) string {
-		return fmt.Sprintf("name: %s, ph: %s", a, b)
-	}, expected: "name: config,c, ph: CONFIG\tLoad configuration from CONFIG (default: \"config.json\")"},
 }
 
 func TestStringFlagApply_SetsAllNames(t *testing.T) {
@@ -729,40 +866,55 @@ func TestStringFlagValueFromCommand(t *testing.T) {
 	require.Equal(t, "foobar", cmd.String(f.Name))
 }
 
-var _ = []struct {
-	name     string
-	env      string
-	hinter   FlagEnvHintFunc
-	expected string
-}{
-	{"foo", "", func(a []string, b string) string {
-		return fmt.Sprintf("env: %s, str: %s", a, b)
-	}, "env: , str: --foo value\t"},
-	{"f", "", func(a []string, b string) string {
-		return fmt.Sprintf("env: %s, str: %s", a, b)
-	}, "env: , str: -f value\t"},
-	{"foo", "ENV_VAR", func(a []string, b string) string {
-		return fmt.Sprintf("env: %s, str: %s", a, b)
-	}, "env: ENV_VAR, str: --foo value\t"},
-	{"f", "ENV_VAR", func(a []string, b string) string {
-		return fmt.Sprintf("env: %s, str: %s", a, b)
-	}, "env: ENV_VAR, str: -f value\t"},
+func TestFlagEnvHinter(t *testing.T) {
+	defer func(old FlagEnvHintFunc) { FlagEnvHinter = old }(FlagEnvHinter)
+	FlagEnvHinter = func(envVars []string, str string) string {
+		return fmt.Sprintf("env: %s, str: %s", envVars, str)
+	}
+
+	tests := []struct {
+		name     string
+		sources  ValueSourceChain
+		expected string
+	}{
+		{"foo", ValueSourceChain{}, "env: [], str: --foo string\t"},
+		{"f", ValueSourceChain{}, "env: [], str: -f string\t"},
+		{"foo", EnvVars("ENV_VAR"), "env: [ENV_VAR], str: --foo string\t"},
+		{"f", EnvVars("ENV_VAR", "OTHER"), "env: [ENV_VAR OTHER], str: -f string\t"},
+	}
+	for _, test := range tests {
+		fl := &StringFlag{Name: test.name, Sources: test.sources}
+		assert.Equal(t, test.expected, fl.String())
+	}
 }
 
-// func TestFlagEnvHinter(t *testing.T) {
-//	defer func() {
-//		FlagEnvHinter = withEnvHint
-//	}()
-//
-//	for _, test := range envHintFlagTests {
-//		FlagEnvHinter = test.hinter
-//		fl := StringFlag{Name: test.name, Sources: ValueSources{test.env}}
-//		output := fl.String()
-//		if output != test.expected {
-//			t.Errorf("%q does not match %q", output, test.expected)
-//		}
-//	}
-// }
+func TestFlagEnvHintWithoutUsage(t *testing.T) {
+	tests := []struct {
+		flag  Flag
+		names string
+	}{
+		{&StringFlag{Name: "token", Sources: EnvVars("APP_TOKEN")}, "--token string"},
+		{&BoolFlag{Name: "quiet", Sources: EnvVars("APP_QUIET", "APP_SILENT")}, "--quiet"},
+	}
+	for _, test := range tests {
+		t.Run(test.names, func(t *testing.T) {
+			// the hint starts the usage column, so there is no space before it
+			envVars := test.flag.(DocGenerationFlag).GetEnvVars()
+			hint := strings.TrimPrefix(withEnvHint(envVars, ""), " ")
+			assert.Equal(t, test.names+"\t"+hint, test.flag.String())
+		})
+	}
+}
+
+func TestFlagNamePrefixer(t *testing.T) {
+	defer func(old FlagNamePrefixFunc) { FlagNamePrefixer = old }(FlagNamePrefixer)
+	FlagNamePrefixer = func(names []string, placeholder string) string {
+		return fmt.Sprintf("names: %s, placeholder: %s", names, placeholder)
+	}
+
+	fl := &StringFlag{Name: "foo", Aliases: []string{"f"}, Usage: "use `FILE`"}
+	assert.Equal(t, "names: [foo f], placeholder: FILE\tuse FILE", fl.String())
+}
 
 var stringSliceFlagTests = []struct {
 	name     string
@@ -791,7 +943,7 @@ func TestStringSliceFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &StringSliceFlag{Name: test.name, Aliases: test.aliases, Value: test.value, Sources: EnvVars("APP_QWWX")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_QWWX"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_QWWX"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%q does not end with"+expectedSuffix, output)
 		}
@@ -890,7 +1042,7 @@ func TestIntFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &Int64Flag{Name: test.name, Sources: EnvVars("APP_BAR")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_BAR"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_BAR"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%s does not end with"+expectedSuffix, output)
 		}
@@ -942,7 +1094,7 @@ func TestUintFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &Uint64Flag{Name: test.name, Sources: EnvVars("APP_BAR")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_BAR"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_BAR"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%s does not end with"+expectedSuffix, output)
 		}
@@ -982,7 +1134,7 @@ func TestUint64FlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &Uint64Flag{Name: test.name, Sources: EnvVars("APP_BAR")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_BAR"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_BAR"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%s does not end with"+expectedSuffix, output)
 		}
@@ -1022,7 +1174,7 @@ func TestDurationFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &DurationFlag{Name: test.name, Sources: EnvVars("APP_BAR")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_BAR"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_BAR"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%s does not end with"+expectedSuffix, output)
 		}
@@ -1070,6 +1222,31 @@ func TestIntSliceFlagHelpOutput(t *testing.T) {
 	}
 }
 
+func TestIntegerFlagHelpOutputHonorsBase(t *testing.T) {
+	tests := []struct {
+		name     string
+		flag     Flag
+		expected string
+	}{
+		{"int", &Int64Flag{Name: "n", Value: 255, Config: IntegerConfig{Base: 16}}, "-n int\t(default: ff)"},
+		{"uint", &Uint64Flag{Name: "n", Value: 5, Config: IntegerConfig{Base: 2}}, "-n uint\t(default: 101)"},
+		{"int slice", &Int64SliceFlag{Name: "n", Value: []int64{255, 16}, Config: IntegerConfig{Base: 16}}, "-n int [ -n int ]\t(default: ff, 10)"},
+		{"uint slice", &Uint64SliceFlag{Name: "n", Value: []uint64{255}, Config: IntegerConfig{Base: 16}}, "-n uint [ -n uint ]\t(default: ff)"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.expected, test.flag.String())
+		})
+	}
+
+	// the default shown in the help output parses back to the default value
+	fl := &Int64Flag{Name: "n", Value: 255, Config: IntegerConfig{Base: 16}}
+	cmd := &Command{Flags: []Flag{fl}}
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--n", fl.GetValue()}))
+	assert.Equal(t, int64(255), cmd.Int64("n"))
+}
+
 func TestIntSliceFlagWithEnvVarHelpOutput(t *testing.T) {
 	t.Setenv("APP_SMURF", "42,3")
 
@@ -1077,7 +1254,7 @@ func TestIntSliceFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &Int64SliceFlag{Name: test.name, Aliases: test.aliases, Value: test.value, Sources: EnvVars("APP_SMURF")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_SMURF"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_SMURF"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%q does not end with"+expectedSuffix, output)
 		}
@@ -1217,7 +1394,7 @@ func TestUintSliceFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &Uint64SliceFlag{Name: test.name, Value: test.value, Sources: EnvVars("APP_SMURF")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_SMURF"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_SMURF"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%q does not end with"+expectedSuffix, output)
 		}
@@ -1365,7 +1542,7 @@ func TestUint64SliceFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := Uint64SliceFlag{Name: test.name, Value: test.value, Sources: EnvVars("APP_SMURF")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_SMURF"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_SMURF"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%q does not end with"+expectedSuffix, output)
 		}
@@ -1499,7 +1676,7 @@ func TestFloat64FlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &FloatFlag{Name: test.name, Sources: EnvVars("APP_BAZ")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_BAZ"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_BAZ"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%s does not end with"+expectedSuffix, output)
 		}
@@ -1559,7 +1736,7 @@ func TestFloat64SliceFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := FloatSliceFlag{Name: test.name, Value: test.value, Sources: EnvVars("APP_SMURF")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_SMURF"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_SMURF"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%q does not end with"+expectedSuffix, output)
 		}
@@ -1672,7 +1849,7 @@ func TestGenericFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &GenericFlag{Name: test.name, Sources: EnvVars("APP_ZAP")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_ZAP"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_ZAP"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%s does not end with"+expectedSuffix, output)
 		}
@@ -2395,7 +2572,7 @@ func TestStringSlice_Serialized_Set(t *testing.T) {
 	sl0 := NewStringSlice("a", "b")
 	ser0 := sl0.Serialize()
 
-	require.GreaterOrEqual(t, len(ser0), len(slPfx), "serialized shorter than expected")
+	require.GreaterOrEqual(t, len(ser0), len(slPfx()), "serialized shorter than expected")
 
 	sl1 := NewStringSlice("c", "d")
 	_ = sl1.Set(ser0)
@@ -2407,7 +2584,7 @@ func TestIntSlice_Serialized_Set(t *testing.T) {
 	sl0 := NewInt64Slice(1, 2)
 	ser0 := sl0.Serialize()
 
-	require.GreaterOrEqual(t, len(ser0), len(slPfx), "serialized shorter than expected")
+	require.GreaterOrEqual(t, len(ser0), len(slPfx()), "serialized shorter than expected")
 
 	sl1 := NewInt64Slice(3, 4)
 	_ = sl1.Set(ser0)
@@ -2415,11 +2592,46 @@ func TestIntSlice_Serialized_Set(t *testing.T) {
 	require.Equal(t, sl0.String(), sl1.String(), "pre and post serialization do not match")
 }
 
+// Serialize writes canonical JSON, so a decimal token must not be re-read in
+// the flag's text-input base on the way back in.
+func TestIntSlice_Serialized_Set_NonDecimalBase(t *testing.T) {
+	for _, tc := range []struct{ base, ten int }{{2, 2}, {16, 16}} {
+		base := tc.base
+		t.Run(fmt.Sprintf("base %d", base), func(t *testing.T) {
+			cfg := IntegerConfig{Base: base}
+
+			var original, restored []int
+			value := IntSlice{}.Create([]int{16}, &original, cfg)
+			encoded := value.(Serializer).Serialize()
+
+			receiver := IntSlice{}.Create(nil, &restored, cfg)
+			require.NoError(t, receiver.Set(encoded))
+			require.Equal(t, []int{16}, restored)
+
+			// Text input still goes through the flag's parser, base included.
+			var fromText []int
+			require.NoError(t, IntSlice{}.Create(nil, &fromText, cfg).Set("10"))
+			require.Equal(t, []int{tc.ten}, fromText)
+		})
+	}
+}
+
+func TestUintSlice_Serialized_Set_NonDecimalBase(t *testing.T) {
+	cfg := IntegerConfig{Base: 16}
+
+	var original, restored []uint
+	value := UintSlice{}.Create([]uint{16}, &original, cfg)
+	encoded := value.(Serializer).Serialize()
+
+	require.NoError(t, UintSlice{}.Create(nil, &restored, cfg).Set(encoded))
+	require.Equal(t, []uint{16}, restored)
+}
+
 func TestUintSlice_Serialized_Set(t *testing.T) {
 	sl0 := NewUint64Slice(1, 2)
 	ser0 := sl0.Serialize()
 
-	require.GreaterOrEqual(t, len(ser0), len(slPfx), "serialized shorter than expected")
+	require.GreaterOrEqual(t, len(ser0), len(slPfx()), "serialized shorter than expected")
 
 	sl1 := NewUint64Slice(3, 4)
 	_ = sl1.Set(ser0)
@@ -2431,7 +2643,7 @@ func TestUint64Slice_Serialized_Set(t *testing.T) {
 	sl0 := NewUint64Slice(1, 2)
 	ser0 := sl0.Serialize()
 
-	require.GreaterOrEqual(t, len(ser0), len(slPfx), "serialized shorter than expected")
+	require.GreaterOrEqual(t, len(ser0), len(slPfx()), "serialized shorter than expected")
 
 	sl1 := NewUint64Slice(3, 4)
 	_ = sl1.Set(ser0)
@@ -2443,12 +2655,99 @@ func TestStringMap_Serialized_Set(t *testing.T) {
 	m0 := NewStringMap(map[string]string{"a": "b"})
 	ser0 := m0.Serialize()
 
-	require.GreaterOrEqual(t, len(ser0), len(slPfx), "serialized shorter than expected")
+	require.GreaterOrEqual(t, len(ser0), len(slPfx()), "serialized shorter than expected")
 
 	m1 := NewStringMap(map[string]string{"c": "d"})
 	_ = m1.Set(ser0)
 
 	require.Equal(t, m0.String(), m1.String(), "pre and post serialization do not match")
+}
+
+func TestStringMap_Serialized_SetReplaces(t *testing.T) {
+	t.Run("second serialized set replaces contents", func(t *testing.T) {
+		var dest map[string]string
+		v := StringMap{}.Create(nil, &dest, StringConfig{})
+
+		require.NoError(t, v.Set(NewStringMap(map[string]string{"old": "one"}).Serialize()))
+		require.Equal(t, map[string]string{"old": "one"}, dest)
+
+		require.NoError(t, v.Set(NewStringMap(map[string]string{"new": "two"}).Serialize()))
+		require.Equal(t, map[string]string{"new": "two"}, dest, "keys absent from the restored map should not remain")
+	})
+
+	t.Run("serialized empty object clears contents", func(t *testing.T) {
+		var dest map[string]string
+		v := StringMap{}.Create(nil, &dest, StringConfig{})
+
+		require.NoError(t, v.Set(NewStringMap(map[string]string{"old": "one"}).Serialize()))
+		require.Equal(t, map[string]string{"old": "one"}, dest)
+
+		require.NoError(t, v.Set(NewStringMap(map[string]string{}).Serialize()))
+		require.Empty(t, dest)
+	})
+
+	t.Run("malformed serialized value errors", func(t *testing.T) {
+		var dest map[string]string
+		v := StringMap{}.Create(nil, &dest, StringConfig{})
+
+		require.NoError(t, v.Set(NewStringMap(map[string]string{"old": "one"}).Serialize()))
+		require.Error(t, v.Set(slPfx()+"{not json"))
+		require.Equal(t, map[string]string{"old": "one"}, dest, "failed restore should not modify the map")
+	})
+
+	t.Run("wrong value type errors", func(t *testing.T) {
+		var dest map[string]string
+		v := StringMap{}.Create(nil, &dest, StringConfig{})
+
+		require.NoError(t, v.Set(NewStringMap(map[string]string{"old": "one"}).Serialize()))
+		require.Error(t, v.Set(slPfx()+`{"bad":42}`))
+		require.Equal(t, map[string]string{"old": "one"}, dest, "failed restore should not modify the map")
+	})
+}
+
+func TestSliceAndMap_SerializedNull_Set(t *testing.T) {
+	t.Run("slice", func(t *testing.T) {
+		var dest []string
+		v := StringSlice{}.Create([]string{"old"}, &dest, StringConfig{})
+		require.NoError(t, v.Set(NewStringSlice().Serialize()))
+		require.Nil(t, v.Get())
+		require.Nil(t, dest)
+
+		require.NoError(t, v.Set("new"))
+		require.Equal(t, []string{"new"}, dest)
+	})
+
+	t.Run("map", func(t *testing.T) {
+		var dest map[string]string
+		v := StringMap{}.Create(map[string]string{"old": "v"}, &dest, StringConfig{})
+		require.NoError(t, v.Set(NewStringMap(nil).Serialize()))
+		require.Nil(t, v.Get())
+		require.Nil(t, dest)
+
+		require.NoError(t, v.Set("new=v"))
+		require.Equal(t, map[string]string{"new": "v"}, dest)
+	})
+}
+
+func TestSliceAndMapConstructorsSet(t *testing.T) {
+	tests := []struct {
+		name  string
+		value Value
+		input string
+		want  any
+	}{
+		{"string slice", NewStringSlice("old"), "a,b", []string{"a", "b"}},
+		{"int slice", NewIntSlice(1), "2,3", []int{2, 3}},
+		{"uint slice", NewUintSlice(1), "2,3", []uint{2, 3}},
+		{"float slice", NewFloatSlice(1), "2.5,3.5", []float64{2.5, 3.5}},
+		{"string map", NewStringMap(map[string]string{"old": "v"}), "k=v", map[string]string{"k": "v"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, tt.value.Set(tt.input))
+			require.Equal(t, tt.want, tt.value.Get())
+		})
+	}
 }
 
 var timestampFlagTests = []struct {
@@ -2468,6 +2767,31 @@ func TestTimestampFlagHelpOutput(t *testing.T) {
 		value := time.Date(2020, time.April, 10, 1, 1, 1, 1, tl)
 		fl := &TimestampFlag{Name: test.name, Aliases: test.aliases, Usage: test.usage, Value: value}
 		assert.Equal(t, test.expected, fl.String())
+	}
+}
+
+func TestTimestampFlagHelpOutputUsesLayout(t *testing.T) {
+	value := time.Date(2024, time.March, 15, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		config   TimestampConfig
+		expected string
+	}{
+		{"layout", TimestampConfig{Layouts: []string{"2006-01-02 15:04"}}, "--since time\t(default: 2024-03-15 12:00)"},
+		{"first layout", TimestampConfig{Layouts: []string{time.RFC3339, "2006-01-02"}}, "--since time\t(default: 2024-03-15T12:00:00Z)"},
+		{"timezone", TimestampConfig{Layouts: []string{"2006-01-02 15:04"}, Timezone: time.FixedZone("UTC-4", -4*60*60)}, "--since time\t(default: 2024-03-15 08:00)"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fl := &TimestampFlag{Name: "since", Value: value, Config: test.config}
+			assert.Equal(t, test.expected, fl.String())
+
+			// the default shown in the help output parses back to the default value
+			cmd := &Command{Flags: []Flag{&TimestampFlag{Name: "since", Config: test.config}}}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--since", fl.GetValue()}))
+			assert.True(t, value.Equal(cmd.Timestamp("since")), "got %v", cmd.Timestamp("since"))
+		})
 	}
 }
 
@@ -2552,7 +2876,7 @@ func TestTimestampFlagApply_MultipleFormats(t *testing.T) {
 					return errors.New("got nil err")
 				}
 
-				found := regexp.MustCompile(`(cannot parse ".+" as ".*")|(extra text: ".+")`).Match([]byte(err.Error()))
+				found := regexp.MustCompile(`(cannot parse ".+" as ".*")|(extra text: ".+")`).MatchString(err.Error())
 				if !found {
 					return fmt.Errorf("given error does not satisfy pattern: %w", err)
 				}
@@ -2570,7 +2894,7 @@ func TestTimestampFlagApply_MultipleFormats(t *testing.T) {
 					return errors.New("got nil err")
 				}
 
-				found := regexp.MustCompile(`extra text: ".+"`).Match([]byte(err.Error()))
+				found := regexp.MustCompile(`extra text: ".+"`).MatchString(err.Error())
 				if !found {
 					return fmt.Errorf("given error does not satisfy pattern: %w", err)
 				}
@@ -2585,7 +2909,7 @@ func TestTimestampFlagApply_MultipleFormats(t *testing.T) {
 					return errors.New("got nil err")
 				}
 
-				found := regexp.MustCompile(`got nil/empty layouts slice`).Match([]byte(err.Error()))
+				found := regexp.MustCompile(`got nil/empty layouts slice`).MatchString(err.Error())
 				if !found {
 					return fmt.Errorf("given error does not satisfy pattern: %w", err)
 				}
@@ -2601,7 +2925,7 @@ func TestTimestampFlagApply_MultipleFormats(t *testing.T) {
 					return errors.New("got nil err")
 				}
 
-				found := regexp.MustCompile(`got nil/empty layouts slice`).Match([]byte(err.Error()))
+				found := regexp.MustCompile(`got nil/empty layouts slice`).MatchString(err.Error())
 				if !found {
 					return fmt.Errorf("given error does not satisfy pattern: %w", err)
 				}
@@ -2710,6 +3034,134 @@ func TestTimestampFlagApply_ShortenedLayouts(t *testing.T) {
 		err := fl.Set(fl.Name, now.Format(layout))
 		assert.NoError(t, err)
 		assert.Equal(t, now.Truncate(prec), fl.value.Get())
+	}
+}
+
+func TestTimestampFlagApply_TimeOnlyLayoutTimezoned(t *testing.T) {
+	for _, loc := range []*time.Location{
+		time.FixedZone("UTC-5", -5*60*60),
+		time.FixedZone("UTC+2", 2*60*60),
+	} {
+		for _, value := range []string{"01:00", "12:00", "20:00"} {
+			t.Run(loc.String()+" "+value, func(t *testing.T) {
+				var got time.Time
+				cmd := &Command{
+					Flags: []Flag{
+						&TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{"15:04"}, Timezone: loc}},
+					},
+					Action: func(_ context.Context, cmd *Command) error {
+						got = cmd.Timestamp("time")
+						return nil
+					},
+				}
+
+				assert.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--time", value}))
+
+				clock, err := time.Parse("15:04", value)
+				assert.NoError(t, err)
+				now := time.Now().In(loc)
+				expected := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, loc)
+				assert.Equal(t, expected, got)
+			})
+		}
+	}
+}
+
+func TestTimestampFlagApply_TimeOnlyLayoutWithOffset(t *testing.T) {
+	var got time.Time
+	cmd := &Command{
+		Flags: []Flag{
+			&TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{"15:04 -0700"}}},
+		},
+		Action: func(_ context.Context, cmd *Command) error {
+			got = cmd.Timestamp("time")
+			return nil
+		},
+	}
+
+	assert.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--time", "20:00 -0500"}))
+
+	loc := time.FixedZone("", -5*60*60)
+	now := time.Now().In(loc)
+	assert.Equal(t, time.Date(now.Year(), now.Month(), now.Day(), 20, 0, 0, 0, loc), got)
+}
+
+func TestTimestampFlagApply_YearlessLayoutJanuaryFirst(t *testing.T) {
+	year := time.Now().UTC().Year()
+
+	for _, tc := range []struct {
+		layout   string
+		value    string
+		expected time.Time
+	}{
+		{layout: "01-02", value: "01-01", expected: time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)},
+		{layout: "01-02", value: "03-04", expected: time.Date(year, time.March, 4, 0, 0, 0, 0, time.UTC)},
+		{layout: "Jan _2 15:04:05", value: "Jan  1 06:07:08", expected: time.Date(year, time.January, 1, 6, 7, 8, 0, time.UTC)},
+	} {
+		t.Run(tc.layout+" "+tc.value, func(t *testing.T) {
+			var got time.Time
+			cmd := &Command{
+				Flags: []Flag{
+					&TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{tc.layout}}},
+				},
+				Action: func(_ context.Context, cmd *Command) error {
+					got = cmd.Timestamp("time")
+					return nil
+				},
+			}
+
+			assert.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--time", tc.value}))
+			assert.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+func TestTimestampFlagApply_YearlessDates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The virtual clock starts in 2000, a leap year.
+		check := func(layout, value string, want time.Time) {
+			t.Helper()
+			fl := TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{layout}}}
+			require.NoError(t, fl.Set(fl.Name, value))
+			assert.Equal(t, want, fl.value.Get())
+		}
+		check("002", "061", time.Date(2000, time.March, 1, 0, 0, 0, 0, time.UTC))
+		check("01-02", "02-29", time.Date(2000, time.February, 29, 0, 0, 0, 0, time.UTC))
+
+		time.Sleep(366 * 24 * time.Hour)
+		check("002", "061", time.Date(2001, time.March, 2, 0, 0, 0, 0, time.UTC))
+		check("__2 15:04", "365 12:34", time.Date(2001, time.December, 31, 12, 34, 0, 0, time.UTC))
+
+		for layout, value := range map[string]string{"01-02": "02-29", "002": "366"} {
+			fl := TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{layout}}}
+			assert.Error(t, fl.Set(fl.Name, value), layout)
+		}
+
+		// February 29 is invalid, but the same input is a valid time.
+		fl := TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{"01-02", "15-04"}}}
+		require.NoError(t, fl.Set(fl.Name, "02-29"))
+		assert.Equal(t, time.Date(2001, time.January, 1, 2, 29, 0, 0, time.UTC), fl.value.Get())
+	})
+}
+
+func TestTimestampFlagApply_ExplicitYearZero(t *testing.T) {
+	for _, tc := range []struct{ layout, value string }{
+		{time.RFC3339, "0000-02-29T12:34:56Z"},
+		{time.DateOnly, "0000-01-01"},
+		{"2006 15:04", "0000 12:34"},
+	} {
+		t.Run(tc.layout, func(t *testing.T) {
+			want, err := time.Parse(tc.layout, tc.value)
+			require.NoError(t, err)
+			cmd := &Command{
+				Flags: []Flag{&TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{tc.layout}}}},
+				Action: func(_ context.Context, cmd *Command) error {
+					assert.Equal(t, want, cmd.Timestamp("time"))
+					return nil
+				},
+			}
+			assert.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--time", tc.value}))
+		})
 	}
 }
 
@@ -2927,7 +3379,7 @@ func TestFlagDefaultValueWithEnv(t *testing.T) {
 			name:    "bool",
 			flag:    &BoolFlag{Name: "flag", Value: true, Sources: EnvVars("uflag")},
 			toParse: []string{"--flag=false"},
-			expect:  `--flag	` + withEnvHint([]string{"uflag"}, ""),
+			expect:  withEnvHint([]string{"uflag"}, "--flag\t"),
 			environ: map[string]string{
 				"uflag": "false",
 			},
@@ -2989,7 +3441,7 @@ func TestFlagDefaultValueWithEnv(t *testing.T) {
 			name:    "timestamp",
 			flag:    &TimestampFlag{Name: "flag", Value: ts, Config: TimestampConfig{Layouts: []string{time.RFC3339}}, Sources: EnvVars("tflag")},
 			toParse: []string{"--flag", "2006-11-02T15:04:05Z"},
-			expect:  `--flag time	(default: 2005-01-02 15:04:05 +0000 UTC)` + withEnvHint([]string{"tflag"}, ""),
+			expect:  `--flag time	(default: 2005-01-02T15:04:05Z)` + withEnvHint([]string{"tflag"}, ""),
 			environ: map[string]string{
 				"tflag": "2010-01-02T15:04:05Z",
 			},
@@ -3193,7 +3645,7 @@ func TestStringMapFlagWithEnvVarHelpOutput(t *testing.T) {
 		fl := &StringMapFlag{Name: test.name, Aliases: test.aliases, Value: test.value, Sources: EnvVars("APP_QWWX")}
 		output := fl.String()
 
-		expectedSuffix := withEnvHint([]string{"APP_QWWX"}, "")
+		expectedSuffix := strings.TrimPrefix(withEnvHint([]string{"APP_QWWX"}, ""), " ")
 		if !strings.HasSuffix(output, expectedSuffix) {
 			t.Errorf("%q does not end with"+expectedSuffix, output)
 		}
@@ -3323,11 +3775,15 @@ func TestExtFlag(t *testing.T) {
 	assert.Equal(t, []string{"bar"}, extF.Names())
 	assert.True(t, extF.IsVisible())
 	assert.False(t, extF.IsSet())
-	assert.False(t, extF.TakesValue())
+	assert.True(t, extF.TakesValue())
 	assert.Equal(t, "bar usage", extF.GetUsage())
 	assert.Equal(t, "11", extF.GetValue())
 	assert.Equal(t, "10", extF.GetDefaultText())
 	assert.Nil(t, extF.GetEnvVars())
+
+	assert.Equal(t, "", extF.GetCategory())
+	extF.SetCategory("ext")
+	assert.Equal(t, "ext", extF.GetCategory())
 
 	assert.Equal(t, "integer", extF.SchemaType())
 	assert.Equal(t, "", extF.SchemaItemsType())
@@ -3517,4 +3973,83 @@ func TestEndValue(t *testing.T) {
 
 	assert.Error(t, cmd.Run(buildTestContext(t), []string{"foo", "-cd="}))
 	assert.Error(t, cmd.Run(buildTestContext(t), []string{"foo", "-cd=s"}))
+}
+
+// TestFlagBaseInterfaceValueType covers flags whose value type is an interface
+// (GenericFlag), for which reflect.TypeOf on the zero value yields nil.
+func TestFlagBaseInterfaceValueType(t *testing.T) {
+	t.Run("SchemaItemsType", func(t *testing.T) {
+		fl := &GenericFlag{Name: "gen"}
+		assert.Empty(t, fl.SchemaItemsType())
+	})
+
+	t.Run("PostParse with empty source value", func(t *testing.T) {
+		t.Setenv("TEST_GENERIC_EMPTY", "")
+
+		fl := &GenericFlag{Name: "gen", Sources: EnvVars("TEST_GENERIC_EMPTY")}
+		require.NoError(t, fl.PreParse())
+		require.NoError(t, fl.PostParse())
+	})
+
+	t.Run("PostParse with non-empty source value", func(t *testing.T) {
+		t.Setenv("TEST_GENERIC_SET", "abc,def")
+
+		val := &Parser{}
+		fl := &GenericFlag{Name: "gen", Value: val, Sources: EnvVars("TEST_GENERIC_SET")}
+		require.NoError(t, fl.PreParse())
+		require.NoError(t, fl.PostParse())
+		assert.True(t, fl.IsSet())
+	})
+}
+
+func TestStringMapFlagTrimsKeyLikeValue(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		trimSpace bool
+		expected  map[string]string
+	}{
+		{name: "trim disabled", expected: map[string]string{"a": "1", " b": " 2 "}},
+		{name: "trim enabled", trimSpace: true, expected: map[string]string{"a": "1", "b": "2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got map[string]string
+			cmd := &Command{
+				Flags: []Flag{&StringMapFlag{Name: "m", Config: StringConfig{TrimSpace: tc.trimSpace}}},
+				Action: func(_ context.Context, cmd *Command) error {
+					got = cmd.StringMap("m")
+					return nil
+				},
+			}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--m", "a=1, b= 2 "}))
+			assert.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+func TestBoolConfigCountSourceReplacedBySubcommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag func(*int) Flag
+	}{
+		{"bool", func(n *int) Flag {
+			return &BoolFlag{Name: "v", Sources: EnvVars("BOOL_COUNT_V"), Config: BoolConfig{Count: n}}
+		}},
+		{"inverse", func(n *int) Flag {
+			return &BoolWithInverseFlag{Name: "v", Sources: EnvVars("BOOL_COUNT_V"), Config: BoolConfig{Count: n}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BOOL_COUNT_V", "true")
+			n := 0
+			cmd := &Command{
+				Name:     "app",
+				Writer:   io.Discard,
+				Flags:    []Flag{tc.flag(&n)},
+				Commands: []*Command{{Name: "sub"}},
+			}
+			require.NoError(t, cmd.Run(context.Background(), []string{"app", "sub", "--v"}))
+			assert.Equal(t, 1, n)
+			assert.Equal(t, 1, cmd.Command("sub").Count("v"))
+		})
+	}
 }

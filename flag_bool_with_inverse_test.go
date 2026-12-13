@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -10,6 +11,62 @@ import (
 )
 
 var errBothEnvFlagsAreSet = fmt.Errorf("cannot set both flags `--env` and `--no-env`")
+
+func TestBoolWithInverseGetBeforeParse(t *testing.T) {
+	for _, value := range []bool{false, true} {
+		t.Run(fmt.Sprint(value), func(t *testing.T) {
+			destination := !value
+			flag := &BoolWithInverseFlag{Name: "env", Value: value, Destination: &destination}
+			cmd := &Command{Flags: []Flag{flag}}
+
+			require.Equal(t, value, flag.Get())
+			require.Equal(t, value, cmd.Bool("env"))
+			require.False(t, flag.IsSet())
+			require.Zero(t, flag.Count())
+			require.Equal(t, !value, destination)
+		})
+	}
+}
+
+func TestBoolWithInverseSetBeforeParseValidatesDefault(t *testing.T) {
+	wantErr := fmt.Errorf("invalid default")
+	flag := &BoolWithInverseFlag{
+		Name:             "env",
+		ValidateDefaults: true,
+		Validator:        func(bool) error { return wantErr },
+	}
+	cmd := &Command{Flags: []Flag{flag}}
+
+	require.ErrorIs(t, cmd.Set("env", "true"), wantErr)
+	require.False(t, flag.IsSet())
+	require.Zero(t, flag.Count())
+}
+
+func TestBoolWithInverseSetBeforeParse(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{name: "env", value: "true", want: true},
+		{name: "env", value: "false", want: false},
+		{name: "e", value: "true", want: true},
+		{name: "no-env", value: "true", want: false},
+		{name: "no-env", value: "false", want: true},
+	} {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			var destination bool
+			flag := &BoolWithInverseFlag{Name: "env", Aliases: []string{"e"}, Destination: &destination}
+			cmd := &Command{Flags: []Flag{flag}}
+
+			require.NoError(t, cmd.Set(tc.name, tc.value))
+			require.Equal(t, tc.want, cmd.Bool("env"))
+			require.Equal(t, tc.want, destination)
+			require.True(t, flag.IsSet())
+			require.Equal(t, 1, flag.Count())
+		})
+	}
+}
 
 type boolWithInverseTestCase struct {
 	args    []string
@@ -95,6 +152,24 @@ func TestBoolWithInverseBasic(t *testing.T) {
 		{
 			args: []string{"--env", "--no-env"},
 			err:  errBothEnvFlagsAreSet,
+		},
+		{
+			args:    []string{"--no-env=true"},
+			toBeSet: true,
+			value:   false,
+		},
+		{
+			args:    []string{"--no-env=false"},
+			toBeSet: true,
+			value:   true,
+		},
+		{
+			args: []string{"--no-env="},
+			err:  fmt.Errorf(`invalid value "" for flag -no-env: parse error`),
+		},
+		{
+			args: []string{"--no-env=foo"},
+			err:  fmt.Errorf(`invalid value "foo" for flag -no-env: parse error`),
 		},
 	}
 
@@ -291,6 +366,34 @@ func TestBoolWithInverseWithPrefix(t *testing.T) {
 	}
 }
 
+func TestBoolWithInverseSingleCharName(t *testing.T) {
+	for _, name := range []string{"e", "ü"} {
+		flagMethod := func() *BoolWithInverseFlag {
+			return &BoolWithInverseFlag{
+				Name: name,
+			}
+		}
+
+		errBothSet := fmt.Errorf("cannot set both flags `-%s` and `--no-%s`", name, name)
+		testCases := []*boolWithInverseTestCase{
+			{
+				args: []string{"-" + name, "--no-" + name},
+				err:  errBothSet,
+			},
+			{
+				args: []string{"--no-" + name, "-" + name},
+				err:  errBothSet,
+			},
+		}
+
+		err := runBoolWithInverseFlagTests(t, flagMethod, testCases)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+	}
+}
+
 func TestBoolWithInverseRequired(t *testing.T) {
 	flagMethod := func() *BoolWithInverseFlag {
 		return &BoolWithInverseFlag{
@@ -338,6 +441,12 @@ func TestBoolWithInverseNames(t *testing.T) {
 	require.Equal(t, "bool", d.TypeName())
 }
 
+func TestBoolWithInverseDefaultText(t *testing.T) {
+	require.Equal(t, "false", (&BoolWithInverseFlag{}).GetDefaultText())
+	require.Equal(t, "true", (&BoolWithInverseFlag{Value: true}).GetDefaultText())
+	require.Equal(t, "auto", (&BoolWithInverseFlag{DefaultText: "auto"}).GetDefaultText())
+}
+
 func TestBoolWithInverseString(t *testing.T) {
 	tcs := []struct {
 		testName      string
@@ -359,6 +468,12 @@ func TestBoolWithInverseString(t *testing.T) {
 			flagName: "e",
 			required: true,
 			expected: "-[no-]e\t",
+		},
+		{
+			testName: "single-char multibyte flag name",
+			flagName: "ü",
+			required: true,
+			expected: "-[no-]ü\t",
 		},
 		{
 			testName: "multi-char flag name",
@@ -404,6 +519,13 @@ func TestBoolWithInverseString(t *testing.T) {
 			required: false,
 			aliases:  []string{"c"},
 			expected: "--[no-]color, -c\t(default: false)",
+		},
+		{
+			testName: "short multibyte alias",
+			flagName: "color",
+			required: false,
+			aliases:  []string{"ü"},
+			expected: "--[no-]color, -ü\t(default: false)",
 		},
 		{
 			testName: "long alias",
@@ -564,5 +686,35 @@ func TestBoolWithInverseFlagStringNoPanicWithNoTabStringer(t *testing.T) {
 	got := flag.String()
 	if !strings.Contains(got, "verbose") {
 		t.Errorf("expected String() to contain the flag name, got %q", got)
+	}
+}
+
+func TestBoolWithInverseFlagCount(t *testing.T) {
+	for _, externalCount := range []bool{false, true} {
+		for _, onlyOnce := range []bool{false, true} {
+			for _, name := range []string{"--env", "--no-env", "-e", "--no-e"} {
+				t.Run(fmt.Sprintf("external=%v/onlyOnce=%v/%s", externalCount, onlyOnce, name), func(t *testing.T) {
+					const initialCount = 7
+					count := initialCount
+					fl := &BoolWithInverseFlag{Name: "env", Aliases: []string{"e"}, OnlyOnce: onlyOnce}
+					if externalCount {
+						fl.Config.Count = &count
+					}
+					cmd := &Command{Flags: []Flag{fl}, Writer: io.Discard, ErrWriter: io.Discard}
+					err := cmd.Run(buildTestContext(t), []string{"prog", name, name})
+					wantCount := 2
+					if onlyOnce {
+						require.ErrorContains(t, err, "can't duplicate this flag")
+						wantCount = 1
+					} else {
+						require.NoError(t, err)
+					}
+					require.Equal(t, wantCount, fl.Count())
+					if externalCount {
+						require.Equal(t, initialCount+wantCount, count)
+					}
+				})
+			}
+		}
 	}
 }

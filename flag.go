@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,7 +18,82 @@ const (
 	disableSliceFlagSeparator       = false
 )
 
-var slPfx = fmt.Sprintf("sl:::%d:::", time.Now().UTC().UnixNano())
+var slPfx = sync.OnceValue(func() string {
+	return fmt.Sprintf("sl:::%d:::", time.Now().UTC().UnixNano())
+})
+
+// serializedListElements splits the JSON array `SliceBase.Serialize` writes
+// into one token per element, keeping each token in its JSON form. It scans
+// rather than decodes so a broken list is reported with the token that broke
+// it, and so an element that is not a scalar value is refused: every element of
+// a serialized slice is a JSON string, number or bool.
+func serializedListElements(s string) ([]string, error) {
+	if s == "null" {
+		// A nil slice serializes to JSON null; keep that distinction.
+		return nil, nil
+	}
+	if len(s) < 2 || s[0] != '[' || s[len(s)-1] != ']' {
+		return nil, fmt.Errorf("could not decode serialized list: %q is not a JSON array", s)
+	}
+	rest := s[1 : len(s)-1]
+	elems := make([]string, 0, strings.Count(rest, ",")+1)
+	for rest != "" {
+		var elem string
+		if rest[0] == '"' {
+			end := 1
+			for end < len(rest) && rest[end] != '"' {
+				if rest[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			if end >= len(rest) {
+				return nil, fmt.Errorf("could not decode serialized list: unterminated string in %q", s)
+			}
+			if _, err := strconv.Unquote(rest[:end+1]); err != nil {
+				return nil, fmt.Errorf("could not decode serialized list: %w", err)
+			}
+			elem, rest = rest[:end+1], rest[end+1:]
+		} else {
+			end := strings.IndexByte(rest, ',')
+			if end < 0 {
+				end = len(rest)
+			}
+			elem, rest = rest[:end], rest[end:]
+			switch {
+			case elem == "":
+				return nil, fmt.Errorf("could not decode serialized list: empty element in %q", s)
+			case elem == "null":
+				// json.Unmarshal turns a null into the zero value of any type
+				// without an error, which is the silent zero this path exists to
+				// avoid.
+				return nil, fmt.Errorf("could not decode serialized list: null element in %q", s)
+			case strings.ContainsAny(elem, "[{"):
+				return nil, fmt.Errorf("could not decode serialized list: %q is not a scalar", elem)
+			}
+		}
+		elems = append(elems, elem)
+		if rest == "" {
+			break
+		}
+		if rest[0] != ',' {
+			return nil, fmt.Errorf("could not decode serialized list: %q is not a JSON array", s)
+		}
+		rest = rest[1:]
+	}
+	return elems, nil
+}
+
+// listTokenText returns the text a serialized token stands for: a JSON string
+// is unquoted, and a bare number or bool is already text. The escapes are
+// validated by serializedListElements, so the unquote cannot fail here.
+func listTokenText(tok string) string {
+	if tok == "" || tok[0] != '"' {
+		return tok
+	}
+	text, _ := strconv.Unquote(tok)
+	return text
+}
 
 // GenerateShellCompletionFlag enables shell completion
 var GenerateShellCompletionFlag Flag = &BoolFlag{
@@ -61,8 +138,8 @@ var FlagNamePrefixer FlagNamePrefixFunc = prefixedNames
 // details. This is used by the default FlagStringer.
 var FlagEnvHinter FlagEnvHintFunc = withEnvHint
 
-// FlagFileHinter annotates flag help message with the environment variable
-// details. This is used by the default FlagStringer.
+// FlagFileHinter annotates flag help message with the file path details. It
+// is not used by the default FlagStringer.
 var FlagFileHinter FlagFileHintFunc = withFileHint
 
 // FlagsByName is a slice of Flag.
@@ -83,6 +160,11 @@ func (f FlagsByName) Swap(i, j int) {
 // ActionableFlag is an interface that wraps Flag interface and RunAction operation.
 type ActionableFlag interface {
 	RunAction(context.Context, *Command) error
+}
+
+// sourceFlag is implemented by flags whose value can come from Sources.
+type sourceFlag interface {
+	isFromSource() bool
 }
 
 // Flag is a common interface related to parsing flags in cli.
@@ -116,6 +198,13 @@ type Flag interface {
 type RequiredFlag interface {
 	// whether the flag is a required flag or not
 	IsRequired() bool
+}
+
+// DeprecatedFlag is an interface that allows us to mark flags as deprecated
+type DeprecatedFlag interface {
+	// GetDeprecated returns the deprecation message, or an empty string
+	// if the flag is not deprecated
+	GetDeprecated() string
 }
 
 // DocGenerationFlag is an interface that allows documentation generation for the flag
@@ -190,6 +279,18 @@ type CategorizableFlag interface {
 	SetCategory(string)
 }
 
+// StringerSetter is an optional interface that allows an individual
+// flag to be given a per-flag override of [FlagStringer]. FlagBase and
+// BoolWithInverseFlag implement this. It's used by
+// [MutuallyExclusiveFlags.Stringer] to customize how flags within a
+// mutually exclusive group are displayed in help output.
+type StringerSetter interface {
+	// SetStringer overrides the [FlagStringFunc] used by this flag's
+	// String method. Passing nil restores the default behavior of using
+	// the package-level [FlagStringer].
+	SetStringer(FlagStringFunc)
+}
+
 // LocalFlag is an interface to enable detection of flags which are local
 // to current command
 type LocalFlag interface {
@@ -207,21 +308,24 @@ func visibleFlags(fl []Flag) []Flag {
 }
 
 func FlagNames(name string, aliases []string) []string {
-	var ret []string
-
-	for _, part := range append([]string{name}, aliases...) {
-		// v1 -> v2 migration warning zone:
-		// Strip off anything after the first found comma or space, which
-		// *hopefully* makes it a tiny bit more obvious that unexpected behavior is
-		// caused by using the v1 form of stringly typed "Name".
-		if i := strings.IndexAny(part, ", "); i >= 0 {
-			ret = append(ret, part[:i])
-		} else {
-			ret = append(ret, part)
-		}
+	ret := make([]string, 0, len(aliases)+1)
+	ret = append(ret, stripV1Name(name))
+	for _, part := range aliases {
+		ret = append(ret, stripV1Name(part))
 	}
 
 	return ret
+}
+
+// stripV1Name is the v1 -> v2 migration warning zone:
+// Strip off anything after the first found comma or space, which
+// *hopefully* makes it a tiny bit more obvious that unexpected behavior is
+// caused by using the v1 form of stringly typed "Name".
+func stripV1Name(part string) string {
+	if i := strings.IndexAny(part, ", "); i >= 0 {
+		return part[:i]
+	}
+	return part
 }
 
 func hasFlag(flags []Flag, fl Flag) bool {

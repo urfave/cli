@@ -42,7 +42,7 @@ func main() {
 Running this program with an argument gives the following output
 
 ```sh-session
-$ greet friend
+$ greet Friend
 Hello "Friend"
 ```
 
@@ -70,7 +70,7 @@ func main() {
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			fmt.Printf("Number of args : %d\n", cmd.Args().Len())
 			var out string
-			for i := 0; i < cmd.Args().Len(); i++ {
+			for i := range cmd.Args().Len() {
 				out = out + fmt.Sprintf(" %v", cmd.Args().Get(i))
 			}
 			fmt.Printf("Hello%v", out)
@@ -91,3 +91,9 @@ $ greet Friend 1 bar 2.0
 Number of args : 4
 Hello Friend 1 bar 2.0
 ```
+
+!!! note
+    If the command declares named arguments via the `Arguments` field, each named argument consumes the positional
+    arguments it needs from the command line and `cmd.Args()` only returns the arguments that were **not** consumed by a
+    named argument. Use `cmd.{Type}Arg(name)` to retrieve the value of a named argument. See the
+    [advanced arguments documentation](advanced.md) for details.

@@ -57,6 +57,34 @@ func TestCommand_IntSlice(t *testing.T) {
 	}
 }
 
+func TestCommand_IntSliceSetParseError(t *testing.T) {
+	for _, tt := range []struct {
+		name, value string
+	}{
+		{"separated", "1,bad"},
+		{"serialized", NewStringSlice("1", "bad").Serialize()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var dest []int
+			cmd := &Command{Flags: []Flag{
+				&IntSliceFlag{Name: "ports", Value: []int{80}, Destination: &dest},
+			}}
+
+			require.Error(t, cmd.Set("ports", tt.value))
+			assert.Equal(t, []int{80}, dest)
+			assert.False(t, cmd.IsSet("ports"))
+
+			require.NoError(t, cmd.Set("ports", "443"))
+			assert.Equal(t, []int{443}, dest)
+			require.Error(t, cmd.Set("ports", tt.value))
+			assert.Equal(t, []int{443}, dest)
+
+			require.NoError(t, cmd.Set("ports", "8080"))
+			assert.Equal(t, []int{443, 8080}, cmd.IntSlice("ports"))
+		})
+	}
+}
+
 func TestCommand_Int8Slice(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"time"
@@ -66,7 +67,7 @@ func (t *timestampValue) Set(value string) error {
 	for _, layout := range t.layouts {
 		var locErr error
 
-		timestamp, locErr = time.ParseInLocation(layout, value, t.location)
+		timestamp, locErr = t.parse(layout, value)
 		if locErr != nil {
 			if err == nil {
 				err = locErr
@@ -85,35 +86,6 @@ func (t *timestampValue) Set(value string) error {
 		return err
 	}
 
-	defaultTS, _ := time.ParseInLocation(time.TimeOnly, time.TimeOnly, timestamp.Location())
-
-	n := time.Now().In(timestamp.Location())
-
-	// If format is missing date (or year only), set it explicitly to current
-	if timestamp.Truncate(time.Hour*24).UnixNano() == defaultTS.Truncate(time.Hour*24).UnixNano() {
-		timestamp = time.Date(
-			n.Year(),
-			n.Month(),
-			n.Day(),
-			timestamp.Hour(),
-			timestamp.Minute(),
-			timestamp.Second(),
-			timestamp.Nanosecond(),
-			timestamp.Location(),
-		)
-	} else if timestamp.Year() == 0 {
-		timestamp = time.Date(
-			n.Year(),
-			timestamp.Month(),
-			timestamp.Day(),
-			timestamp.Hour(),
-			timestamp.Minute(),
-			timestamp.Second(),
-			timestamp.Nanosecond(),
-			timestamp.Location(),
-		)
-	}
-
 	if t.timestamp != nil {
 		*t.timestamp = timestamp
 	}
@@ -121,8 +93,47 @@ func (t *timestampValue) Set(value string) error {
 	return nil
 }
 
+func (t *timestampValue) parse(layout, value string) (time.Time, error) {
+	ts, err := time.ParseInLocation(layout, value, t.location)
+	if err != nil || ts.Year() != 0 {
+		return ts, err
+	}
+
+	hasYear, hasDate := layoutFields(layout)
+	if hasYear {
+		return ts, nil // explicit year zero
+	}
+
+	now := time.Now().In(ts.Location())
+	if !hasDate {
+		return time.Date(now.Year(), now.Month(), now.Day(),
+			ts.Hour(), ts.Minute(), ts.Second(), ts.Nanosecond(), ts.Location()), nil
+	}
+
+	// Go parses dates without a year in year zero, a leap year. Parse again
+	// with the current year so day-of-year values and February 29 use its calendar.
+	return time.ParseInLocation("2006-"+layout, now.Format("2006-")+value, t.location)
+}
+
+// layoutFields reports whether layout carries a year and month/day components,
+// probed by round-tripping a reference date that is not January 1 of year 0.
+func layoutFields(layout string) (hasYear, hasDate bool) {
+	ref := time.Date(2, time.March, 4, 5, 6, 7, 0, time.UTC)
+	if p, err := time.Parse(layout, ref.Format(layout)); err == nil {
+		hasYear = p.Year() != 0
+		hasDate = p.Month() != time.January || p.Day() != 1
+	}
+	return hasYear, hasDate
+}
+
 // String returns a readable representation of this value (for usage defaults)
 func (t *timestampValue) String() string {
+	// Format with the first layout, in the location Set parses in, so that
+	// the text can be passed back to the flag
+	if t.timestamp != nil && len(t.layouts) > 0 {
+		location := cmp.Or(t.location, time.UTC)
+		return t.timestamp.In(location).Format(t.layouts[0])
+	}
 	return fmt.Sprintf("%v", t.timestamp)
 }
 

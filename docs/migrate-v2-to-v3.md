@@ -238,7 +238,7 @@ These tags are **not available in v3** because they are no longer necessary:
 - **Shell completion** uses `embed.FS` for its scripts, with no external dependencies.
 - **Altsrc** has been extracted to a separate module, `github.com/urfave/cli-altsrc/v3` (see below).
 
-Binary size in v3 is managed through architectural simplification rather than build tags. v3's minimal dependency tree (only `github.com/stretchr/testify` in tests) means the core library contributes very little to your final binary.
+Binary size in v3 is managed through architectural simplification rather than build tags (the only exception is the `urfave_cli_no_template` tag, see [Binary Size](v3/binary-size.md#urfave_cli_no_template)). v3's minimal dependency tree (only `github.com/stretchr/testify` in tests) means the core library contributes very little to your final binary.
 
 ### Order of precedence of envvars, filepaths, altsrc now depends on the order in which they are defined
 
@@ -331,41 +331,41 @@ blocking/time-specific operations and so on.
 
 === "v2"
 
-    `type CommandNotFoundFunc func(*Context, string) error`
+    `type CommandNotFoundFunc func(*Context, string)`
 
 === "v3"
 
-    `type CommandNotFoundFunc func(context.Context, *cli.Command, string) error`
+    `type CommandNotFoundFunc func(context.Context, *cli.Command, string)`
 
 ### OnUsageErrorFunc
 
 === "v2"
 
-    `type OnUsageErrorFunc func(*Context, err error, isSubcommand bool) error`
+    `type OnUsageErrorFunc func(cCtx *Context, err error, isSubcommand bool) error`
 
 === "v3"
 
-    `type OnUsageErrorFunc func(context.Context, *cli.Command, err error, isSubcommand bool) error`
+    `type OnUsageErrorFunc func(ctx context.Context, cmd *cli.Command, err error, isSubcommand bool) error`
 
-### InvalidAccessFunc
+### InvalidFlagAccessFunc
 
 === "v2"
 
-    `type InvalidAccessFunc func(*Context, string) error`
+    `type InvalidFlagAccessFunc func(*Context, string)`
 
 === "v3"
 
-    `type InvalidAccessFunc func(context.Context, *cli.Command, string) error`
+    `type InvalidFlagAccessFunc func(context.Context, *cli.Command, string)`
 
 ### ExitErrHandlerFunc
 
 === "v2"
 
-    `type ExitErrHandlerFunc func(*Context, err error) error`
+    `type ExitErrHandlerFunc func(cCtx *Context, err error)`
 
 === "v3"
 
-    `type ExitErrHandlerFunc func(context.Context, *cli.Command, err error) error`
+    `type ExitErrHandlerFunc func(context.Context, *cli.Command, error)`
 
 Compiler messages you might see(for ActionFunc):
 

@@ -17,6 +17,13 @@ type AfterFunc func(context.Context, *Command) error
 // ActionFunc is the action to execute when no subcommands are specified
 type ActionFunc func(context.Context, *Command) error
 
+// ArgValidatorFunc is an action to validate arguments before the command is run.
+// If non-nil, it is called before the command's After and Action functions.
+// Returning a non-nil error short-circuits the command and propagates as
+// the exit error. If the current command does not set ArgValidator, the
+// nearest ancestor that does is used instead.
+type ArgValidatorFunc func(context.Context, *Command) error
+
 // CommandNotFoundFunc is executed if the proper command cannot be found
 type CommandNotFoundFunc func(context.Context, *Command, string)
 
@@ -26,7 +33,8 @@ type ConfigureShellCompletionCommand func(*Command)
 // OnUsageErrorFunc is executed if a usage error occurs. This is useful for displaying
 // customized usage error messages.  This function is able to replace the
 // original error messages.  If this function is not set, the "Incorrect usage"
-// is displayed and the execution is interrupted.
+// is displayed and the execution is interrupted. If the current command does not
+// set OnUsageError, the nearest ancestor that does is used instead.
 type OnUsageErrorFunc func(ctx context.Context, cmd *Command, err error, isSubcommand bool) error
 
 // InvalidFlagAccessFunc is executed when an invalid flag is accessed from the context.
@@ -48,6 +56,6 @@ type FlagNamePrefixFunc func(fullName []string, placeholder string) string
 // with the environment variable details.
 type FlagEnvHintFunc func(envVars []string, str string) string
 
-// FlagFileHintFunc is used by the default FlagStringFunc to annotate flag help
-// with the file path details.
+// FlagFileHintFunc annotates flag help with the file path details. It is not
+// used by the default FlagStringFunc.
 type FlagFileHintFunc func(filePath, str string) string
