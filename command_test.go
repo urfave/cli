@@ -1051,6 +1051,28 @@ func TestCommand_Command(t *testing.T) {
 	}
 }
 
+func BenchmarkCommandLookupByAlias(b *testing.B) {
+	for _, count := range []int{1, 10, 100} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			root := &Command{}
+			for i := range count {
+				root.Commands = append(root.Commands, &Command{
+					Name:    fmt.Sprintf("command-%d", i),
+					Aliases: []string{fmt.Sprintf("c%d", i)},
+				})
+			}
+			last := root.Commands[count-1]
+			alias := last.Aliases[0]
+			b.ReportAllocs()
+			for b.Loop() {
+				if root.Command(alias) != last {
+					b.Fatalf("could not find command by alias %q", alias)
+				}
+			}
+		})
+	}
+}
+
 var defaultCommandTests = []struct {
 	cmdName        string
 	defaultCmd     string

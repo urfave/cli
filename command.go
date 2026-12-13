@@ -296,7 +296,7 @@ func (cmd *Command) Names() []string {
 
 // HasName returns true if Command.Name matches given name
 func (cmd *Command) HasName(name string) bool {
-	return slices.Contains(cmd.Names(), name)
+	return cmd.Name == name || slices.Contains(cmd.Aliases, name)
 }
 
 // VisibleCategories returns a slice of categories and commands that are
