@@ -271,7 +271,7 @@ the following to the end of the Arguments slice and retrieve them as a slice
 
 <!-- {
   "args" : ["a=1,b=2"],
-  "output": "map&#91;a:1 b:2&#93;"
+  "output": "map\\[a:1 b:2\\]"
 } -->
 ```go
 package main
