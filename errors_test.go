@@ -396,6 +396,28 @@ func TestHandleExitCoder_MultiErrorWithUnwrap(t *testing.T) {
 	assert.Equal(t, 3, code, "the last ExitCoder in a MultiError must win")
 }
 
+func TestHandleExitCoder_NestedMultiErrorUsesLastExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		last error
+		want int
+	}{
+		{"plain error", errors.New("cleanup"), 75},
+		{"exit code one", Exit("cleanup", 1), 1},
+		{"exit code zero", Exit("cleanup", 0), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := newMultiError(Exit("retry", 75), newMultiError(errors.New("close"), tc.last))
+
+			code, called, out := captureExit(err)
+
+			assert.True(t, called)
+			assert.Equal(t, tc.want, code)
+			assert.Equal(t, "retry\nclose\ncleanup\n", out)
+		})
+	}
+}
+
 // A nested MultiError that is the message of an ExitCoder is still an ExitCoder:
 // its code must not be replaced by the code of the errors inside it.
 func TestHandleExitCoder_NestedExitCoderKeepsCode(t *testing.T) {

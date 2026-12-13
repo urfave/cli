@@ -180,7 +180,7 @@ func HandleExitCoder(err error) {
 	// A MultiError is handled as a whole: unwrapping it would find its first
 	// ExitCoder and lose the documented "last exit code wins".
 	if multiErr, ok := err.(MultiError); ok && !isExitCoder {
-		code := handleMultiError(multiErr)
+		code := handleMultiError(multiErr, 1)
 		OsExiter(code)
 		return
 	}
@@ -198,11 +198,10 @@ func HandleExitCoder(err error) {
 	}
 }
 
-func handleMultiError(multiErr MultiError) int {
-	code := 1
+func handleMultiError(multiErr MultiError, code int) int {
 	for _, merr := range multiErr.Errors() {
 		if multiErr2, ok := merr.(MultiError); ok {
-			code = handleMultiError(multiErr2)
+			code = handleMultiError(multiErr2, code)
 		} else if merr != nil {
 			fmt.Fprintln(ErrWriter, merr)
 			if exitErr, ok := errors.AsType[ExitCoder](merr); ok {
