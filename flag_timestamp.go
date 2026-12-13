@@ -64,11 +64,10 @@ func (t *timestampValue) Set(value string) error {
 		return errors.New("got nil/empty layouts slice")
 	}
 
-	matchedLayout := ""
 	for _, layout := range t.layouts {
 		var locErr error
 
-		timestamp, locErr = time.ParseInLocation(layout, value, t.location)
+		timestamp, locErr = t.parse(layout, value)
 		if locErr != nil {
 			if err == nil {
 				err = locErr
@@ -80,7 +79,6 @@ func (t *timestampValue) Set(value string) error {
 		}
 
 		err = nil
-		matchedLayout = layout
 		break
 	}
 
@@ -88,44 +86,33 @@ func (t *timestampValue) Set(value string) error {
 		return err
 	}
 
-	n := time.Now().In(timestamp.Location())
-
-	// If format is missing date (or year only), set it explicitly to current
-	// A layout that carries a date parses "January 1" to the same instant a date-less layout does, so ask the layout.
-	// The date is compared in the timestamp's own location: truncating the
-	// instant to a day works in UTC and misses January 1 of year 0 for part
-	// of the day whenever Timezone is not UTC.
-	hasYear, hasDate := layoutFields(matchedLayout)
-	yearMissing := timestamp.Year() == 0 && !hasYear
-	if !hasDate && yearMissing && timestamp.YearDay() == 1 {
-		timestamp = time.Date(
-			n.Year(),
-			n.Month(),
-			n.Day(),
-			timestamp.Hour(),
-			timestamp.Minute(),
-			timestamp.Second(),
-			timestamp.Nanosecond(),
-			timestamp.Location(),
-		)
-	} else if yearMissing {
-		timestamp = time.Date(
-			n.Year(),
-			timestamp.Month(),
-			timestamp.Day(),
-			timestamp.Hour(),
-			timestamp.Minute(),
-			timestamp.Second(),
-			timestamp.Nanosecond(),
-			timestamp.Location(),
-		)
-	}
-
 	if t.timestamp != nil {
 		*t.timestamp = timestamp
 	}
 	t.hasBeenSet = true
 	return nil
+}
+
+func (t *timestampValue) parse(layout, value string) (time.Time, error) {
+	ts, err := time.ParseInLocation(layout, value, t.location)
+	if err != nil || ts.Year() != 0 {
+		return ts, err
+	}
+
+	hasYear, hasDate := layoutFields(layout)
+	if hasYear {
+		return ts, nil // explicit year zero
+	}
+
+	now := time.Now().In(ts.Location())
+	if !hasDate {
+		return time.Date(now.Year(), now.Month(), now.Day(),
+			ts.Hour(), ts.Minute(), ts.Second(), ts.Nanosecond(), ts.Location()), nil
+	}
+
+	// Go parses dates without a year in year zero, a leap year. Parse again
+	// with the current year so day-of-year values and February 29 use its calendar.
+	return time.ParseInLocation("2006-"+layout, now.Format("2006-")+value, t.location)
 }
 
 // layoutFields reports whether layout carries a year and month/day components,

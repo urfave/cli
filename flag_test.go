@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -3113,6 +3114,34 @@ func TestTimestampFlagApply_YearlessLayoutJanuaryFirst(t *testing.T) {
 			assert.Equal(t, tc.expected, got)
 		})
 	}
+}
+
+func TestTimestampFlagApply_YearlessDates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The virtual clock starts in 2000, a leap year.
+		check := func(layout, value string, want time.Time) {
+			t.Helper()
+			fl := TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{layout}}}
+			require.NoError(t, fl.Set(fl.Name, value))
+			assert.Equal(t, want, fl.value.Get())
+		}
+		check("002", "061", time.Date(2000, time.March, 1, 0, 0, 0, 0, time.UTC))
+		check("01-02", "02-29", time.Date(2000, time.February, 29, 0, 0, 0, 0, time.UTC))
+
+		time.Sleep(366 * 24 * time.Hour)
+		check("002", "061", time.Date(2001, time.March, 2, 0, 0, 0, 0, time.UTC))
+		check("__2 15:04", "365 12:34", time.Date(2001, time.December, 31, 12, 34, 0, 0, time.UTC))
+
+		for layout, value := range map[string]string{"01-02": "02-29", "002": "366"} {
+			fl := TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{layout}}}
+			assert.Error(t, fl.Set(fl.Name, value), layout)
+		}
+
+		// February 29 is invalid, but the same input is a valid time.
+		fl := TimestampFlag{Name: "time", Config: TimestampConfig{Layouts: []string{"01-02", "15-04"}}}
+		require.NoError(t, fl.Set(fl.Name, "02-29"))
+		assert.Equal(t, time.Date(2001, time.January, 1, 2, 29, 0, 0, time.UTC), fl.value.Get())
+	})
 }
 
 func TestTimestampFlagApply_ExplicitYearZero(t *testing.T) {
