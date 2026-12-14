@@ -3067,6 +3067,25 @@ func TestTimestampFlagApply_TimeOnlyLayoutTimezoned(t *testing.T) {
 	}
 }
 
+func TestTimestampFlagApply_ZoneAbbreviationWithoutYear(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		check := func(zone, layout, value, want string) {
+			t.Helper()
+			loc, err := time.LoadLocation(zone)
+			require.NoError(t, err)
+			var got time.Time
+			fl := TimestampFlag{Name: "at", Destination: &got, Config: TimestampConfig{Layouts: []string{layout}, Timezone: loc}}
+			require.NoError(t, fl.Set(fl.Name, value))
+			assert.Equal(t, want, got.Format(time.RFC3339), value)
+		}
+
+		check("Europe/Paris", "15:04 MST", "00:01 CET", "2000-01-01T00:01:00+01:00")
+		time.Sleep(182 * 24 * time.Hour)
+		check("Europe/Paris", "15:04 MST", "15:04 CEST", "2000-07-01T15:04:00+02:00")
+		check("America/New_York", "01-02 15:04 MST", "12-31 23:58 EST", "2000-12-31T23:58:00-05:00")
+	})
+}
+
 func TestTimestampFlagApply_TimeOnlyLayoutWithOffset(t *testing.T) {
 	var got time.Time
 	cmd := &Command{

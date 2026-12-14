@@ -95,24 +95,25 @@ func (t *timestampValue) Set(value string) error {
 
 func (t *timestampValue) parse(layout, value string) (time.Time, error) {
 	ts, err := time.ParseInLocation(layout, value, t.location)
-	if err != nil || ts.Year() != 0 {
+	// When the layout omits the year, resolving a zone abbreviation can move
+	// the parsed time across the boundary of year zero.
+	if err != nil || ts.Year() > 1 {
 		return ts, err
 	}
 
 	hasYear, hasDate := layoutFields(layout)
 	if hasYear {
-		return ts, nil // explicit year zero
+		return ts, nil // Preserve the explicitly supplied year.
 	}
 
-	now := time.Now().In(ts.Location())
+	// Supply the missing calendar fields before resolving the clock and zone.
+	// Year zero can have different zone offsets and leap days from today.
+	prefix := "2006-"
 	if !hasDate {
-		return time.Date(now.Year(), now.Month(), now.Day(),
-			ts.Hour(), ts.Minute(), ts.Second(), ts.Nanosecond(), ts.Location()), nil
+		prefix = time.DateOnly + " "
 	}
-
-	// Go parses dates without a year in year zero, a leap year. Parse again
-	// with the current year so day-of-year values and February 29 use its calendar.
-	return time.ParseInLocation("2006-"+layout, now.Format("2006-")+value, t.location)
+	now := time.Now().In(ts.Location())
+	return time.ParseInLocation(prefix+layout, now.Format(prefix)+value, t.location)
 }
 
 // layoutFields reports whether layout carries a year and month/day components,
