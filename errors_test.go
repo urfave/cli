@@ -115,6 +115,25 @@ func captureExit(err error) (int, bool, string) {
 	return exitCode, called, buf.String()
 }
 
+type formattedExitError struct {
+	msg  string
+	code int
+}
+
+func (e formattedExitError) Error() string { return e.msg }
+func (e formattedExitError) ExitCode() int { return e.code }
+func (e formattedExitError) Format(s fmt.State, _ rune) {
+	_, _ = fmt.Fprintf(s, "formatted(%s)", e.msg)
+}
+
+func TestHandleExitCoder_DirectErrorFormatterValue(t *testing.T) {
+	code, called, out := captureExit(formattedExitError{msg: "boom", code: 7})
+
+	assert.True(t, called, "OsExiter was not called for a direct ErrorFormatter")
+	assert.Equal(t, 7, code)
+	assert.Equal(t, "formatted(boom)\n", out)
+}
+
 // An ExitCoder keeps its exit code and message when it is wrapped with
 // fmt.Errorf("%w"): callers add context to an Action error all the time, and
 // [exitError.Unwrap] already lets [errors.Is] and [errors.As] see through the
