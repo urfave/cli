@@ -240,7 +240,8 @@ func (mvs *mapValueSource) GoString() string {
 
 func (mvs *mapValueSource) Lookup() (string, bool) {
 	v, ok := mvs.ms.Lookup(mvs.key)
-	if !ok {
+	// A key without a value, such as "port:" in YAML, has nothing to parse.
+	if !ok || v == nil {
 		return "", false
 	}
 
