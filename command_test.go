@@ -5912,6 +5912,35 @@ func TestCommand_Set(t *testing.T) {
 	r.True(cmd.IsSet("int"))
 }
 
+func TestCommand_Set_RetryAfterParseError(t *testing.T) {
+	cmd := &Command{
+		Flags: []Flag{&IntFlag{Name: "workers", Value: 2, OnlyOnce: true}},
+	}
+
+	require.Error(t, cmd.Set("workers", "many"))
+	assert.Equal(t, 2, cmd.Int("workers"))
+	assert.Zero(t, cmd.Count("workers"))
+	assert.False(t, cmd.IsSet("workers"))
+	require.NoError(t, cmd.Set("workers", "4"))
+	assert.Equal(t, 4, cmd.Int("workers"))
+	assert.Equal(t, 1, cmd.Count("workers"))
+	require.ErrorContains(t, cmd.Set("workers", "8"), "can't duplicate this flag")
+}
+
+func TestCommand_Set_RetryAfterParseErrorInverseBool(t *testing.T) {
+	cmd := &Command{
+		Flags: []Flag{&BoolWithInverseFlag{Name: "cache", OnlyOnce: true}},
+	}
+
+	require.Error(t, cmd.Set("no-cache", "maybe"))
+	assert.False(t, cmd.IsSet("cache"))
+	assert.Zero(t, cmd.Count("cache"))
+	require.NoError(t, cmd.Set("cache", "true"))
+	assert.True(t, cmd.IsSet("cache"))
+	assert.True(t, cmd.Bool("cache"))
+	assert.Equal(t, 1, cmd.Count("cache"))
+}
+
 func TestCommand_Set_ReplacesSourceValue(t *testing.T) {
 	t.Setenv("APP_VALUE", "a,b")
 
