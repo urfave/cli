@@ -24,7 +24,11 @@ func (e *extFlag) PreParse() error {
 	// as klog's -log_backtrace_at (":0"), keeps the value that run set.
 	if e.hasBeenSet {
 		e.hasBeenSet = false
-		_ = e.f.Value.Set(e.orig)
+		// Func and BoolFunc always stringify to "". Calling Set to restore
+		// that same value would run the callback a second time.
+		if e.f.Value.String() != e.orig {
+			_ = e.f.Value.Set(e.orig)
+		}
 	}
 
 	return nil

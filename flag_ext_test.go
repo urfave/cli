@@ -256,6 +256,31 @@ func TestExtFlagWithoutGet(t *testing.T) {
 	require.Empty(t, cmd.String("ext"))
 }
 
+func TestExtFlagCallbacksOnRerun(t *testing.T) {
+	newTestCommandLine(t)
+	var calls []string
+	flag.Func("include", "", func(s string) error {
+		calls = append(calls, "include="+s)
+		return nil
+	})
+	flag.BoolFunc("reload", "", func(s string) error {
+		calls = append(calls, "reload="+s)
+		return nil
+	})
+
+	cmd := &Command{
+		AllowExtFlags: true,
+		Action:        func(context.Context, *Command) error { return nil },
+	}
+	ctx := buildTestContext(t)
+	require.NoError(t, cmd.Run(ctx, []string{"foo", "--include", "first.conf", "--reload"}))
+	require.NoError(t, cmd.Run(ctx, []string{"foo"}))
+	require.Equal(t, []string{"include=first.conf", "reload=true"}, calls)
+
+	require.NoError(t, cmd.Run(ctx, []string{"foo", "--include=", "--reload=false"}))
+	require.Equal(t, []string{"include=first.conf", "reload=true", "include=", "reload=false"}, calls)
+}
+
 func TestExtFlagVisit(t *testing.T) {
 	newTestCommandLine(t)
 	flag.Int("ext", 2, "")
