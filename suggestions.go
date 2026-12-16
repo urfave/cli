@@ -102,13 +102,14 @@ func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
 	distance := 0.0
 	suggestion := ""
 
-	for _, flag := range flags {
+	for i, flag := range flags {
 		flagNames := flag.Names()
 		// Hidden flags must not be suggested; help is still offered.
 		if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() {
 			flagNames = nil
 		}
-		if !hideHelp && HelpFlag != nil {
+		// Score help once, after the first flag so ties still favor the same name.
+		if i == 0 && !hideHelp && HelpFlag != nil {
 			flagNames = append(flagNames, HelpFlag.Names()...)
 		}
 		for _, name := range flagNames {
