@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -363,6 +364,44 @@ func BenchmarkMapSourceLookup(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A nil value, such as "port:" in YAML, used to reach the flag as the text
+// "<nil>".
+func TestMapValueSourceNilValue(t *testing.T) {
+	empty := NewMapValueSource("key", NewMapSource("empty", map[any]any{"key": nil}))
+	sources := NewValueSourceChain(empty)
+
+	for _, tc := range []struct {
+		name string
+		flag Flag
+		want any
+	}{
+		{name: "string", flag: &StringFlag{Name: "f", Value: "default", Sources: sources}, want: "default"},
+		{name: "int", flag: &IntFlag{Name: "f", Value: 8080, Sources: sources}, want: 8080},
+		{name: "bool", flag: &BoolFlag{Name: "f", Value: true, Sources: sources}, want: true},
+		{name: "bool with inverse", flag: &BoolWithInverseFlag{Name: "f", Value: true, Sources: sources}, want: true},
+		{name: "string slice", flag: &StringSliceFlag{Name: "f", Value: []string{"default"}, Sources: sources}, want: []string{"default"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tc.flag}}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+			assert.Equal(t, tc.want, cmd.Value("f"))
+			assert.False(t, cmd.IsSet("f"))
+		})
+	}
+
+	t.Run("later source", func(t *testing.T) {
+		next := NewMapValueSource("key", NewMapSource("next", map[any]any{"key": "value"}))
+		cmd := &Command{Flags: []Flag{&StringFlag{Name: "f", Sources: NewValueSourceChain(empty, next)}}}
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+		assert.Equal(t, "value", cmd.String("f"))
+	})
+
+	t.Run("required", func(t *testing.T) {
+		cmd := &Command{Flags: []Flag{&StringFlag{Name: "f", Required: true, Sources: sources}}, Writer: io.Discard}
+		require.ErrorContains(t, cmd.Run(buildTestContext(t), []string{"app"}), `Required flag "f" not set`)
+	})
 }
 
 func TestMapValueSourceStringer(t *testing.T) {
