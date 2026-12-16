@@ -310,10 +310,10 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 		return fmt.Errorf("can't duplicate this flag")
 	}
 
-	f.count++
 	if err := f.value.Set(val); err != nil {
 		return err
 	}
+	f.count++
 	f.hasBeenSet = true
 	if f.Validator != nil {
 		if err := f.Validator(f.getTypedValue()); err != nil {

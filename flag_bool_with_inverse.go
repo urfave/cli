@@ -163,8 +163,6 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		return fmt.Errorf("can't duplicate this flag")
 	}
 
-	bif.hasBeenSet = true
-
 	if slices.Contains(append([]string{bif.Name}, bif.Aliases...), name) {
 		if bif.nset {
 			return bif.errBothSet()
@@ -189,6 +187,7 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		bif.nset = true
 	}
 	bif.count++
+	bif.hasBeenSet = true
 
 	if bif.Validator != nil {
 		return bif.Validator(bif.value.Get().(bool))
