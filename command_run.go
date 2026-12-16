@@ -25,7 +25,7 @@ func (cmd *Command) parseArgsFromStdin() ([]string, error) {
 
 	st := stateSearchForToken
 	linenum := 1
-	token := ""
+	var token strings.Builder
 	args := []string{}
 
 	breader := bufio.NewReader(cmd.Reader)
@@ -36,13 +36,13 @@ outer:
 		if err == io.EOF {
 			switch st {
 			case stateSearchForToken:
-				if token != "" && token != "--" {
-					args = append(args, token)
+				if value := token.String(); value != "" && value != "--" {
+					args = append(args, value)
 				}
 			case stateSearchForString:
 				// make sure string is not empty
-				if strings.TrimSpace(token) != "" {
-					args = append(args, token)
+				if value := token.String(); strings.TrimSpace(value) != "" {
+					args = append(args, value)
 				}
 			}
 			break outer
@@ -56,27 +56,27 @@ outer:
 				if ch == '\n' {
 					linenum++
 				}
-				if token != "" {
+				if token.Len() > 0 {
 					// end the processing here
-					if token == "--" {
+					if token.String() == "--" {
 						break outer
 					}
-					args = append(args, token)
-					token = ""
+					args = append(args, token.String())
+					token.Reset()
 				}
 				if ch == '"' {
 					st = stateSearchForString
 				}
 				continue
 			}
-			token += string(ch)
+			token.WriteRune(ch)
 		case stateSearchForString:
 			if ch != '"' {
-				token += string(ch)
+				token.WriteRune(ch)
 			} else {
-				if token != "" {
-					args = append(args, token)
-					token = ""
+				if token.Len() > 0 {
+					args = append(args, token.String())
+					token.Reset()
 				}
 				/*else {
 					//TODO. Should we pass in empty strings ?

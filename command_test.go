@@ -6320,6 +6320,26 @@ func TestCommandReadArgsFromStdinPositionalArgs(t *testing.T) {
 	}
 }
 
+func BenchmarkReadArgsFromStdin(b *testing.B) {
+	for _, size := range []int{32, 256, 4096} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			value := strings.Repeat("x", size)
+			input := "--query \"" + value + "\" file.txt\n"
+			var reader strings.Reader
+			cmd := &Command{Reader: &reader}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(input)))
+			for b.Loop() {
+				reader.Reset(input)
+				args, err := cmd.parseArgsFromStdin()
+				if err != nil || len(args) != 3 || args[1] != value {
+					b.Fatalf("unexpected arguments %q, error %v", args, err)
+				}
+			}
+		})
+	}
+}
+
 func TestCommandReadArgsFromStdinReadError(t *testing.T) {
 	readErr := errors.New("stdin read failed")
 	for _, input := range []string{"", "file.txt", "file.txt\n"} {
