@@ -2639,6 +2639,21 @@ func TestUintSlice_Serialized_Set(t *testing.T) {
 	require.Equal(t, sl0.String(), sl1.String(), "pre and post serialization do not match")
 }
 
+func TestUint8Slice_Serialized_Set(t *testing.T) {
+	original := NewUint8Slice(0, 128, 255)
+	restored := NewUint8Slice(42)
+
+	require.NoError(t, restored.Set(original.Serialize()))
+	require.Equal(t, original.Value(), restored.Value())
+
+	require.Error(t, restored.Set(slPfx()+`"!"`))
+	require.NoError(t, restored.Set("7"))
+	require.Equal(t, []uint8{0, 128, 255, 7}, restored.Value())
+
+	require.NoError(t, restored.Set(NewStringSlice("1", "2").Serialize()))
+	require.Equal(t, []uint8{1, 2}, restored.Value())
+}
+
 func TestUint64Slice_Serialized_Set(t *testing.T) {
 	sl0 := NewUint64Slice(1, 2)
 	ser0 := sl0.Serialize()
