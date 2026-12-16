@@ -743,6 +743,41 @@ func TestShowCommandHelp_HelpPrinterCustom(t *testing.T) {
 	}
 }
 
+func TestShowSubcommandHelp_CustomHelpTemplate(t *testing.T) {
+	skipIfNoTemplates(t)
+
+	for _, args := range [][]string{
+		{"my-app", "help", "my-command"},
+		{"my-app", "my-command", "--help"},
+		{"my-app", "my-command", "-h"},
+		{"my-app", "my-command", "help"},
+		{"my-app", "my-command"},
+	} {
+		t.Run(strings.Join(args[1:], " "), func(t *testing.T) {
+			out := &bytes.Buffer{}
+			cmd := &Command{
+				Name:   "my-app",
+				Writer: out,
+				Commands: []*Command{
+					{
+						Name:               "my-command",
+						CustomHelpTemplate: "custom help for {{.FullName}}\n",
+						Commands: []*Command{
+							{
+								Name:   "my-subcommand",
+								Action: func(context.Context, *Command) error { return nil },
+							},
+						},
+					},
+				},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), args))
+			assert.Equal(t, "custom help for my-app my-command\n", out.String())
+		})
+	}
+}
+
 func TestShowCommandHelp_CommandAliases(t *testing.T) {
 	out := &bytes.Buffer{}
 
