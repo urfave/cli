@@ -143,17 +143,17 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	var vc VC
 	var t T
 	value := vc.Create(a.Value, &t, a.Config)
-	a.value = &t
 
 	tracef("attempting arg%[1] parse", &a.Name)
 	if len(s) > 0 {
 		if err := value.Set(s[0]); err != nil {
 			return s, fmt.Errorf("invalid value %q for argument %s: %v", s[0], a.Name, err)
 		}
-		*a.value = value.Get().(T)
-		tracef("set arg%[1] one value", a.Name, *a.value)
+		t = value.Get().(T)
+		tracef("set arg%[1] one value", a.Name, t)
 	}
 
+	a.value = &t
 	if a.Destination != nil {
 		tracef("setting destination")
 		*a.Destination = *a.value
