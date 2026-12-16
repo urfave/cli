@@ -143,17 +143,17 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	var vc VC
 	var t T
 	value := vc.Create(a.Value, &t, a.Config)
-	a.value = &t
 
 	tracef("attempting arg%[1] parse", &a.Name)
 	if len(s) > 0 {
 		if err := value.Set(s[0]); err != nil {
 			return s, fmt.Errorf("invalid value %q for argument %s: %v", s[0], a.Name, err)
 		}
-		*a.value = value.Get().(T)
-		tracef("set arg%[1] one value", a.Name, *a.value)
+		t = value.Get().(T)
+		tracef("set arg%[1] one value", a.Name, t)
 	}
 
+	a.value = &t
 	if a.Destination != nil {
 		tracef("setting destination")
 		*a.Destination = *a.value
@@ -230,7 +230,7 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	var vc VC
 	var t T
 	value := vc.Create(a.Value, &t, a.Config)
-	a.values = []T{}
+	values := []T{}
 
 	tracef("attempting arg%[1] parse", &a.Name)
 	for _, arg := range s {
@@ -238,7 +238,7 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 			return s, fmt.Errorf("invalid value %q for argument %s: %v", arg, a.Name, err)
 		}
 		tracef("set arg%[1] one value", &a.Name, value.Get().(T))
-		a.values = append(a.values, value.Get().(T))
+		values = append(values, value.Get().(T))
 		count++
 		if count >= a.Max && a.Max > -1 {
 			break
@@ -248,6 +248,7 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 		return s, fmt.Errorf("sufficient count of arg %s not provided, given %d expected %d", a.Name, count, a.Min)
 	}
 
+	a.values = values
 	if a.Destination != nil {
 		tracef("appending destination")
 		*a.Destination = a.values // append(*a.Destination, a.values...)
