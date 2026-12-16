@@ -240,6 +240,25 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
+	// The help and version flags are checked before the loop below reads
+	// the Sources of every flag, so read theirs now: help or the version
+	// asked for through an environment variable or a file must be shown.
+	checked := []Flag{cmd.resolveHelpFlag()}
+	if cmd.parent == nil && !cmd.HideVersion {
+		checked = append(checked, cmd.versionFlag)
+	}
+	for _, flag := range checked {
+		if flag == nil || flag.IsSet() {
+			continue
+		}
+		if err := flag.PostParse(); err != nil {
+			return ctx, err
+		}
+		if flag.IsSet() {
+			cmd.setFlags[flag] = struct{}{}
+		}
+	}
+
 	if cmd.checkHelp() {
 		ctx = context.WithValue(ctx, helpShownKey{}, true)
 		ctx = context.WithValue(ctx, helpFlagKey{}, true)

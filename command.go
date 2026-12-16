@@ -208,13 +208,21 @@ func (cmd *Command) Command(name string) *Command {
 func (cmd *Command) checkHelp() bool {
 	tracef("checking if help is wanted (cmd=%[1]q)", cmd.Name)
 
-	helpFlag := cmd.helpFlag
-	if helpFlag == nil && HelpFlag != nil {
+	helpFlag := cmd.resolveHelpFlag()
+	return helpFlag != nil && slices.ContainsFunc(helpFlag.Names(), cmd.Bool)
+}
+
+// resolveHelpFlag returns the flag that asks for help on cmd, if any.
+func (cmd *Command) resolveHelpFlag() Flag {
+	if cmd.helpFlag != nil {
+		return cmd.helpFlag
+	}
+	if HelpFlag != nil {
 		// A user flag that took the name of the help flag, such as
 		// HelpFlag itself listed in Flags, still shows help.
-		helpFlag = cmd.lFlag(HelpFlag.Names()[0])
+		return cmd.lFlag(HelpFlag.Names()[0])
 	}
-	return helpFlag != nil && slices.ContainsFunc(helpFlag.Names(), cmd.Bool)
+	return nil
 }
 
 func (cmd *Command) checkDuplicateFlagNames() error {
