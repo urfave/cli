@@ -3683,6 +3683,59 @@ func TestCommand_Run_Categories(t *testing.T) {
 	assert.Contains(t, output, "1:\n     command1", "want buffer to include category %q, did not: \n%q", "1:\n     command1", output)
 }
 
+func TestCommand_Run_SubCommand_Categories(t *testing.T) {
+	buf := new(bytes.Buffer)
+
+	cmd := &Command{
+		Name: "categories",
+		Commands: []*Command{
+			{
+				Name: "main",
+				Commands: []*Command{
+					{
+						Name:     "command1",
+						Category: "CAT1",
+					},
+					{
+						Name:     "command2",
+						Category: "CAT2",
+					},
+					{
+						Name:     "command3",
+						Category: "CAT1",
+					},
+					{
+						Name: "command4",
+					},
+				},
+			},
+		},
+		Writer: buf,
+	}
+
+	_ = cmd.Run(buildTestContext(t), []string{"categories", "main", "--help"})
+
+	assert.Equal(t, `NAME:
+   categories main
+
+USAGE:
+   categories main [command [command options]]
+
+COMMANDS:
+   command4  
+
+   CAT1:
+     command1  
+     command3  
+
+   CAT2:
+     command2  
+
+OPTIONS:
+   --help, -h  show help
+`, buf.String())
+}
+
 func TestCommand_VisibleCategories(t *testing.T) {
 	cmd := &Command{
 		Name:     "visible-categories",
