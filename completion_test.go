@@ -108,6 +108,36 @@ func TestCompletionEnableDiffCommandName(t *testing.T) {
 	r.NotContains(out.String(), "foo completion")
 }
 
+func TestCompletionConfigureCommandEnablesCompletion(t *testing.T) {
+	out := &bytes.Buffer{}
+
+	cmd := &Command{
+		Writer: out,
+		// EnableShellCompletion is not needed with ConfigureShellCompletionCommand
+		ConfigureShellCompletionCommand: func(cmd *Command) {
+			cmd.Hidden = false
+		},
+		Commands: []*Command{
+			{
+				Name:  "hello",
+				Usage: "say hello",
+				Action: func(context.Context, *Command) error {
+					return errors.New("action must not run")
+				},
+			},
+		},
+	}
+
+	r := require.New(t)
+	// the script printed by the completion command asks for completions
+	// with the completion flag, so the program has to answer it
+	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", completionFlag}))
+	r.Contains(out.String(), "hello:say hello")
+
+	out.Reset()
+	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "hello", completionFlag}))
+}
+
 func TestCompletionShell(t *testing.T) {
 	for k := range shellCompletions {
 		out := &bytes.Buffer{}
