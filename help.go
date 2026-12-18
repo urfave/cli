@@ -446,7 +446,12 @@ func ShowSubcommandHelpAndExit(cmd *Command, exitCode int) {
 
 // DefaultShowSubcommandHelp is the default implementation of ShowSubcommandHelp.
 func DefaultShowSubcommandHelp(cmd *Command) error {
-	HelpPrinter(cmd.Root().Writer, SubcommandHelpTemplate, cmd)
+	tmpl := cmd.CustomHelpTemplate
+	if tmpl == "" {
+		tmpl = SubcommandHelpTemplate
+	}
+
+	HelpPrinter(cmd.Root().Writer, tmpl, cmd)
 	return nil
 }
 
