@@ -142,8 +142,13 @@ func (i *MapBase[T, C, VC]) Get() any {
 func (i MapBase[T, C, VC]) ToString(t map[string]T) string {
 	var defaultVals []string
 	var vc VC
+	toString := vc.ToString
+	// The element value was created with the flag's Config (e.g. IntegerConfig.Base)
+	if cv, ok := i.value.(interface{ ToString(T) string }); ok {
+		toString = cv.ToString
+	}
 	for _, k := range sortedKeys(t) {
-		defaultVals = append(defaultVals, k+i.multiValueConfig.mapKeyValueSeparator()+vc.ToString(t[k]))
+		defaultVals = append(defaultVals, k+i.multiValueConfig.mapKeyValueSeparator()+toString(t[k]))
 	}
 	return strings.Join(defaultVals, ", ")
 }

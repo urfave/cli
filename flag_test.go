@@ -4125,3 +4125,30 @@ func TestBoolConfigCountSourceReplacedBySubcommand(t *testing.T) {
 		})
 	}
 }
+
+func TestMapBaseToStringHonorsConfig(t *testing.T) {
+	t.Run("integer base", func(t *testing.T) {
+		fl := &FlagBase[map[string]int, IntegerConfig, MapBase[int, IntegerConfig, intValue[int]]]{
+			Name:   "ports",
+			Value:  map[string]int{"a": 255, "b": 16},
+			Config: IntegerConfig{Base: 16},
+		}
+
+		assert.Equal(t, "a=ff, b=10", fl.GetValue())
+		require.NoError(t, fl.PreParse())
+		assert.Equal(t, "map[string]int{a=ff, b=10}", fl.value.String())
+	})
+
+	t.Run("timestamp layout", func(t *testing.T) {
+		d := time.Date(2026, time.December, 18, 0, 0, 0, 0, time.UTC)
+		fl := &FlagBase[map[string]time.Time, TimestampConfig, MapBase[time.Time, TimestampConfig, timestampValue]]{
+			Name:   "dates",
+			Value:  map[string]time.Time{"start": d},
+			Config: TimestampConfig{Layouts: []string{time.DateOnly}},
+		}
+
+		assert.Equal(t, "start=2026-12-18", fl.GetValue())
+		require.NoError(t, fl.PreParse())
+		assert.Equal(t, "map[string]time.Time{start=2026-12-18}", fl.value.String())
+	})
+}
