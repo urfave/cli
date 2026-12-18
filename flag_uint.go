@@ -50,7 +50,10 @@ func (i *uintValue[T]) Get() any { return *i.val }
 
 func (i *uintValue[T]) String() string {
 	base := i.base
-	if base == 0 {
+	// Set rejects a base outside [2, 36] (0 means prefix detection), so
+	// formatting must not panic on one either: help output calls String
+	// for a flag whose value was never parsed.
+	if base < 2 || base > 36 {
 		base = 10
 	}
 
