@@ -287,6 +287,8 @@ type (
 	StringArg = ArgumentBase[string, StringConfig, stringValue]
 	// StringMapArgs is a positional argument that accepts a map of string key/value pairs.
 	StringMapArgs = ArgumentBase[map[string]string, StringConfig, StringMap]
+	// DurationArg is a time.Duration positional argument.
+	DurationArg = ArgumentBase[time.Duration, NoConfig, durationValue]
 	// TimestampArg is a time.Time positional argument.
 	TimestampArg = ArgumentBase[time.Time, TimestampConfig, timestampValue]
 	// UintArg is a uint positional argument.
@@ -318,6 +320,8 @@ type (
 	Int64Args = ArgumentsBase[int64, IntegerConfig, intValue[int64]]
 	// StringArgs is a positional argument that accepts one or more string values.
 	StringArgs = ArgumentsBase[string, StringConfig, stringValue]
+	// DurationArgs accepts one or more time.Duration values.
+	DurationArgs = ArgumentsBase[time.Duration, NoConfig, durationValue]
 	// TimestampArgs is a positional argument that accepts one or more time.Time values.
 	TimestampArgs = ArgumentsBase[time.Time, TimestampConfig, timestampValue]
 	// UintArgs is a positional argument that accepts one or more uint values.
@@ -496,6 +500,16 @@ func (c *Command) Uint32Args(name string) []uint32 {
 // Uint64Args returns the uint64 slice value of the positional argument with the given name.
 func (c *Command) Uint64Args(name string) []uint64 {
 	return arg[[]uint64](name, c)
+}
+
+// DurationArg returns the duration of the named positional argument.
+func (c *Command) DurationArg(name string) time.Duration {
+	return arg[time.Duration](name, c)
+}
+
+// DurationArgs returns the durations of the named positional argument.
+func (c *Command) DurationArgs(name string) []time.Duration {
+	return arg[[]time.Duration](name, c)
 }
 
 // TimestampArg returns the time.Time value of the positional argument with the given name.

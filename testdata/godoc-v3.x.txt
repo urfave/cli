@@ -640,6 +640,12 @@ func (cmd *Command) Count(name string) int
 
 func (cmd *Command) Duration(name string) time.Duration
 
+func (c *Command) DurationArg(name string) time.Duration
+    DurationArg returns the duration of the named positional argument.
+
+func (c *Command) DurationArgs(name string) []time.Duration
+    DurationArgs returns the durations of the named positional argument.
+
 func (cmd *Command) FlagNames() []string
     FlagNames returns a slice of flag names used by the this command and all of
     its parent commands.
@@ -1019,6 +1025,12 @@ type DocGenerationMultiValueFlag interface {
 }
     DocGenerationMultiValueFlag extends DocGenerationFlag for slice/map based
     flags.
+
+type DurationArg = ArgumentBase[time.Duration, NoConfig, durationValue]
+    DurationArg is a time.Duration positional argument.
+
+type DurationArgs = ArgumentsBase[time.Duration, NoConfig, durationValue]
+    DurationArgs accepts one or more time.Duration values.
 
 type DurationFlag = FlagBase[time.Duration, NoConfig, durationValue]
 
