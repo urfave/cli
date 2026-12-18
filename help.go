@@ -197,7 +197,7 @@ var DefaultAppComplete = DefaultRootCommandComplete
 
 func printCommandSuggestions(commands []*Command, writer io.Writer) {
 	for _, command := range commands {
-		if command.Hidden {
+		if command.isHidden() {
 			continue
 		}
 		name := completionEscapeName(command.Name)
