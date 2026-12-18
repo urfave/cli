@@ -2657,6 +2657,41 @@ func TestUintSlice_Serialized_Set(t *testing.T) {
 	require.Equal(t, sl0.String(), sl1.String(), "pre and post serialization do not match")
 }
 
+func TestUint8Slice_Serialized_Set(t *testing.T) {
+	t.Run("round trip and append", func(t *testing.T) {
+		original := NewUint8Slice(0, 128, 255)
+		restored := NewUint8Slice(42)
+		require.NoError(t, restored.Set(original.Serialize()))
+		require.Equal(t, original.Value(), restored.Value())
+
+		require.Error(t, restored.Set(slPfx()+`"!"`))
+		require.NoError(t, restored.Set("7"))
+		require.Equal(t, []uint8{0, 128, 255, 7}, restored.Value())
+	})
+
+	t.Run("empty and nil", func(t *testing.T) {
+		restored := NewUint8Slice(42)
+		require.NoError(t, restored.Set(NewUint8Slice([]uint8{}...).Serialize()))
+		require.Equal(t, []uint8{}, restored.Value())
+		require.NoError(t, restored.Set(NewUint8Slice().Serialize()))
+		require.Nil(t, restored.Value())
+	})
+
+	t.Run("leading JSON whitespace", func(t *testing.T) {
+		restored := NewUint8Slice(42)
+		require.NoError(t, restored.Set(slPfx()+" \t\r\n"+`"AID/"`))
+		require.Equal(t, []uint8{0, 128, 255}, restored.Value())
+	})
+
+	t.Run("arrays", func(t *testing.T) {
+		restored := NewUint8Slice(42)
+		require.NoError(t, restored.Set(NewStringSlice("1", "2").Serialize()))
+		require.Equal(t, []uint8{1, 2}, restored.Value())
+		require.NoError(t, restored.Set(slPfx()+"[0,128,255]"))
+		require.Equal(t, []uint8{0, 128, 255}, restored.Value())
+	})
+}
+
 func TestUint64Slice_Serialized_Set(t *testing.T) {
 	sl0 := NewUint64Slice(1, 2)
 	ser0 := sl0.Serialize()

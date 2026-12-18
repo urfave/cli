@@ -49,6 +49,15 @@ func (i *SliceBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConf
 // Set parses the value and appends it to the list of values
 func (i *SliceBase[T, C, VC]) Set(value string) error {
 	if s, ok := strings.CutPrefix(value, slPfx()); ok {
+		// encoding/json marshals []uint8 as a base64 string. Arrays from
+		// value sources still need the element parser below.
+		if dest, ok := any(i.slice).(*[]uint8); ok && strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), `"`) {
+			if err := json.Unmarshal([]byte(s), dest); err != nil {
+				return err
+			}
+			i.hasBeenSet = true
+			return nil
+		}
 		elems, err := serializedListElements(s)
 		if err != nil {
 			return err
