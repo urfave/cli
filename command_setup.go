@@ -278,19 +278,21 @@ func (cmd *Command) ensureHelp() {
 
 		if HelpFlag != nil {
 			if !cmd.globaHelpFlagAdded {
+				flags := cmd.helpConflictFlags()
 				var localHelpFlag Flag
 				if globalHelpFlag, ok := HelpFlag.(*BoolFlag); ok {
 					flag := *globalHelpFlag
-					// Drop any alias a user flag already claims (e.g. -h
-					// for --host) so the user flag wins but --help still
-					// works, as for the version flag.
-					flag.Aliases = dropClashingAliases(flag.Aliases, cmd.allFlags(), flag.Name)
+					// Drop any alias a user flag (including an inherited
+					// persistent flag) already claims (e.g. -h for --host)
+					// so the user flag wins but --help still works, as for
+					// the version flag.
+					flag.Aliases = dropClashingAliases(flag.Aliases, flags, flag.Name)
 					localHelpFlag = &flag
 				} else {
 					localHelpFlag = HelpFlag
 				}
 
-				if !flagNamesInUse(cmd.allFlags(), localHelpFlag.Names()) {
+				if !flagNamesInUse(flags, localHelpFlag.Names()) {
 					tracef("appending HelpFlag (cmd=%[1]q)", cmd.Name)
 					cmd.appendFlag(localHelpFlag)
 					cmd.helpFlag = localHelpFlag
@@ -301,6 +303,29 @@ func (cmd *Command) ensureHelp() {
 			}
 		}
 	}
+}
+
+// helpConflictFlags returns the flags whose names must not be claimed by the
+// auto-added help flag on cmd: cmd's own flags plus persistent flags inherited
+// from ancestors (excluding an ancestor's own auto-added help flag).
+func (cmd *Command) helpConflictFlags() []Flag {
+	flags := cmd.allFlags()
+	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
+		for _, fl := range pCmd.allFlags() {
+			if fl == pCmd.helpFlag {
+				continue
+			}
+			pfl, ok := fl.(LocalFlag)
+			if !ok || pfl.IsLocal() {
+				continue
+			}
+			if flagNamesInUse(flags, fl.Names()) {
+				continue
+			}
+			flags = append(flags, fl)
+		}
+	}
+	return flags
 }
 
 // dropClashingAliases removes aliases from `aliases` that are already

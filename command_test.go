@@ -5279,6 +5279,234 @@ func TestHelpFlagWorksWhenAliasYieldedToUserFlag(t *testing.T) {
 	}
 }
 
+// When an ancestor defines a persistent flag claiming -h (e.g. --host/-h),
+// descendant commands must also yield -h from their auto-added help flag so the
+// inherited flag remains usable and visible under GLOBAL OPTIONS, while --help
+// still shows help.
+func TestHelpFlagYieldsAliasToAncestorPersistentFlag(t *testing.T) {
+	t.Run("inherited persistent flag", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			args       []string
+			wantCalled string
+			wantHost   string
+		}{
+			{
+				name:       "long flag after subcommand",
+				args:       []string{"app", "sub", "--host", "example.com"},
+				wantCalled: "sub",
+				wantHost:   "example.com",
+			},
+			{
+				name:       "short alias after subcommand",
+				args:       []string{"app", "sub", "-h", "example.com"},
+				wantCalled: "sub",
+				wantHost:   "example.com",
+			},
+			{
+				name:       "short alias before subcommand",
+				args:       []string{"app", "-h", "example.com", "sub"},
+				wantCalled: "sub",
+				wantHost:   "example.com",
+			},
+			{
+				name:       "short alias on nested grandchild",
+				args:       []string{"app", "sub", "leaf", "-h", "nested.example"},
+				wantCalled: "leaf",
+				wantHost:   "nested.example",
+			},
+			{
+				name: "subcommand help",
+				args: []string{"app", "sub", "--help"},
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				out := &bytes.Buffer{}
+				var called, gotHost, gotAlias string
+
+				cmd := &Command{
+					Name:   "app",
+					Writer: out,
+					Flags: []Flag{
+						&StringFlag{Name: "host", Aliases: []string{"h"}, Usage: "server host"},
+					},
+					Commands: []*Command{
+						{
+							Name: "sub",
+							Action: func(_ context.Context, cmd *Command) error {
+								called = cmd.Name
+								gotHost = cmd.String("host")
+								gotAlias = cmd.String("h")
+								return nil
+							},
+							Commands: []*Command{
+								{
+									Name: "leaf",
+									Action: func(_ context.Context, cmd *Command) error {
+										called = cmd.Name
+										gotHost = cmd.String("host")
+										gotAlias = cmd.String("h")
+										return nil
+									},
+								},
+							},
+						},
+					},
+				}
+
+				require.NoError(t, cmd.Run(buildTestContext(t), tc.args))
+				require.Equal(t, tc.wantCalled, called)
+				require.Equal(t, tc.wantHost, gotHost)
+				require.Equal(t, tc.wantHost, gotAlias)
+				if tc.wantCalled == "" {
+					require.Contains(t, out.String(), "--help  show help")
+					require.NotContains(t, out.String(), "--help, -h")
+					require.Contains(t, out.String(), "GLOBAL OPTIONS:\n   --host string, -h string")
+				}
+			})
+		}
+	})
+
+	t.Run("local flag on ancestor does not strip subcommand -h", func(t *testing.T) {
+		out := &bytes.Buffer{}
+		called := false
+		cmd := &Command{
+			Name:   "app",
+			Writer: out,
+			Flags: []Flag{
+				&StringFlag{Name: "host", Aliases: []string{"h"}, Local: true},
+			},
+			Commands: []*Command{
+				{
+					Name: "sub",
+					Action: func(context.Context, *Command) error {
+						called = true
+						return nil
+					},
+				},
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "sub", "-h"}))
+		require.False(t, called)
+		require.Contains(t, out.String(), "--help, -h")
+	})
+
+	t.Run("subcommand overriding ancestor flag keeps -h for help", func(t *testing.T) {
+		out := &bytes.Buffer{}
+		called := false
+		cmd := &Command{
+			Name:   "app",
+			Writer: out,
+			Flags: []Flag{
+				&StringFlag{Name: "host", Aliases: []string{"h"}},
+			},
+			Commands: []*Command{
+				{
+					Name: "sub",
+					Flags: []Flag{
+						&StringFlag{Name: "host"},
+					},
+					Action: func(context.Context, *Command) error {
+						called = true
+						return nil
+					},
+				},
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "sub", "-h"}))
+		require.False(t, called)
+		require.Contains(t, out.String(), "--help, -h")
+	})
+}
+
+func TestHelpFlagRespectsAncestorPersistentHelpFlag(t *testing.T) {
+	t.Run("persistent bool help flag on ancestor", func(t *testing.T) {
+		out := &bytes.Buffer{}
+		called := false
+		cmd := &Command{
+			Name:   "app",
+			Writer: out,
+			Flags: []Flag{
+				&BoolFlag{Name: "help", Usage: "custom help behavior"},
+			},
+			Commands: []*Command{
+				{
+					Name: "sub",
+					Action: func(context.Context, *Command) error {
+						called = true
+						return nil
+					},
+				},
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "sub", "--help"}))
+		require.False(t, called)
+		require.Contains(t, out.String(), "--help  custom help behavior")
+		require.NotContains(t, out.String(), "--help, -h  show help")
+	})
+
+	t.Run("persistent non-bool help flag on ancestor", func(t *testing.T) {
+		out := &bytes.Buffer{}
+		var got string
+		cmd := &Command{
+			Name:   "app",
+			Writer: out,
+			Flags: []Flag{
+				&StringFlag{Name: "help", Usage: "help topic"},
+			},
+			Commands: []*Command{
+				{
+					Name: "sub",
+					Action: func(_ context.Context, cmd *Command) error {
+						got = cmd.String("help")
+						return nil
+					},
+				},
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "sub", "--help", "topics"}))
+		require.Equal(t, "topics", got)
+		require.Empty(t, out.String())
+	})
+
+	t.Run("custom global HelpFlag without Local still added to subcommands", func(t *testing.T) {
+		origHelpFlag := HelpFlag
+		t.Cleanup(func() { HelpFlag = origHelpFlag })
+		HelpFlag = &BoolFlag{
+			Name:    "help",
+			Aliases: []string{"x"},
+			Usage:   "show help",
+		}
+
+		out := &bytes.Buffer{}
+		called := false
+		cmd := &Command{
+			Name:   "app",
+			Writer: out,
+			Commands: []*Command{
+				{
+					Name: "sub",
+					Action: func(context.Context, *Command) error {
+						called = true
+						return nil
+					},
+				},
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "sub", "-x"}))
+		require.False(t, called)
+		require.Contains(t, out.String(), "OPTIONS:\n   --help, -x")
+		require.NotContains(t, out.String(), "GLOBAL OPTIONS:")
+	})
+}
+
 // When a user command claims the h alias, only that alias is yielded: h runs
 // the user command, help still shows help, and the help listing no longer
 // advertises h for the help command.

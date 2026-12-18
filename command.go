@@ -211,8 +211,13 @@ func (cmd *Command) checkHelp() bool {
 	helpFlag := cmd.helpFlag
 	if helpFlag == nil && HelpFlag != nil {
 		// A user flag that took the name of the help flag, such as
-		// HelpFlag itself listed in Flags, still shows help.
-		helpFlag = cmd.lFlag(HelpFlag.Names()[0])
+		// HelpFlag itself listed in Flags (including a persistent flag on an
+		// ancestor), still shows help.
+		helpName := HelpFlag.Names()[0]
+		helpFlag = cmd.lookupAppliedFlag(helpName)
+		if helpFlag == nil {
+			helpFlag = cmd.lFlag(helpName)
+		}
 	}
 	return helpFlag != nil && slices.ContainsFunc(helpFlag.Names(), cmd.Bool)
 }
