@@ -3610,6 +3610,57 @@ func TestCommand_Run_VersionFalse(t *testing.T) {
 	}
 }
 
+func TestCommand_Run_HelpAndVersionFromSources(t *testing.T) {
+	defer func(oldHelp, oldVersion Flag) {
+		HelpFlag, VersionFlag = oldHelp, oldVersion
+	}(HelpFlag, VersionFlag)
+	HelpFlag = &BoolFlag{Name: "help", Aliases: []string{"h"}, Sources: EnvVars("APP_HELP")}
+	VersionFlag = &BoolFlag{Name: "version", Aliases: []string{"v"}, Local: true, Sources: EnvVars("APP_VERSION")}
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{name: "help", env: map[string]string{"APP_HELP": "true"}, args: []string{"boom"}, want: "USAGE:"},
+		{name: "help false", env: map[string]string{"APP_HELP": "false"}, args: []string{"boom"}, want: "boom I say!"},
+		{name: "subcommand help", env: map[string]string{"APP_HELP": "true"}, args: []string{"boom", "sub"}, want: "boom sub - make a smaller entrance"},
+		{name: "version", env: map[string]string{"APP_VERSION": "true"}, args: []string{"boom"}, want: "boom version 0.1.0\n"},
+		{name: "version false", env: map[string]string{"APP_VERSION": "false"}, args: []string{"boom"}, want: "boom I say!"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			buf := new(bytes.Buffer)
+			action := func(context.Context, *Command) error {
+				buf.WriteString("boom I say!")
+				return nil
+			}
+			cmd := &Command{
+				Name:    "boom",
+				Version: "0.1.0",
+				Writer:  buf,
+				Action:  action,
+				Commands: []*Command{
+					{Name: "sub", Usage: "make a smaller entrance", Action: action},
+				},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), tt.args))
+			if strings.HasSuffix(tt.want, "\n") || tt.want == "boom I say!" {
+				assert.Equal(t, tt.want, buf.String())
+			} else {
+				assert.Contains(t, buf.String(), tt.want)
+				assert.NotContains(t, buf.String(), "boom I say!")
+			}
+		})
+	}
+}
+
 func TestCommand_Run_CustomFlagCanUseVersionAlias(t *testing.T) {
 	buf := new(bytes.Buffer)
 	called := false
