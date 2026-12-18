@@ -1247,6 +1247,24 @@ func TestIntegerFlagHelpOutputHonorsBase(t *testing.T) {
 	assert.Equal(t, int64(255), cmd.Int64("n"))
 }
 
+func TestIntegerFlagHelpOutputInvalidBase(t *testing.T) {
+	// Parsing rejects a base outside [2, 36] with an error, so rendering
+	// the flag for help must not panic on the same configuration. The
+	// default is shown in decimal instead.
+	for _, base := range []int{-1, 1, 37} {
+		intFlag := &Int64Flag{Name: "n", Value: 255, Config: IntegerConfig{Base: base}}
+		assert.Equal(t, "-n int\t(default: 255)", intFlag.String(), "base %d", base)
+		assert.Error(t, intFlag.Set("n", "255"), "base %d", base)
+
+		uintFlag := &Uint64Flag{Name: "n", Value: 255, Config: IntegerConfig{Base: base}}
+		assert.Equal(t, "-n uint\t(default: 255)", uintFlag.String(), "base %d", base)
+		assert.Error(t, uintFlag.Set("n", "255"), "base %d", base)
+
+		sliceFlag := &Int64SliceFlag{Name: "n", Value: []int64{255, 16}, Config: IntegerConfig{Base: base}}
+		assert.Equal(t, "-n int [ -n int ]\t(default: 255, 16)", sliceFlag.String(), "base %d", base)
+	}
+}
+
 func TestIntSliceFlagWithEnvVarHelpOutput(t *testing.T) {
 	t.Setenv("APP_SMURF", "42,3")
 
