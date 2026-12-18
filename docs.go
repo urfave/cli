@@ -37,17 +37,17 @@ func unquoteUsage(usage string) (string, string) {
 
 func prefixedNames(names []string, placeholder string) string {
 	var prefixed strings.Builder
-	for i, name := range names {
+	for _, name := range names {
 		if name == "" {
 			continue
+		}
+		if prefixed.Len() > 0 {
+			prefixed.WriteString(", ")
 		}
 
 		prefixed.WriteString(prefixFor(name) + name)
 		if placeholder != "" {
 			prefixed.WriteString(" " + placeholder)
-		}
-		if i < len(names)-1 {
-			prefixed.WriteString(", ")
 		}
 	}
 	return prefixed.String()
