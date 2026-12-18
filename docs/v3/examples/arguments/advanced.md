@@ -106,6 +106,7 @@ Some of the basic types arguments supported are
 - `Uint16Arg`
 - `Uint32Arg`
 - `Uint64Arg`
+- `DurationArg`
 - `TimestampArg`
 
 This is ok for single value arguments. Any number of these single value arguments can be concatenated in the `Arguments`
@@ -253,6 +254,7 @@ Following multi value arguments are supported
 - `Uint16Args`
 - `Uint32Args`
 - `Uint64Args`
+- `DurationArgs`
 - `TimestampArgs`
 
 It goes without saying that the chain of arguments set in the Arguments slice need to be consistent. Generally a glob

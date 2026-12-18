@@ -11,6 +11,43 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDurationArguments(t *testing.T) {
+	var delays []time.Duration
+	cmd := &Command{
+		Name: "retry",
+		Arguments: []Argument{
+			&DurationArg{Name: "timeout", Required: true},
+			&DurationArgs{Name: "delays", Max: -1, Destination: &delays},
+		},
+		Action: func(context.Context, *Command) error { return nil },
+	}
+	if err := cmd.Run(context.Background(), []string{"retry", "1m30s", "250ms", "1.5s"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cmd.DurationArg("timeout"); got != 90*time.Second {
+		t.Errorf("timeout = %v, want 90s", got)
+	}
+	for _, got := range [][]time.Duration{cmd.DurationArgs("delays"), delays} {
+		if len(got) != 2 || got[0] != 250*time.Millisecond || got[1] != 1500*time.Millisecond {
+			t.Errorf("delays = %v, want [250ms 1.5s]", got)
+		}
+	}
+}
+
+func TestInvalidDurationArgument(t *testing.T) {
+	cmd := &Command{
+		Name:      "sleep",
+		Arguments: []Argument{&DurationArg{Name: "delay"}},
+		Action: func(context.Context, *Command) error {
+			t.Fatal("action ran with an invalid duration")
+			return nil
+		},
+	}
+	if err := cmd.Run(context.Background(), []string{"sleep", "5minutes"}); err == nil {
+		t.Fatal("expected invalid duration error")
+	}
+}
+
 func TestArgsGetBounds(t *testing.T) {
 	for _, test := range []struct {
 		name  string
