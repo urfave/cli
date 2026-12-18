@@ -404,6 +404,44 @@ func TestMapValueSourceNilValue(t *testing.T) {
 	})
 }
 
+// encoding/json decodes every number into a float64, which Go formats with an
+// exponent from 1e+06 on. Such a number must still reach an integer flag.
+func TestMapValueSourceFloatWithoutExponent(t *testing.T) {
+	ms := NewMapSource("config", map[any]any{
+		"million": float64(1000000),
+		"large":   float64(123456789),
+		"float32": float32(2000000),
+		"small":   0.000001,
+		"half":    1.5,
+	})
+	source := func(key string) ValueSourceChain {
+		return NewValueSourceChain(NewMapValueSource(key, ms))
+	}
+
+	for _, tc := range []struct {
+		name string
+		flag Flag
+		want any
+	}{
+		{name: "int", flag: &IntFlag{Name: "million", Sources: source("million")}, want: 1000000},
+		{name: "int64", flag: &Int64Flag{Name: "large", Sources: source("large")}, want: int64(123456789)},
+		{name: "uint", flag: &UintFlag{Name: "large", Sources: source("large")}, want: uint(123456789)},
+		{name: "float32 into int", flag: &IntFlag{Name: "float32", Sources: source("float32")}, want: 2000000},
+		{name: "string", flag: &StringFlag{Name: "million", Sources: source("million")}, want: "1000000"},
+		{name: "small float", flag: &FloatFlag{Name: "small", Sources: source("small")}, want: 0.000001},
+		{name: "fraction", flag: &FloatFlag{Name: "half", Sources: source("half")}, want: 1.5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &Command{
+				Flags:  []Flag{tc.flag},
+				Action: func(context.Context, *Command) error { return nil },
+			}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+			assert.Equal(t, tc.want, cmd.Value(tc.flag.Names()[0]))
+		})
+	}
+}
+
 func TestMapValueSourceStringer(t *testing.T) {
 	m := map[any]any{
 		"foo": map[any]any{
