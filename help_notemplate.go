@@ -151,9 +151,9 @@ func (h *helpRenderer) subcommand() {
 	}
 	h.category()
 	h.description()
-	if cmds := c.VisibleCommands(); len(cmds) > 0 {
+	if len(c.VisibleCommands()) > 0 {
 		h.WriteString("\n\nCOMMANDS:")
-		h.visibleCommands(cmds)
+		h.visibleCommandCategories()
 	}
 	h.flags("OPTIONS:")
 	h.persistentFlags()

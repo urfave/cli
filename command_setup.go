@@ -150,6 +150,10 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	cmd.categories = newCommandCategories()
 
 	for _, subCmd := range cmd.Commands {
+		// Like VisibleCommands, a subcommand's help leaves out the help command.
+		if !isRoot && subCmd.Name == helpName {
+			continue
+		}
 		cmd.categories.AddCommand(subCmd.Category, subCmd)
 	}
 
@@ -199,6 +203,10 @@ func (cmd *Command) setupSubcommand() {
 	cmd.categories = newCommandCategories()
 
 	for _, subCmd := range cmd.Commands {
+		// Like VisibleCommands, a subcommand's help leaves out the help command.
+		if subCmd.Name == helpName {
+			continue
+		}
 		cmd.categories.AddCommand(subCmd.Category, subCmd)
 	}
 
