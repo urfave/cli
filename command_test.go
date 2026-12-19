@@ -9376,6 +9376,18 @@ func TestCommand_Hidden_Recursive(t *testing.T) {
 		assert.Empty(t, c.VisibleCommands())
 		assert.Empty(t, gc.VisibleCommands())
 	})
+
+	t.Run("Walk initializes nil parent without overwriting existing parent", func(t *testing.T) {
+		customParent := &Command{Name: "custom"}
+		withParent := &Command{Name: "with-parent", parent: customParent}
+		withoutParent := &Command{Name: "without-parent"}
+		r := &Command{Name: "r", Commands: []*Command{withParent, withoutParent}}
+
+		err := r.Walk(func(*Command) error { return nil })
+		require.NoError(t, err)
+		assert.Same(t, r, withoutParent.parent)
+		assert.Same(t, customParent, withParent.parent)
+	})
 }
 
 func TestCommand_Walk_NilFn(t *testing.T) {

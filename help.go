@@ -421,10 +421,12 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 		errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
 
 		if cmd.suggestEnabled() {
-			// Hidden commands must not be suggested, as in shell completion.
+			// Hidden commands (including descendants of hidden parents) must not
+			// be suggested, as in shell completion. Built-in help remains
+			// suggestable because isHidden exempts it.
 			var commands []*Command
 			for _, subCmd := range cmd.Commands {
-				if !subCmd.Hidden {
+				if !subCmd.isHidden() {
 					commands = append(commands, subCmd)
 				}
 			}
