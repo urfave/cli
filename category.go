@@ -53,7 +53,10 @@ func (c *commandCategories) Categories() []CommandCategory {
 type CommandCategory interface {
 	// Name returns the category name string
 	Name() string
-	// VisibleCommands returns a slice of the Commands with Hidden=false
+	// VisibleCommands returns a slice of the Commands that are visible, omitting
+	// hidden commands and commands with a hidden ancestor. Checking ancestors
+	// requires initialized parent links (set by Run, Walk, or internal command
+	// setup).
 	VisibleCommands() []*Command
 }
 
