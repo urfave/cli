@@ -454,6 +454,15 @@ func TestMapValueSourceStringer(t *testing.T) {
 	assert.Equal(t, `key "bar" from map source "test"`, mvs.String())
 }
 
+func TestStringFlagPreservesSerializedMapSourceText(t *testing.T) {
+	// Serialized maps share the list prefix, but only lists should be joined.
+	raw := NewStringMap(map[string]string{"key": "value"}).Serialize()
+	t.Setenv("CLI_CONFIG", raw)
+	f := &StringFlag{Name: "config", Sources: EnvVars("CLI_CONFIG")}
+	require.NoError(t, f.PostParse())
+	assert.Equal(t, raw, f.Get())
+}
+
 func TestBoolWithInverseFlagMapSourceList(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
