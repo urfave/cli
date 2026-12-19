@@ -101,19 +101,21 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	if !cmd.HideVersion && isRoot {
 		tracef("appending version flag (cmd=%[1]q)", cmd.Name)
 		if !cmd.globaVersionFlagAdded {
+			taken := flagNameSet{}
+			taken.addFlags(cmd.allFlags())
 			var localVersionFlag Flag
 			if globalVersionFlag, ok := VersionFlag.(*BoolFlag); ok {
 				flag := *globalVersionFlag
 				// Drop any alias a user flag already claims (e.g. -v
 				// for --verbose) so the user flag wins but --version
 				// still works. See #2229.
-				flag.Aliases = dropClashingAliases(flag.Aliases, cmd.allFlags(), flag.Name)
+				flag.Aliases = taken.dropClashingAliases(flag.Aliases, flag.Name)
 				localVersionFlag = &flag
 			} else {
 				localVersionFlag = VersionFlag
 			}
 
-			if !flagNamesInUse(cmd.allFlags(), localVersionFlag.Names()) {
+			if !taken.containsAny(localVersionFlag.Names()) {
 				cmd.appendFlag(localVersionFlag)
 				cmd.versionFlag = localVersionFlag
 				cmd.globaVersionFlagAdded = true
@@ -278,7 +280,8 @@ func (cmd *Command) ensureHelp() {
 
 		if HelpFlag != nil {
 			if !cmd.globaHelpFlagAdded {
-				flags := cmd.helpConflictFlags()
+				taken := flagNameSet{}
+				cmd.collectHelpConflictNames(taken)
 				var localHelpFlag Flag
 				if globalHelpFlag, ok := HelpFlag.(*BoolFlag); ok {
 					flag := *globalHelpFlag
@@ -286,13 +289,13 @@ func (cmd *Command) ensureHelp() {
 					// persistent flag) already claims (e.g. -h for --host)
 					// so the user flag wins but --help still works, as for
 					// the version flag.
-					flag.Aliases = dropClashingAliases(flag.Aliases, flags, flag.Name)
+					flag.Aliases = taken.dropClashingAliases(flag.Aliases, flag.Name)
 					localHelpFlag = &flag
 				} else {
 					localHelpFlag = HelpFlag
 				}
 
-				if !flagNamesInUse(flags, localHelpFlag.Names()) {
+				if !taken.containsAny(localHelpFlag.Names()) {
 					tracef("appending HelpFlag (cmd=%[1]q)", cmd.Name)
 					cmd.appendFlag(localHelpFlag)
 					cmd.helpFlag = localHelpFlag
@@ -305,11 +308,34 @@ func (cmd *Command) ensureHelp() {
 	}
 }
 
-// helpConflictFlags returns the flags whose names must not be claimed by the
+type flagNameSet map[string]struct{}
+
+func (taken flagNameSet) addFlags(flags []Flag) {
+	for _, f := range flags {
+		taken.add(f.Names())
+	}
+}
+
+func (taken flagNameSet) add(names []string) {
+	for _, name := range names {
+		taken[name] = struct{}{}
+	}
+}
+
+func (taken flagNameSet) containsAny(names []string) bool {
+	for _, name := range names {
+		if _, ok := taken[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// collectHelpConflictNames records the names that must not be claimed by the
 // auto-added help flag on cmd: cmd's own flags plus persistent flags inherited
 // from ancestors (excluding an ancestor's own auto-added help flag).
-func (cmd *Command) helpConflictFlags() []Flag {
-	flags := cmd.allFlags()
+func (cmd *Command) collectHelpConflictNames(taken flagNameSet) {
+	taken.addFlags(cmd.allFlags())
 	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
 		for _, fl := range pCmd.allFlags() {
 			if fl == pCmd.helpFlag {
@@ -319,39 +345,28 @@ func (cmd *Command) helpConflictFlags() []Flag {
 			if !ok || pfl.IsLocal() {
 				continue
 			}
-			if flagNamesInUse(flags, fl.Names()) {
+			// If a nearer flag shadows any name, don't reserve the
+			// other aliases of this flag.
+			names := fl.Names()
+			if taken.containsAny(names) {
 				continue
 			}
-			flags = append(flags, fl)
+			taken.add(names)
 		}
 	}
-	return flags
 }
 
-// dropClashingAliases removes aliases from `aliases` that are already
-// claimed by a flag in `userFlags` (either as a primary name or as one
-// of its own aliases). Aliases equal to `selfName` are kept so the
-// flag's primary name doesn't accidentally remove itself.
-func dropClashingAliases(aliases []string, userFlags []Flag, selfName string) []string {
-	if len(aliases) == 0 || len(userFlags) == 0 {
+// dropClashingAliases removes aliases already in use, except for the
+// flag's own primary name.
+func (taken flagNameSet) dropClashingAliases(aliases []string, selfName string) []string {
+	if len(aliases) == 0 || len(taken) == 0 {
 		return aliases
-	}
-	taken := map[string]struct{}{}
-	for _, f := range userFlags {
-		for _, n := range f.Names() {
-			taken[n] = struct{}{}
-		}
 	}
 	kept := aliases[:0:0]
 	for _, a := range aliases {
-		if a == selfName {
+		if _, clash := taken[a]; !clash || a == selfName {
 			kept = append(kept, a)
-			continue
 		}
-		if _, ok := taken[a]; ok {
-			continue
-		}
-		kept = append(kept, a)
 	}
 	return kept
 }

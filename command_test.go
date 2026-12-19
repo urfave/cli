@@ -4013,7 +4013,9 @@ func TestDropClashingAliases(t *testing.T) {
 		{name: "keeps selfName even if claimed", aliases: []string{"verbose"}, flags: []Flag{verbose}, selfName: "verbose", want: []string{"verbose"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, dropClashingAliases(tc.aliases, tc.flags, tc.selfName))
+			taken := flagNameSet{}
+			taken.addFlags(tc.flags)
+			assert.Equal(t, tc.want, taken.dropClashingAliases(tc.aliases, tc.selfName))
 		})
 	}
 }
@@ -5279,6 +5281,28 @@ func TestHelpFlagWorksWhenAliasYieldedToUserFlag(t *testing.T) {
 	}
 }
 
+func BenchmarkSubcommandHelpFlagSetup(b *testing.B) {
+	for _, count := range []int{1, 10, 100} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			root := &Command{Name: "app"}
+			for i := range count {
+				root.Flags = append(root.Flags, &StringFlag{
+					Name:    fmt.Sprintf("option-%d", i),
+					Aliases: []string{fmt.Sprintf("o%d", i)},
+				})
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				sub := &Command{Name: "sub", parent: root}
+				sub.ensureHelp()
+				if sub.helpFlag == nil {
+					b.Fatal("missing subcommand help flag")
+				}
+			}
+		})
+	}
+}
+
 // When an ancestor defines a persistent flag claiming -h (e.g. --host/-h),
 // descendant commands must also yield -h from their auto-added help flag so the
 // inherited flag remains usable and visible under GLOBAL OPTIONS, while --help
@@ -5419,6 +5443,24 @@ func TestHelpFlagYieldsAliasToAncestorPersistentFlag(t *testing.T) {
 
 		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "sub", "-h"}))
 		require.False(t, called)
+		require.Contains(t, out.String(), "--help, -h")
+	})
+
+	t.Run("an intermediate command shadows one alias", func(t *testing.T) {
+		out := new(bytes.Buffer)
+		cmd := &Command{
+			Name:   "app",
+			Writer: out,
+			Flags:  []Flag{&StringFlag{Name: "host", Aliases: []string{"h", "address"}}},
+			Commands: []*Command{{
+				Name:     "sub",
+				Flags:    []Flag{&StringFlag{Name: "address"}},
+				Commands: []*Command{{Name: "leaf"}},
+			}},
+		}
+
+		// The clash on "address" excludes the whole host flag on leaf.
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "sub", "leaf", "-h"}))
 		require.Contains(t, out.String(), "--help, -h")
 	})
 }
