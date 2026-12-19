@@ -454,6 +454,44 @@ func TestMapValueSourceStringer(t *testing.T) {
 	assert.Equal(t, `key "bar" from map source "test"`, mvs.String())
 }
 
+func TestStringFlagPreservesSerializedMapSourceText(t *testing.T) {
+	// Serialized maps share the list prefix, but only lists should be joined.
+	raw := NewStringMap(map[string]string{"key": "value"}).Serialize()
+	t.Setenv("CLI_CONFIG", raw)
+	f := &StringFlag{Name: "config", Sources: EnvVars("CLI_CONFIG")}
+	require.NoError(t, f.PostParse())
+	assert.Equal(t, raw, f.Get())
+}
+
+func TestBoolWithInverseFlagMapSourceList(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{"boolean", []bool{true}, true},
+		{"string", []string{" false "}, false},
+		{"empty", []any{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ms := NewMapSource("config", map[any]any{"color": tc.value})
+			f := &BoolWithInverseFlag{
+				Name:    "color",
+				Value:   !tc.want,
+				Sources: NewValueSourceChain(NewMapValueSource("color", ms)),
+			}
+			require.NoError(t, f.PostParse())
+			assert.Equal(t, tc.want, f.Get())
+		})
+	}
+
+	ms := NewMapSource("config", map[any]any{"color": []bool{true, false}})
+	f := &BoolWithInverseFlag{Name: "color", Sources: NewValueSourceChain(NewMapValueSource("color", ms))}
+	err := f.PostParse()
+	require.ErrorContains(t, err, "true,false")
+	assert.NotContains(t, err.Error(), slPfx())
+}
+
 func TestMapValueSourceLists(t *testing.T) {
 	ms := NewMapSource("config", map[any]any{
 		"ports": []any{80, 443},
