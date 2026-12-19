@@ -149,43 +149,35 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		}
 	}
 
-	// A value from Sources is only a fallback, so a value set afterwards
-	// replaces it (see FlagBase.Set).
-	if bif.fromSource {
-		bif.fromSource = false
-		bif.Config.uncount(bif.count)
-		bif.count = 0
-		bif.pset = false
-		bif.nset = false
-	}
-
-	if bif.count > 0 && bif.OnlyOnce {
-		return fmt.Errorf("can't duplicate this flag")
-	}
-
-	if slices.Contains(append([]string{bif.Name}, bif.Aliases...), name) {
-		if bif.nset {
+	positive := slices.Contains(append([]string{bif.Name}, bif.Aliases...), name)
+	if !bif.fromSource {
+		if bif.count > 0 && bif.OnlyOnce {
+			return fmt.Errorf("can't duplicate this flag")
+		}
+		if (positive && bif.nset) || (!positive && bif.pset) {
 			return bif.errBothSet()
 		}
-		if err := bif.value.Set(val); err != nil {
-			return err
-		}
-		bif.pset = true
-	} else {
-		if bif.pset {
-			return bif.errBothSet()
-		}
+	}
+	if !positive {
 		// the inverse name sets the opposite of its value, so
 		// --no-env=false is the same as --env=true
 		v, err := strconv.ParseBool(val)
 		if err != nil {
 			return errors.New("parse error")
 		}
-		if err := bif.value.Set(strconv.FormatBool(!v)); err != nil {
-			return err
-		}
-		bif.nset = true
+		val = strconv.FormatBool(!v)
 	}
+	if err := bif.value.Set(val); err != nil {
+		return err
+	}
+
+	// Only a successful Set replaces the source value (see FlagBase.Set).
+	if bif.fromSource {
+		bif.fromSource = false
+		bif.Config.uncount(bif.count)
+		bif.count = 0
+	}
+	bif.pset, bif.nset = positive, !positive
 	bif.count++
 	bif.hasBeenSet = true
 
