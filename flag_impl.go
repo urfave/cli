@@ -288,11 +288,25 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 		f.applied = true
 	}
 
-	// A value from Sources is only a fallback, so a value set afterwards
-	// replaces it rather than being added to it or counted as a duplicate.
-	// This happens for a persistent flag: its command reads the Sources
-	// before a subcommand parses the flag from the command line.
+	// A successful override replaces the source value, even for OnlyOnce
+	// flags. Parse it from scratch so slices and maps don't accumulate.
 	if f.fromSource {
+		// newValue also writes the default to the caller's destination.
+		var saved T
+		if f.Destination != nil {
+			saved = *f.Destination
+		}
+		value := f.newValue()
+		if cf, ok := value.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
+			cf.setMultiValueParsingConfig(*f.multiValueConfig)
+		}
+		if err := value.Set(val); err != nil {
+			if f.Destination != nil {
+				*f.Destination = saved
+			}
+			return err
+		}
+		f.value = value
 		f.fromSource = false
 		// the value from Sources was counted in Config as well, e.g. in
 		// BoolConfig.Count, so it is taken back out of there too
@@ -300,18 +314,13 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 			u.uncount(f.count)
 		}
 		f.count = 0
-		f.value = f.newValue()
-		if f.multiValueConfig != nil {
-			f.setMultiValueParsingConfig(*f.multiValueConfig)
+	} else {
+		if f.count == 1 && f.OnlyOnce {
+			return fmt.Errorf("can't duplicate this flag")
 		}
-	}
-
-	if f.count == 1 && f.OnlyOnce {
-		return fmt.Errorf("can't duplicate this flag")
-	}
-
-	if err := f.value.Set(val); err != nil {
-		return err
+		if err := f.value.Set(val); err != nil {
+			return err
+		}
 	}
 	f.count++
 	f.hasBeenSet = true
