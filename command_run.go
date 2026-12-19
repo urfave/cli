@@ -424,7 +424,11 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		deferErr = cmd.handleExitCoder(ctx, err)
 	}
 
-	tracef("returning deferErr (cmd=%[1]q) %[2]q", cmd.Name, deferErr)
+	if deferErr == nil {
+		tracef("returning deferErr (cmd=%[1]q) %[2]v", cmd.Name, deferErr)
+	} else {
+		tracef("returning deferErr (cmd=%[1]q) %[2]q", cmd.Name, deferErr)
+	}
 	return ctx, deferErr
 }
 
