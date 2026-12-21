@@ -307,6 +307,72 @@ func completionNames(flag Flag, lastArg string) []string {
 	return []string{name}
 }
 
+// flagsNotOnCommandLine drops the flags the command line already sets, and
+// the other members of a mutually exclusive group one of them belongs to, so
+// completion does not offer a flag that is already there or one the command
+// will refuse beside it (https://github.com/urfave/cli/issues/2209).
+func (cmd *Command) flagsNotOnCommandLine(flags []Flag) []Flag {
+	blocked := make(map[string]struct{}, len(flags))
+
+	isSet := func(fl Flag) bool {
+		for _, name := range fl.Names() {
+			if cmd.IsSet(name) {
+				return true
+			}
+		}
+		return false
+	}
+	block := func(fl Flag) {
+		for _, name := range fl.Names() {
+			blocked[name] = struct{}{}
+		}
+	}
+
+	for _, fl := range flags {
+		if isSet(fl) {
+			block(fl)
+		}
+	}
+
+	for _, grp := range cmd.MutuallyExclusiveFlags {
+		anySet := false
+		for _, group := range grp.Flags {
+			for _, fl := range group {
+				if isSet(fl) {
+					anySet = true
+				}
+			}
+		}
+		if !anySet {
+			continue
+		}
+		for _, group := range grp.Flags {
+			for _, fl := range group {
+				block(fl)
+			}
+		}
+	}
+
+	if len(blocked) == 0 {
+		return flags
+	}
+
+	kept := make([]Flag, 0, len(flags))
+	for _, fl := range flags {
+		drop := false
+		for _, name := range fl.Names() {
+			if _, ok := blocked[name]; ok {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			kept = append(kept, fl)
+		}
+	}
+	return kept
+}
+
 // isCompleteFlag reports whether arg is a flag that needs nothing more: one
 // that takes no value, or one given its value after "=".
 func isCompleteFlag(arg string, flags []Flag) bool {
@@ -360,7 +426,7 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 				}
 			}
 		}
-		printFlagSuggestions(lastArg, flags, cmd.Root().Writer)
+		printFlagSuggestions(lastArg, cmd.flagsNotOnCommandLine(flags), cmd.Root().Writer)
 		// The last argument may be the flag being typed, as in "app --debug<TAB>",
 		// or one before the cursor, as in "app --debug <TAB>". The bash, zsh and
 		// fish scripts keep only the suggestions that match the word being typed,

@@ -1093,3 +1093,76 @@ printf 'T63:%s\n' "${COMPREPLY[@]}"
 		string(out),
 	)
 }
+
+// TestCompletionSkipsFlagsAlreadyOnTheCommandLine covers
+// https://github.com/urfave/cli/issues/2209: a flag that is already on the
+// command line, and the other members of a mutually exclusive group it
+// belongs to, must not be offered again.
+func TestCompletionSkipsFlagsAlreadyOnTheCommandLine(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		contains    []string
+		notContains []string
+	}{
+		{
+			name:        "flag already set is not suggested",
+			args:        []string{"app", "cmd", "--b0", "-", completionFlag},
+			contains:    []string{"--help"},
+			notContains: []string{"--b0"},
+		},
+		{
+			name:        "mutually exclusive mate is not suggested",
+			args:        []string{"app", "cmd", "--b1", "-", completionFlag},
+			contains:    []string{"--help"},
+			notContains: []string{"--b1", "--b2"},
+		},
+		{
+			name:        "unrelated flag is still suggested",
+			args:        []string{"app", "cmd", "--b1", "-", completionFlag},
+			contains:    []string{"--z0"},
+			notContains: []string{"--b2"},
+		},
+		{
+			name:     "nothing set suggests the whole group",
+			args:     []string{"app", "cmd", "-", completionFlag},
+			contains: []string{"--b1", "--b2", "--z0"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			cmd := &Command{
+				Name:                  "app",
+				EnableShellCompletion: true,
+				Writer:                out,
+				Commands: []*Command{
+					{
+						Name: "cmd",
+						Flags: []Flag{
+							&BoolFlag{Name: "b0"},
+							&BoolFlag{Name: "z0"},
+						},
+						MutuallyExclusiveFlags: []MutuallyExclusiveFlags{{
+							Flags: [][]Flag{
+								{&BoolFlag{Name: "b1"}},
+								{&BoolFlag{Name: "b2"}},
+							},
+						}},
+						Action: func(context.Context, *Command) error { return nil },
+					},
+				},
+			}
+
+			r := require.New(t)
+			r.NoError(cmd.Run(buildTestContext(t), test.args))
+			for _, want := range test.contains {
+				r.Contains(out.String(), want)
+			}
+			for _, unwanted := range test.notContains {
+				r.NotContains(out.String(), unwanted)
+			}
+		})
+	}
+}
