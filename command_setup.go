@@ -36,6 +36,13 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		cmd.Usage = "A new cli application"
 	}
 
+	// The completion command that ConfigureShellCompletionCommand adds prints
+	// a script which asks this program for completions, so it enables them.
+	if isRoot && cmd.ConfigureShellCompletionCommand != nil {
+		tracef("setting EnableShellCompletion=true due to ConfigureShellCompletionCommand (cmd=%[1]q)", cmd.Name)
+		cmd.EnableShellCompletion = true
+	}
+
 	if cmd.Version == "" {
 		tracef("setting HideVersion=true due to empty Version (cmd=%[1]q)", cmd.Name)
 		cmd.HideVersion = true
