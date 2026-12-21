@@ -102,6 +102,16 @@ func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
 	distance := 0.0
 	suggestion := ""
 
+	if len(flags) == 0 && !hideHelp && HelpFlag != nil {
+		for _, name := range HelpFlag.Names() {
+			newDistance := jaroWinkler(name, provided)
+			if newDistance > distance {
+				distance = newDistance
+				suggestion = name
+			}
+		}
+	}
+
 	for i, flag := range flags {
 		flagNames := flag.Names()
 		// Hidden flags must not be suggested; help is still offered.

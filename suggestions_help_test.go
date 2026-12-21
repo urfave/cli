@@ -33,3 +33,15 @@ func BenchmarkSuggestFlagWithHelp(b *testing.B) {
 		suggestFlag(flags, "opton-42", false)
 	}
 }
+
+func TestSuggestFlagEmptyFlags(t *testing.T) {
+	if got := SuggestFlag(nil, "hlp", false); got != "--help" {
+		t.Errorf("SuggestFlag(nil, %q, false) = %q, want %q", "hlp", got, "--help")
+	}
+	if got := SuggestFlag([]Flag{}, "hlp", false); got != "--help" {
+		t.Errorf("SuggestFlag([]Flag{}, %q, false) = %q, want %q", "hlp", got, "--help")
+	}
+	if got := SuggestFlag(nil, "hlp", true); got != "" {
+		t.Errorf("SuggestFlag(nil, %q, true) = %q, want %q", "hlp", got, "")
+	}
+}
