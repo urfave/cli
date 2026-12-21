@@ -95,6 +95,23 @@ func listTokenText(tok string) string {
 	return text
 }
 
+// scalarSourceText gives scalar flags the comma-joined text of a list
+// from a map or struct source, without the internal serialization prefix.
+func scalarSourceText(val string) string {
+	s, ok := strings.CutPrefix(val, slPfx())
+	if !ok {
+		return val
+	}
+	elems, err := serializedListElements(s)
+	if err != nil {
+		return val
+	}
+	for i, tok := range elems {
+		elems[i] = listTokenText(tok)
+	}
+	return strings.Join(elems, defaultSliceFlagSeparator)
+}
+
 // GenerateShellCompletionFlag enables shell completion
 var GenerateShellCompletionFlag Flag = &BoolFlag{
 	Name:   "generate-shell-completion",
