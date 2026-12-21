@@ -6222,6 +6222,61 @@ func TestCommand_Set_RetryAfterParseErrorInverseBool(t *testing.T) {
 	assert.Equal(t, 1, cmd.Count("cache"))
 }
 
+func TestCommand_Set_KeepsSourceOnParseError(t *testing.T) {
+	t.Setenv("APP_PORTS", "80:443")
+	var ports []int
+	cmd := &Command{
+		Writer:             io.Discard,
+		SliceFlagSeparator: ":",
+		Flags: []Flag{&IntSliceFlag{
+			Name:        "ports",
+			Sources:     EnvVars("APP_PORTS"),
+			Destination: &ports,
+			OnlyOnce:    true,
+		}},
+	}
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+	require.Equal(t, []int{80, 443}, ports)
+
+	require.Error(t, cmd.Set("ports", "8080:bad"))
+	assert.Equal(t, []int{80, 443}, cmd.IntSlice("ports"))
+	assert.Equal(t, []int{80, 443}, ports)
+	assert.Equal(t, 1, cmd.Count("ports"))
+
+	require.NoError(t, cmd.Set("ports", "8080:8443"))
+	assert.Equal(t, []int{8080, 8443}, ports)
+	assert.Equal(t, 1, cmd.Count("ports"))
+	require.ErrorContains(t, cmd.Set("ports", "9090"), "can't duplicate this flag")
+}
+
+func TestCommand_Set_KeepsBoolSourceOnParseError(t *testing.T) {
+	t.Setenv("APP_CACHE", "true")
+	for _, name := range []string{"cache", "no-cache"} {
+		t.Run(name, func(t *testing.T) {
+			count := 3
+			config := BoolConfig{Count: &count}
+			sources := EnvVars("APP_CACHE")
+			var flag Flag = &BoolFlag{Name: "cache", Sources: sources, Config: config, OnlyOnce: true}
+			if name == "no-cache" {
+				flag = &BoolWithInverseFlag{Name: "cache", Sources: sources, Config: config, OnlyOnce: true}
+			}
+			cmd := &Command{Writer: io.Discard, Flags: []Flag{flag}}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+			require.Equal(t, 4, count)
+
+			require.Error(t, cmd.Set(name, "maybe"))
+			assert.True(t, cmd.Bool("cache"))
+			assert.Equal(t, 1, cmd.Count("cache"))
+			assert.Equal(t, 4, count)
+
+			require.NoError(t, cmd.Set(name, strconv.FormatBool(name == "no-cache")))
+			assert.False(t, cmd.Bool("cache"))
+			assert.Equal(t, 1, cmd.Count("cache"))
+			assert.Equal(t, 4, count)
+		})
+	}
+}
+
 func TestCommand_Set_ReplacesSourceValue(t *testing.T) {
 	t.Setenv("APP_VALUE", "a,b")
 
