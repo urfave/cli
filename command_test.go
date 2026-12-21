@@ -3320,6 +3320,35 @@ func TestCommand_HelpFlagTakesPrecedenceOverParseErrors(t *testing.T) {
 		r.Contains(buf.String(), "foo")
 		r.Contains(errBuf.String(), "Incorrect Usage")
 	})
+
+	t.Run("leaf subcommand shows the same help on a parse error as with --help", func(t *testing.T) {
+		r := require.New(t)
+
+		helpFor := func(args ...string) string {
+			var buf bytes.Buffer
+			cmd := &Command{
+				Writer:    &buf,
+				ErrWriter: io.Discard,
+				Commands: []*Command{
+					{
+						Name:      "foo",
+						Flags:     []Flag{&BoolFlag{Name: "x"}},
+						Arguments: []Argument{&StringArg{Name: "name"}},
+						Action: func(ctx context.Context, cmd *Command) error {
+							return nil
+						},
+					},
+				},
+			}
+			_ = cmd.Run(buildTestContext(t), append([]string{"command", "foo"}, args...))
+			return buf.String()
+		}
+
+		want := helpFor("--help")
+		r.Contains(want, "command foo [options] [name]")
+		r.Equal(want, helpFor("--undefined"))
+		r.Equal(want, helpFor("--help", "--undefined"))
+	})
 }
 
 func TestFlagActionOrder(t *testing.T) {

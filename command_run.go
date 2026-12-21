@@ -209,7 +209,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			ctx = context.WithValue(ctx, helpShownKey{}, true)
 			if cmd.parent == nil {
 				_ = ShowRootCommandHelp(cmd)
-			} else {
+			} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
 				_ = ShowSubcommandHelp(cmd)
 			}
 			return ctx, nil
@@ -231,8 +231,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 				if err := ShowRootCommandHelp(cmd); err != nil {
 					tracef("SILENTLY IGNORING ERROR running ShowRootCommandHelp %[1]v (cmd=%[2]q)", err, cmd.Name)
 				}
-			} else {
-				tracef("running ShowSubcommandHelp for %[1]q", cmd.Name)
+			} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
 				_ = ShowSubcommandHelp(cmd)
 			}
 		}
