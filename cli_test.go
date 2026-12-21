@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -47,6 +48,13 @@ func TestTracing(t *testing.T) {
 	tracef("something")
 
 	isTracingOn = func() bool { return true }
+
+	for name, expectedErr := range map[string]error{"app": nil, "fail": errors.New("bad\ninput")} {
+		cmd := buildMinimalTestCommand()
+		cmd.Action = func(context.Context, *Command) error { return expectedErr }
+		assert.ErrorIs(t, cmd.Run(buildTestContext(t), []string{name}), expectedErr, name)
+	}
+
 	tracef("foothing")
 
 	assert.NoError(t, file.Close())
@@ -54,6 +62,8 @@ func TestTracing(t *testing.T) {
 	b, err := os.ReadFile(file.Name())
 	assert.NoError(t, err)
 
+	assert.Contains(t, string(b), `returning deferErr (cmd="app") <nil>`)
+	assert.Contains(t, string(b), `returning deferErr (cmd="fail") "bad\ninput"`)
 	assert.Contains(t, string(b), "foothing")
 	assert.NotContains(t, string(b), "something")
 }
