@@ -46,6 +46,12 @@ func (m *multiError) Errors() []error {
 	return errs
 }
 
+// Unwrap returns a copy of the wrapped errors so [errors.Is] and [errors.As]
+// can match any error combined into this [MultiError].
+func (m *multiError) Unwrap() []error {
+	return m.Errors()
+}
+
 type requiredFlagsErr interface {
 	error
 }

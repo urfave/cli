@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -458,4 +460,89 @@ func TestHandleExitCoder_MultiErrorKeepsWrapperMessage(t *testing.T) {
 
 	assert.True(t, called)
 	assert.Contains(t, out, "after: a")
+}
+
+func TestMultiError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("errors.Is and errors.As across members and nested multi-errors", func(t *testing.T) {
+		t.Parallel()
+
+		sentinelA := errors.New("action failed")
+		sentinelB := errors.New("cleanup failed")
+		pathErr := &fs.PathError{Op: "close", Path: "file", Err: fs.ErrPermission}
+
+		err := newMultiError(
+			fmt.Errorf("outer: %w", sentinelA),
+			newMultiError(sentinelB, pathErr),
+		)
+
+		assert.ErrorIs(t, err, sentinelA)
+		assert.ErrorIs(t, err, sentinelB)
+		assert.ErrorIs(t, err, fs.ErrPermission)
+
+		var target *fs.PathError
+		assert.ErrorAs(t, err, &target)
+		assert.Equal(t, pathErr, target)
+	})
+
+	t.Run("Unwrap returns a defensive copy", func(t *testing.T) {
+		t.Parallel()
+
+		sentinel := errors.New("original")
+		me := newMultiError(sentinel)
+
+		u, ok := me.(interface{ Unwrap() []error })
+		if !assert.True(t, ok, "multiError must implement Unwrap() []error") {
+			return
+		}
+		unwrapped := u.Unwrap()
+		unwrapped[0] = errors.New("mutated")
+
+		assert.ErrorIs(t, me, sentinel)
+	})
+
+	t.Run("Command.Run preserves Action and After errors", func(t *testing.T) {
+		t.Parallel()
+
+		errAction := errors.New("action failed")
+		errAfter := errors.New("after failed")
+
+		cmd := &Command{
+			Name:           "app",
+			ExitErrHandler: func(context.Context, *Command, error) {},
+			Action: func(context.Context, *Command) error {
+				return Exit(errAction, 7)
+			},
+			After: func(context.Context, *Command) error {
+				return errAfter
+			},
+		}
+
+		err := cmd.Run(context.Background(), []string{"app"})
+		assert.ErrorIs(t, err, errAction)
+		assert.ErrorIs(t, err, errAfter)
+
+		var exitErr ExitCoder
+		if assert.ErrorAs(t, err, &exitErr) {
+			assert.Equal(t, 7, exitErr.ExitCode())
+		}
+	})
+
+	t.Run("TimestampFlag multiple layout parse errors preserve *time.ParseError", func(t *testing.T) {
+		t.Parallel()
+
+		f := &TimestampFlag{
+			Name: "ts",
+			Config: TimestampConfig{
+				Layouts: []string{time.RFC3339, time.DateOnly},
+			},
+		}
+
+		err := f.Set("ts", "not-a-timestamp")
+		assert.Error(t, err)
+
+		var parseErr *time.ParseError
+		assert.ErrorAs(t, err, &parseErr)
+	})
 }
