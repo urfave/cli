@@ -4152,3 +4152,11 @@ func TestMapBaseToStringHonorsConfig(t *testing.T) {
 		assert.Equal(t, "map[string]time.Time{start=2026-12-18}", fl.value.String())
 	})
 }
+
+func TestPrefixedNamesTrailingEmpty(t *testing.T) {
+	assert.Equal(t, "--foo", FlagNamePrefixer([]string{"foo", ""}, ""))
+	assert.Equal(t, "--foo value, -f value", FlagNamePrefixer([]string{"foo", "", "f", ""}, "value"))
+
+	f := &StringFlag{Name: "foo", Aliases: []string{""}}
+	assert.Equal(t, "--foo string	", f.String())
+}
