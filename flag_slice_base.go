@@ -75,10 +75,17 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 			// bool is a value, decoded in T, so the flag's input config (e.g.
 			// IntegerConfig.Base) cannot re-read a decimal token in another base.
 			var elem T
-			if tok[0] != '"' && json.Unmarshal([]byte(tok), &elem) == nil {
-				parsed = append(parsed, elem)
-
-				continue
+			if tok[0] != '"' {
+				err := json.Unmarshal([]byte(tok), &elem)
+				if err == nil {
+					parsed = append(parsed, elem)
+					continue
+				}
+				// Retrying an overflowing number as text can make it fit in
+				// another base (e.g. decimal 1000 becomes 8 in base 2).
+				if kind := reflect.TypeFor[T]().Kind(); kind >= reflect.Int && kind <= reflect.Uintptr {
+					return err
+				}
 			}
 			if err := i.value.Set(listTokenText(tok)); err != nil {
 				return err

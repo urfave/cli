@@ -598,6 +598,31 @@ func TestMapValueSourceListSeparators(t *testing.T) {
 	}
 }
 
+func TestMapValueSourceIntegerSliceOverflow(t *testing.T) {
+	ms := NewMapSource("config", map[any]any{
+		"overflow": []any{10, 1000},
+		"mixed":    []any{10, "1000"},
+	})
+	source := func(key string) ValueSourceChain {
+		return NewValueSourceChain(NewMapValueSource(key, ms))
+	}
+	cfg := IntegerConfig{Base: 2}
+
+	// Decimal 1000 overflows both types. Retrying it as binary would yield 8.
+	signed := &Int8SliceFlag{Name: "values", Value: []int8{7}, Config: cfg, Sources: source("overflow")}
+	assert.Error(t, signed.PostParse())
+	assert.Equal(t, []int8{7}, signed.Get())
+
+	unsigned := &Uint8SliceFlag{Name: "values", Value: []uint8{7}, Config: cfg, Sources: source("overflow")}
+	assert.Error(t, unsigned.PostParse())
+	assert.Equal(t, []uint8{7}, unsigned.Get())
+
+	// Only quoted values use the configured input base.
+	signed.Sources = source("mixed")
+	require.NoError(t, signed.PostParse())
+	assert.Equal(t, []int8{10, 8}, signed.Get())
+}
+
 // A list from a map source must reach the flag through its own element parser,
 // not through a JSON decode that silently produces zero values, and a scalar
 // flag must never see the internal serialization prefix.
