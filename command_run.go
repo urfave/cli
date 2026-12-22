@@ -26,6 +26,9 @@ func (cmd *Command) parseArgsFromStdin() ([]string, error) {
 	st := stateSearchForToken
 	linenum := 1
 	var token strings.Builder
+	// quoted records that the current token has a quoted part, so that a
+	// quoted "--" is an argument rather than the end of the arguments
+	quoted := false
 	args := []string{}
 
 	breader := bufio.NewReader(cmd.Reader)
@@ -36,7 +39,7 @@ outer:
 		if err == io.EOF {
 			switch st {
 			case stateSearchForToken:
-				if value := token.String(); value != "" && value != "--" {
+				if value := token.String(); value != "" && (value != "--" || quoted) {
 					args = append(args, value)
 				}
 			case stateSearchForString:
@@ -52,21 +55,27 @@ outer:
 		}
 		switch st {
 		case stateSearchForToken:
-			if unicode.IsSpace(ch) || ch == '"' {
+			if unicode.IsSpace(ch) {
 				if ch == '\n' {
 					linenum++
 				}
 				if token.Len() > 0 {
 					// end the processing here
-					if token.String() == "--" {
+					if token.String() == "--" && !quoted {
 						break outer
 					}
 					args = append(args, token.String())
 					token.Reset()
 				}
-				if ch == '"' {
-					st = stateSearchForString
-				}
+				// TODO: should an empty quoted string ("") be passed in?
+				quoted = false
+				continue
+			}
+			// As in a shell, a quoted string is part of the token it is
+			// written in, so --name="a b" is the one argument --name=a b.
+			if ch == '"' {
+				quoted = true
+				st = stateSearchForString
 				continue
 			}
 			token.WriteRune(ch)
@@ -74,13 +83,6 @@ outer:
 			if ch != '"' {
 				token.WriteRune(ch)
 			} else {
-				if token.Len() > 0 {
-					args = append(args, token.String())
-					token.Reset()
-				}
-				/*else {
-					//TODO. Should we pass in empty strings ?
-				}*/
 				st = stateSearchForToken
 			}
 		}
