@@ -3776,6 +3776,122 @@ func TestCommand_Run_VersionFalse(t *testing.T) {
 	}
 }
 
+func TestCommand_Run_HelpAndVersionFromSources(t *testing.T) {
+	defer func(oldHelp, oldVersion Flag) {
+		HelpFlag, VersionFlag = oldHelp, oldVersion
+	}(HelpFlag, VersionFlag)
+	HelpFlag = &BoolFlag{Name: "help", Aliases: []string{"h"}, Sources: EnvVars("APP_HELP")}
+	VersionFlag = &BoolFlag{Name: "version", Aliases: []string{"v"}, Local: true, Sources: EnvVars("APP_VERSION")}
+
+	const help, version, action = "USAGE:", "boom version 0.1.0\n", "boom I say!"
+	tests := []struct {
+		name    string
+		env     map[string]string
+		args    []string
+		want    string
+		wantErr string
+	}{
+		{name: "help", env: map[string]string{"APP_HELP": "true"}, args: []string{"boom"}, want: help},
+		{name: "help false", env: map[string]string{"APP_HELP": "false"}, args: []string{"boom"}, want: action},
+		{name: "subcommand help", env: map[string]string{"APP_HELP": "true"}, args: []string{"boom", "sub"}, want: "boom sub - make a smaller entrance"},
+		{name: "version", env: map[string]string{"APP_VERSION": "true"}, args: []string{"boom"}, want: version},
+		{name: "version false", env: map[string]string{"APP_VERSION": "false"}, args: []string{"boom"}, want: action},
+		// A source that fails to parse must not block help or the version
+		// asked for on the command line.
+		{name: "--help with invalid version source", env: map[string]string{"APP_VERSION": "notabool"}, args: []string{"boom", "--help"}, want: help},
+		{name: "--version with invalid help source", env: map[string]string{"APP_HELP": "notabool"}, args: []string{"boom", "--version"}, want: version},
+		// The command line wins over a source.
+		{name: "--version with help source", env: map[string]string{"APP_HELP": "true"}, args: []string{"boom", "--version"}, want: version},
+		{name: "--help with version source", env: map[string]string{"APP_VERSION": "true"}, args: []string{"boom", "--help"}, want: help},
+		// Without help or the version, the invalid source is still reported.
+		{name: "invalid help source", env: map[string]string{"APP_HELP": "notabool"}, args: []string{"boom"}, wantErr: "APP_HELP"},
+		{name: "invalid version source", env: map[string]string{"APP_VERSION": "notabool"}, args: []string{"boom"}, wantErr: "APP_VERSION"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			buf := new(bytes.Buffer)
+			run := func(context.Context, *Command) error {
+				buf.WriteString(action)
+				return nil
+			}
+			cmd := &Command{
+				Name:    "boom",
+				Version: "0.1.0",
+				Writer:  buf,
+				Action:  run,
+				Commands: []*Command{
+					{Name: "sub", Usage: "make a smaller entrance", Action: run},
+				},
+			}
+
+			err := cmd.Run(buildTestContext(t), tt.args)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.NotContains(t, buf.String(), action)
+				return
+			}
+			require.NoError(t, err)
+			if tt.want == help || strings.HasPrefix(tt.want, "boom sub") {
+				assert.Contains(t, buf.String(), tt.want)
+				assert.NotContains(t, buf.String(), action)
+			} else {
+				assert.Equal(t, tt.want, buf.String())
+			}
+		})
+	}
+}
+
+func TestCommand_Run_HelpSourceRejectedByValidator(t *testing.T) {
+	defer func(old Flag) { HelpFlag = old }(HelpFlag)
+	HelpFlag = &BoolFlag{
+		Name:      "help",
+		Sources:   EnvVars("APP_HELP"),
+		Validator: func(bool) error { return errors.New("rejected") },
+	}
+	t.Setenv("APP_HELP", "false")
+
+	called := false
+	cmd := &Command{
+		Writer: io.Discard,
+		Action: func(context.Context, *Command) error {
+			called = true
+			return nil
+		},
+	}
+
+	require.ErrorContains(t, cmd.Run(buildTestContext(t), []string{"boom"}), "rejected")
+	assert.False(t, called)
+}
+
+// A user flag that took the name of the help flag has its Sources read early as
+// well. It still uses the command's separators, and its action still runs once.
+func TestCommand_Run_UserHelpFlagFromSources(t *testing.T) {
+	t.Setenv("APP_HELP", "a;b")
+
+	var calls [][]string
+	cmd := &Command{
+		SliceFlagSeparator: ";",
+		Flags: []Flag{
+			&StringSliceFlag{
+				Name:    "help",
+				Sources: EnvVars("APP_HELP"),
+				Action: func(_ context.Context, _ *Command, topics []string) error {
+					calls = append(calls, topics)
+					return nil
+				},
+			},
+		},
+		Action: func(context.Context, *Command) error { return nil },
+	}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"boom"}))
+	assert.Equal(t, [][]string{{"a", "b"}}, calls)
+}
+
 func TestCommand_Run_CustomFlagCanUseVersionAlias(t *testing.T) {
 	buf := new(bytes.Buffer)
 	called := false
