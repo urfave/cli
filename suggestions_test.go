@@ -177,6 +177,46 @@ func TestSuggestFlagFromErrorAppliedFlags(t *testing.T) {
 	}
 }
 
+func TestSuggestInheritedBySubcommands(t *testing.T) {
+	run := func(t *testing.T, suggest bool, args ...string) (string, error) {
+		var errOut bytes.Buffer
+		cmd := &Command{
+			Name:      "app",
+			Suggest:   suggest,
+			Writer:    io.Discard,
+			ErrWriter: &errOut,
+			Commands: []*Command{{
+				Name: "remote",
+				Commands: []*Command{{
+					Name:   "add",
+					Flags:  []Flag{&BoolFlag{Name: "fetch"}},
+					Action: func(context.Context, *Command) error { return nil },
+				}},
+			}},
+		}
+		err := cmd.Run(buildTestContext(t), append([]string{"app"}, args...))
+		return errOut.String(), err
+	}
+
+	t.Run("flag", func(t *testing.T) {
+		out, err := run(t, true, "remote", "add", "--fetc")
+		assert.Error(t, err)
+		assert.Contains(t, out, `Did you mean "--fetch"?`)
+	})
+	t.Run("command", func(t *testing.T) {
+		_, err := run(t, true, "remote", "ad")
+		assert.EqualError(t, err, `No help topic for 'ad'. Did you mean "add"?`)
+	})
+	t.Run("disabled", func(t *testing.T) {
+		out, err := run(t, false, "remote", "add", "--fetc")
+		assert.Error(t, err)
+		assert.NotContains(t, out, "Did you mean")
+
+		_, err = run(t, false, "remote", "ad")
+		assert.EqualError(t, err, "No help topic for 'ad'")
+	})
+}
+
 func TestSuggestFlagFromErrorWrongError(t *testing.T) {
 	// Given
 	app := buildExtendedTestCommand()

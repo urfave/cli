@@ -220,7 +220,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			return ctx, err
 		}
 		fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
-		if cmd.Suggest {
+		if cmd.suggestEnabled() {
 			if suggestion, err := cmd.suggestFlagFromError(err, ""); err == nil {
 				fmt.Fprintf(cmd.Root().ErrWriter, "%s", suggestion)
 			}

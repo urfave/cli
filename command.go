@@ -127,7 +127,7 @@ type Command struct {
 	// single-character bool arguments into one
 	// i.e. foobar -o -v -> foobar -ov
 	UseShortOptionHandling bool `json:"useShortOptionHandling"`
-	// Enable suggestions for commands and flags
+	// Enable suggestions for commands and flags, also in subcommands
 	Suggest bool `json:"suggest"`
 	// Allows global flags set by libraries which use flag.XXXVar(...) directly
 	// to be parsed through this library
@@ -256,6 +256,17 @@ func (cmd *Command) allFlags() []Flag {
 func (cmd *Command) useShortOptionHandling() bool {
 	for _, pCmd := range cmd.Lineage() {
 		if pCmd.UseShortOptionHandling {
+			return true
+		}
+	}
+
+	return false
+}
+
+// suggestEnabled reports whether cmd or one of its ancestors sets Suggest.
+func (cmd *Command) suggestEnabled() bool {
+	for _, pCmd := range cmd.Lineage() {
+		if pCmd.Suggest {
 			return true
 		}
 	}
