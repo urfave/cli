@@ -274,7 +274,7 @@ func (h *helpRenderer) flags(title string) {
 				if i > 0 {
 					h.WriteString("\n   ")
 				}
-				h.WriteString(printableValue(f))
+				h.WriteString(hangingIndent(f.String(), 6))
 			}
 		}
 	} else if flags := h.cmd.VisibleFlags(); len(flags) > 0 {

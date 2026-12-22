@@ -116,6 +116,7 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 		"nindent":        nindent,
 		"trim":           strings.TrimSpace,
 		"wrap":           func(input string, offset int) string { return wrap(input, offset, maxLineLength) },
+		"hangingIndent":  hangingIndent,
 		"offset":         offset,
 		"offsetCommands": offsetCommands,
 	}
