@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -593,6 +594,12 @@ func wrap(input string, offset int, wrapAt int) string {
 	}
 
 	return strings.Join(ss, "\n")
+}
+
+// hangingIndent indents every line of input after the first one, without
+// wrapping long lines.
+func hangingIndent(input string, offset int) string {
+	return wrap(input, offset, math.MaxInt)
 }
 
 func wrapLine(input string, offset int, wrapAt int, padding string) string {

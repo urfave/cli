@@ -23,7 +23,7 @@ var visibleFlagCategoryTemplate = `{{range $ci, $c := .VisibleFlagCategories}}{{
    {{if .Name}}{{.Name}}
 
    {{end}}{{range $i, $e := .Flags}}{{if $i}}
-   {{end}}{{$e}}{{end}}{{end}}`
+   {{end}}{{hangingIndent $e.String 6}}{{end}}{{end}}`
 
 var visibleFlagTemplate = `{{range $i, $e := .VisibleFlags}}
    {{wrap $e.String 6}}{{end}}`
