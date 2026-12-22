@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ValueSource is a source which can be used to look up a value,
@@ -268,6 +269,8 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 		return strconv.FormatFloat(f, 'f', -1, 64), true
 	case float32:
 		return strconv.FormatFloat(float64(f), 'f', -1, 32), true
+	case time.Time:
+		return f.Format(time.RFC3339Nano), true
 	}
 
 	return fmt.Sprintf("%+v", v), true

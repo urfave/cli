@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -440,6 +441,22 @@ func TestMapValueSourceFloatWithoutExponent(t *testing.T) {
 			assert.Equal(t, tc.want, cmd.Value(tc.flag.Names()[0]))
 		})
 	}
+}
+
+func TestMapValueSourceTimestamp(t *testing.T) {
+	want := time.Date(2020, time.January, 2, 3, 4, 5, 600, time.FixedZone("", 2*60*60))
+	ms := NewMapSource("config", map[any]any{"since": want})
+
+	cmd := &Command{
+		Flags: []Flag{&TimestampFlag{
+			Name:    "since",
+			Config:  TimestampConfig{Layouts: []string{time.RFC3339}},
+			Sources: NewValueSourceChain(NewMapValueSource("since", ms)),
+		}},
+		Action: func(context.Context, *Command) error { return nil },
+	}
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+	assert.True(t, want.Equal(cmd.Timestamp("since")), "got %v", cmd.Timestamp("since"))
 }
 
 func TestMapValueSourceStringer(t *testing.T) {
