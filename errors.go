@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -183,15 +184,15 @@ func HandleExitCoder(err error) {
 	}
 
 	_, isExitCoder := err.(ExitCoder)
-	// A MultiError is handled as a whole: unwrapping it would find its first
-	// ExitCoder and lose the documented "last exit code wins".
+	// A MultiError is handled as a whole: each error is printed separately, and
+	// the exit code is 1 if there is no ExitCoder.
 	if multiErr, ok := err.(MultiError); ok && !isExitCoder {
 		code := handleMultiError(multiErr, 1)
 		OsExiter(code)
 		return
 	}
 
-	if exitErr, ok := errors.AsType[ExitCoder](err); ok {
+	if exitErr, ok := findExitCoder(err); ok {
 		if msg := err.Error(); msg != "" {
 			if _, ok := exitErr.(ErrorFormatter); ok {
 				_, _ = fmt.Fprintf(ErrWriter, "%+v\n", err)
@@ -210,10 +211,41 @@ func handleMultiError(multiErr MultiError, code int) int {
 			code = handleMultiError(multiErr2, code)
 		} else if merr != nil {
 			fmt.Fprintln(ErrWriter, merr)
-			if exitErr, ok := errors.AsType[ExitCoder](merr); ok {
+			if exitErr, ok := findExitCoder(merr); ok {
 				code = exitErr.ExitCode()
 			}
 		}
 	}
 	return code
+}
+
+// findExitCoder searches a wrapped MultiError from the end so the last exit
+// code wins. The caller prints the original error to keep the wrapper's context.
+func findExitCoder(err error) (ExitCoder, bool) {
+	for err != nil {
+		switch e := err.(type) {
+		case ExitCoder:
+			return e, true
+		case MultiError:
+			for _, child := range slices.Backward(e.Errors()) {
+				if exitErr, ok := findExitCoder(child); ok {
+					return exitErr, true
+				}
+			}
+			return nil, false
+		case interface{ As(any) bool }:
+			// Preserve the usual matching rules for custom errors.
+			return errors.AsType[ExitCoder](err)
+		case interface{ Unwrap() []error }:
+			// Like errors.As, use the first match among joined errors.
+			for _, child := range e.Unwrap() {
+				if exitErr, ok := findExitCoder(child); ok {
+					return exitErr, true
+				}
+			}
+			return nil, false
+		}
+		err = errors.Unwrap(err)
+	}
+	return nil, false
 }

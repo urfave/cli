@@ -417,6 +417,30 @@ func TestHandleExitCoder_MultiErrorWithUnwrap(t *testing.T) {
 	assert.Equal(t, 3, code, "the last ExitCoder in a MultiError must win")
 }
 
+func TestHandleExitCoder_WrappedMultiError(t *testing.T) {
+	err := newMultiError(Exit("action", 0), Exit("cleanup failed", 3))
+	wrapped := fmt.Errorf("job: %w", err)
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"single wrap", wrapped, 3},
+		{"double wrap", fmt.Errorf("run: %w", wrapped), 3},
+		{"in multi error", newMultiError(errors.New("before"), wrapped), 3},
+		{"explicit exit code", fmt.Errorf("run: %w", Exit(err, 5)), 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, called, out := captureExit(tc.err)
+
+			assert.True(t, called)
+			assert.Equal(t, tc.want, code)
+			assert.Equal(t, tc.err.Error()+"\n", out)
+		})
+	}
+}
+
 func TestHandleExitCoder_NestedMultiErrorUsesLastExitCode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
