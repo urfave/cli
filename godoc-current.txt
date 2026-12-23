@@ -599,7 +599,9 @@ type Command struct {
 	// cli.go uses text/template to render templates. You can
 	// render custom help text by setting this variable.
 	CustomHelpTemplate string `json:"-"`
-	// Use longest prefix match for commands
+	// Run the command whose name or alias starts with the given argument. If
+	// several match, the shortest name or alias wins. Set SuggestCommandFunc
+	// to SuggestCommand to match similar names instead.
 	PrefixMatchCommands bool `json:"prefixMatchCommands"`
 	// Custom suggest command for matching
 	SuggestCommandFunc SuggestCommandFunc `json:"-"`
