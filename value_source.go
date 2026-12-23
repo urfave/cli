@@ -28,6 +28,17 @@ type EnvValueSource interface {
 	Key() string
 }
 
+// rawValueSource is implemented by sources whose values are already
+// typed, such as map sources, as opposed to text input such as
+// environment variables or files. Lookup flattens a typed value to
+// text, which loses the distinction: a typed number is a value, not
+// digits to be re-read in another base or format.
+type rawValueSource interface {
+	// lookupRaw returns the underlying typed value and whether it
+	// was found
+	lookupRaw() (any, bool)
+}
+
 // MapSource is a source which can be used to look up a value
 // based on a key
 // typically for use with a cli.Flag
@@ -230,6 +241,16 @@ func NewMapValueSource(key string, ms MapSource) ValueSource {
 		key: key,
 		ms:  ms,
 	}
+}
+
+// lookupRaw returns the value behind the key in its original typed
+// form, before Lookup flattens it to text
+func (mvs *mapValueSource) lookupRaw() (any, bool) {
+	v, ok := mvs.ms.Lookup(mvs.key)
+	if !ok || v == nil {
+		return nil, false
+	}
+	return v, true
 }
 
 func (mvs *mapValueSource) String() string {
