@@ -414,7 +414,7 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 	if cmd.CommandNotFound == nil {
 		errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
 
-		if cmd.Suggest {
+		if cmd.suggestEnabled() {
 			// Hidden commands must not be suggested, as in shell completion.
 			var commands []*Command
 			for _, subCmd := range cmd.Commands {
