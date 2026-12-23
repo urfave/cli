@@ -138,9 +138,11 @@ type Command struct {
 	// cli.go uses text/template to render templates. You can
 	// render custom help text by setting this variable.
 	CustomHelpTemplate string `json:"-"`
-	// Run the command whose name or alias starts with the given argument. If
-	// several match, the shortest name or alias wins. Set SuggestCommandFunc
-	// to SuggestCommand to match similar names instead.
+	// Run the command whose name or alias starts with the given argument. An
+	// exact name or alias always wins. If several commands match, none of them
+	// runs and Run returns an error. Hidden commands count only if no visible
+	// command matches. Set SuggestCommandFunc to SuggestCommand to match
+	// similar names instead.
 	PrefixMatchCommands bool `json:"prefixMatchCommands"`
 	// Custom suggest command for matching
 	SuggestCommandFunc SuggestCommandFunc `json:"-"`
@@ -205,6 +207,24 @@ func (cmd *Command) Command(name string) *Command {
 	}
 
 	return nil
+}
+
+// findCommand returns the subcommand that the argument arg selects, or nil if
+// there is none. Unlike Command, it also applies SuggestCommandFunc and
+// PrefixMatchCommands. It returns an error if arg is an ambiguous prefix.
+func (cmd *Command) findCommand(arg string) (*Command, error) {
+	if arg == "--" {
+		return cmd.Command(arg), nil
+	}
+	if cmd.SuggestCommandFunc != nil {
+		name := cmd.SuggestCommandFunc(cmd.Commands, arg)
+		tracef("suggested command name=%[1]q (cmd=%[2]q)", name, cmd.Name)
+		return cmd.Command(name), nil
+	}
+	if subCmd := cmd.Command(arg); subCmd != nil || !cmd.PrefixMatchCommands {
+		return subCmd, nil
+	}
+	return matchCommandPrefix(cmd.Commands, arg)
 }
 
 func (cmd *Command) checkHelp() bool {

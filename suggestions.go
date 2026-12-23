@@ -1,6 +1,9 @@
 package cli
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 const suggestDidYouMeanTemplate = "Did you mean %q?"
 
@@ -161,19 +164,41 @@ func suggestCommand(commands []*Command, provided string) (suggestion string) {
 	return suggestion
 }
 
-// matchCommandPrefix is the default SuggestCommandFunc for PrefixMatchCommands.
-// It returns the shortest command name or alias that starts with provided, so
-// an exact name wins over a longer one, or "" if there is none.
-func matchCommandPrefix(commands []*Command, provided string) (match string) {
-	if provided == "" {
-		return ""
+// matchCommandPrefix returns the command that PrefixMatchCommands runs for
+// prefix, which is not itself the name or alias of a command. It returns nil if
+// no name or alias starts with prefix, and an error if those of several
+// commands do. Hidden commands count only if no visible command matches, and
+// the error does not name them.
+func matchCommandPrefix(commands []*Command, prefix string) (*Command, error) {
+	if prefix == "" {
+		return nil, nil
 	}
-	for _, command := range commands {
-		for _, name := range command.Names() {
-			if strings.HasPrefix(name, provided) && (match == "" || len(name) < len(match)) {
-				match = name
+	for _, hidden := range []bool{false, true} {
+		var match *Command
+		var names []string
+		for _, command := range commands {
+			if command.Hidden != hidden {
+				continue
+			}
+			for _, name := range command.Names() {
+				if strings.HasPrefix(name, prefix) {
+					match = command
+					names = append(names, name)
+					break
+				}
 			}
 		}
+		if len(names) == 1 {
+			return match, nil
+		}
+		if len(names) > 1 {
+			msg := fmt.Sprintf("Command %q is ambiguous", prefix)
+			if !hidden {
+				msg += ": it matches " + strings.Join(names, ", ")
+			}
+			// the exit code for an unknown command is 3 too
+			return nil, Exit(msg, 3)
+		}
 	}
-	return match
+	return nil, nil
 }

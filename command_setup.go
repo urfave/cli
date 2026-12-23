@@ -130,11 +130,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		}
 	}
 
-	if cmd.PrefixMatchCommands && cmd.SuggestCommandFunc == nil {
-		tracef("setting default SuggestCommandFunc (cmd=%[1]q)", cmd.Name)
-		cmd.SuggestCommandFunc = matchCommandPrefix
-	}
-
 	if isRoot && cmd.EnableShellCompletion || cmd.ConfigureShellCompletionCommand != nil {
 		name := completionCommandName
 		if cmd.ShellCompletionCommandName != "" {
