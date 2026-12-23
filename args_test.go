@@ -581,19 +581,31 @@ func TestArgsUsage(t *testing.T) {
 			name:     "many",
 			min:      2,
 			max:      1,
-			expected: "ia [ia ...]",
+			expected: "ia ia [ia ...]",
 		},
 		{
 			name:     "many2",
 			min:      2,
 			max:      0,
+			expected: "ia ia [ia ...]",
+		},
+		{
+			name:     "at least one",
+			min:      1,
+			max:      -1,
 			expected: "ia [ia ...]",
 		},
 		{
 			name:     "unlimited",
 			min:      2,
 			max:      -1,
-			expected: "ia [ia ...]",
+			expected: "ia ia [ia ...]",
+		},
+		{
+			name:     "three to five",
+			min:      3,
+			max:      5,
+			expected: "ia ia ia [ia ...]",
 		},
 	}
 	for _, test := range tests {
