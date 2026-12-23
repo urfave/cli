@@ -240,6 +240,25 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
+	// The help and version flags are checked before the loop below reads
+	// the Sources of every flag, so read theirs now, unless this command was
+	// already given --help or --version: that wins over any source, even one
+	// that fails to parse.
+	if !cmd.checkHelp() && (cmd.parent != nil || cmd.HideVersion || !checkVersion(cmd)) {
+		for _, flag := range []Flag{cmd.resolveHelpFlag(), cmd.versionFlag} {
+			if flag == nil || flag.IsSet() {
+				continue
+			}
+			cmd.setMultiValueParsingConfig(flag)
+			if err := flag.PostParse(); err != nil {
+				return ctx, err
+			}
+			if flag.IsSet() {
+				cmd.setFlags[flag] = struct{}{}
+			}
+		}
+	}
+
 	if cmd.checkHelp() {
 		ctx = context.WithValue(ctx, helpShownKey{}, true)
 		ctx = context.WithValue(ctx, helpFlagKey{}, true)
