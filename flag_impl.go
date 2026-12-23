@@ -229,10 +229,16 @@ func (f *FlagBase[T, C, V]) setMultiValueParsingConfig(c multiValueParsingConfig
 
 // newValue creates the flag's value holding the default Value.
 func (f *FlagBase[T, C, V]) newValue() Value {
-	if f.Destination == nil {
-		return f.creator.Create(f.Value, new(T), f.Config)
+	dest := f.Destination
+	if dest == nil {
+		dest = new(T)
 	}
-	return f.creator.Create(f.Value, f.Destination, f.Config)
+	value := f.creator.Create(f.Value, dest, f.Config)
+	// Command.Set can supply the separators before the first value exists.
+	if cf, ok := value.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
+		cf.setMultiValueParsingConfig(*f.multiValueConfig)
+	}
+	return value
 }
 
 func (f *FlagBase[T, C, V]) getTypedValue() T {
@@ -303,9 +309,6 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 			saved = *f.Destination
 		}
 		value := f.newValue()
-		if cf, ok := value.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
-			cf.setMultiValueParsingConfig(*f.multiValueConfig)
-		}
 		if err := value.Set(val); err != nil {
 			if f.Destination != nil {
 				*f.Destination = saved

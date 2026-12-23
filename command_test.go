@@ -6517,6 +6517,40 @@ func TestCommand_Set(t *testing.T) {
 	r.True(cmd.IsSet("int"))
 }
 
+func TestCommand_Set_SeparatorsBeforeRun(t *testing.T) {
+	t.Run("custom slice separator", func(t *testing.T) {
+		cmd := &Command{
+			SliceFlagSeparator: ":",
+			Flags:              []Flag{&IntSliceFlag{Name: "ports"}},
+		}
+
+		require.NoError(t, cmd.Set("ports", "80:443"))
+		require.NoError(t, cmd.Set("ports", "8080:8443"))
+		assert.Equal(t, []int{80, 443, 8080, 8443}, cmd.IntSlice("ports"))
+	})
+
+	t.Run("disabled slice separator", func(t *testing.T) {
+		cmd := &Command{
+			DisableSliceFlagSeparator: true,
+			Flags:                     []Flag{&StringSliceFlag{Name: "tags"}},
+		}
+
+		require.NoError(t, cmd.Set("tags", "one,two"))
+		assert.Equal(t, []string{"one,two"}, cmd.StringSlice("tags"))
+	})
+
+	t.Run("custom map separators", func(t *testing.T) {
+		cmd := &Command{
+			SliceFlagSeparator:       ";",
+			MapFlagKeyValueSeparator: ":",
+			Flags:                    []Flag{&StringMapFlag{Name: "labels"}},
+		}
+
+		require.NoError(t, cmd.Set("labels", "os:linux;arch:arm64"))
+		assert.Equal(t, map[string]string{"os": "linux", "arch": "arm64"}, cmd.StringMap("labels"))
+	})
+}
+
 func TestCommand_Set_RetryAfterParseError(t *testing.T) {
 	cmd := &Command{
 		Flags: []Flag{&IntFlag{Name: "workers", Value: 2, OnlyOnce: true}},
