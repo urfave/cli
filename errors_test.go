@@ -136,6 +136,11 @@ func TestHandleExitCoder_DirectErrorFormatterValue(t *testing.T) {
 	assert.Equal(t, "formatted(boom)\n", out)
 }
 
+// asExitError exposes its inner error through As without implementing Unwrap.
+type asExitError struct{ error }
+
+func (e asExitError) As(target any) bool { return errors.As(e.error, target) }
+
 // An ExitCoder keeps its exit code and message when it is wrapped with
 // fmt.Errorf("%w"): callers add context to an Action error all the time, and
 // [exitError.Unwrap] already lets [errors.Is] and [errors.As] see through the
@@ -161,6 +166,30 @@ func TestHandleExitCoder_WrappedExitCoder(t *testing.T) {
 
 		assert.True(t, called, "OsExiter was not called for a wrapped ExitCoder")
 		assert.Equal(t, 11, code)
+	})
+
+	t.Run("errors.Join", func(t *testing.T) {
+		err := errors.Join(errors.New("before"), Exit("action", 2))
+		code, called, out := captureExit(err)
+
+		assert.True(t, called)
+		assert.Equal(t, 2, code)
+		assert.Equal(t, "before\naction\n", out)
+	})
+
+	t.Run("errors.Join without ExitCoder", func(t *testing.T) {
+		_, called, out := captureExit(errors.Join(errors.New("first"), errors.New("second")))
+
+		assert.False(t, called)
+		assert.Empty(t, out)
+	})
+
+	t.Run("custom As", func(t *testing.T) {
+		code, called, out := captureExit(asExitError{Exit("action", 4)})
+
+		assert.True(t, called)
+		assert.Equal(t, 4, code)
+		assert.Equal(t, "action\n", out)
 	})
 }
 
@@ -420,6 +449,8 @@ func TestHandleExitCoder_MultiErrorWithUnwrap(t *testing.T) {
 func TestHandleExitCoder_WrappedMultiError(t *testing.T) {
 	err := newMultiError(Exit("action", 0), Exit("cleanup failed", 3))
 	wrapped := fmt.Errorf("job: %w", err)
+	trailing := newMultiError(Exit("action", 2), errors.New("cleanup"))
+	nested := newMultiError(Exit("first", 1), newMultiError(errors.New("note"), Exit("last", 3)))
 
 	for _, tc := range []struct {
 		name string
@@ -430,6 +461,11 @@ func TestHandleExitCoder_WrappedMultiError(t *testing.T) {
 		{"double wrap", fmt.Errorf("run: %w", wrapped), 3},
 		{"in multi error", newMultiError(errors.New("before"), wrapped), 3},
 		{"explicit exit code", fmt.Errorf("run: %w", Exit(err, 5)), 5},
+		{"trailing plain error", fmt.Errorf("job: %w", trailing), 2},
+		{"nested multi error", fmt.Errorf("outer: %w", nested), 3},
+		{"errors.Join", errors.Join(err, errors.New("close")), 3},
+		{"multiple %w", fmt.Errorf("%w: %w", errors.New("job"), err), 3},
+		{"errors.Join uses first exit code", errors.Join(Exit("first", 2), Exit("second", 3)), 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, called, out := captureExit(tc.err)
