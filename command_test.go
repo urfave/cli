@@ -6987,6 +6987,13 @@ func TestCommandReadArgsFromStdinPositionalArgs(t *testing.T) {
 		{name: "empty quotes before token", input: `"" file.txt`, want: []string{"file.txt"}},
 		{name: "stdin terminator at EOF", input: "file.txt --", want: []string{"file.txt"}},
 		{name: "stdin terminator", input: "file.txt --\nignored.txt\n", want: []string{"file.txt"}},
+		{name: "stdin terminator after quoted token", input: "\"file name.txt\" --\nignored.txt\n", want: []string{"file name.txt"}},
+		{name: "quoted part of token", input: `dir/"file name.txt" next.txt`, want: []string{"dir/file name.txt", "next.txt"}},
+		{name: "adjacent quoted strings", input: `"file ""name.txt"`, want: []string{"file name.txt"}},
+		// A quoted "--" is passed on, so it ends the flags but not stdin.
+		{name: "quoted terminator", input: `"--" file.txt`, want: []string{"file.txt"}},
+		// The "--" in args keeps the flag parser from consuming the one from stdin.
+		{name: "quoted terminator at EOF", input: `"--"`, args: []string{"--"}, want: []string{"--"}},
 		{name: "empty command line argument", input: "file.txt\n", args: []string{"", "last.txt"}, want: []string{"", "last.txt", "file.txt"}},
 	}
 
@@ -7115,6 +7122,12 @@ func TestCommandReadArgsFromStdIn(t *testing.T) {
 			expectedInt:   100,
 			expectedFloat: 100.1,
 			expectedSlice: []string{"hello", "hello\n  123\n44"},
+		},
+		{
+			name:          "quoted flag value",
+			input:         `--ssf="hello world" --ssf=bye`,
+			args:          []string{"foo"},
+			expectedSlice: []string{"hello world", "bye"},
 		},
 		{
 			name: "end-args",
