@@ -1168,8 +1168,82 @@ printf 'T63:%s\n' "${COMPREPLY[@]}"
 	r.NoError(err)
 	r.Equal(
 		"T9:host:port\nT9:db:migrate\nT9:a:b:c\nT9:help\n"+
-			"PRE:host:port\n"+
+			"PRE:port\n"+
 			"T63:host:port   -- connect\nT63:db:migrate\nT63:a:b:c       -- run: fast\nT63:help        -- Show help\n",
 		string(out),
 	)
+}
+
+func TestCompletionBashRebuildsNamespacedCommandAtCursor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash completion is not tested on Windows")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not found")
+	}
+
+	// A hyphen is valid in a bash function name but not in a variable name.
+	for _, appName := range []string{"app", "my-app"} {
+		t.Run(appName, func(t *testing.T) {
+			script, err := shellCompletions["bash"](&Command{}, appName)
+			require.NoError(t, err)
+
+			// Bash 4 and newer split COMP_WORDS at the characters in COMP_WORDBREAKS. The
+			// completion script has to rebuild a current word that contains a colon before
+			// it filters candidates, while still returning only the text readline can insert.
+			cmd := exec.Command(bash, "--noprofile", "--norc", "-c", `
+candidates() {
+	# db is a command too: the pieces of db:m must not reach the app as arguments.
+	if [[ "$1" == db* ]]; then return; fi
+	printf '%s\n' 'db\:migrate' 'db\:seed' 'plain' 'port' 'mode=test' '--foo\:bar'
+}
+eval "$1"
+app="$2"
+eval "${app}() { candidates \"\$@\"; }"
+
+run_completion() {
+	label="$1"
+	COMP_LINE="${app} $2"
+	COMP_CWORD="$3"
+	COMP_TYPE="$4"
+	COMP_POINT=${#COMP_LINE}
+	shift 4
+	COMP_WORDS=("${app}" "$@")
+	"__${app}_bash_autocomplete"
+	printf '%s:' "$label"
+	printf '<%s>' "${COMPREPLY[@]}"
+	printf '\n'
+}
+
+run_completion nocolon 'pl' 1 9 pl
+run_completion colonprefix 'db:m' 3 9 db : m
+run_completion bash3unsplit 'db:m' 1 '' db:m
+run_completion coloninsert 'db:' 2 9 db :
+run_completion colonlist 'db:' 2 63 db :
+run_completion colonflag '--foo:b' 3 9 --foo : b
+run_completion colonvalue '--format=db:m' 5 9 --format = db : m
+run_completion equals '--format=po' 3 9 --format = po
+run_completion equalsempty '--format=' 2 9 --format =
+run_completion keyvalue 'mode=t' 3 9 mode = t
+`, "bash", script, appName)
+
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+			require.Equal(t,
+				"nocolon:<plain>\n"+
+					"colonprefix:<migrate>\n"+
+					"bash3unsplit:<migrate>\n"+
+					"coloninsert:<migrate><seed>\n"+
+					"colonlist:<db:migrate><db:seed>\n"+
+					"colonflag:<bar>\n"+
+					"colonvalue:<migrate>\n"+
+					"equals:<port>\n"+
+					// No candidates, so bash falls back to file names.
+					"equalsempty:<>\n"+
+					"keyvalue:<>\n",
+				string(out),
+			)
+		})
+	}
 }
