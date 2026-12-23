@@ -408,6 +408,56 @@ printf '%s\n' "${COMPREPLY[@]}"
 	r.Equal("--verbose\nport\nport\n", string(out))
 }
 
+func TestCompletionBashJoinsWordsSplitByBash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash completion is not tested on Windows")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not found")
+	}
+
+	script, err := shellCompletions["bash"](&Command{}, "app")
+	require.NoError(t, err)
+
+	// words is COMP_WORDS as bash fills it: '=', ':' and '@' are in COMP_WORDBREAKS,
+	// so they are words of their own even where the line has no space.
+	tests := []struct{ line, words, args string }{
+		{"app --config=app.yml server ", "app --config = app.yml server ''", "<--config=app.yml><server>"},
+		{"app --config localhost:80 server ", "app --config localhost : 80 server ''", "<--config><localhost:80><server>"},
+		{"app --url=http://me@lo:80 server ", "app --url = http : //me @ lo : 80 server ''", "<--url=http://me@lo:80><server>"},
+		{"app db:migrate ", "app db : migrate ''", "<db:migrate>"},
+		{"app x=:y ", "app x =: y ''", "<x=:y>"},
+		{`app --config="a b" `, `app --config = '"a b"' ''`, "<--config=a b>"},
+		{"app --config= app.yml ", "app --config = app.yml ''", "<--config=><app.yml>"},
+		{"app a = b : c @ d ", "app a = b : c @ d ''", "<a><=><b><:><c><@><d>"},
+		{"app  --config=app.yml  server ", "app --config = app.yml server ''", "<--config=app.yml><server>"},
+		// An alias wrapper may rewrite COMP_WORDS but not COMP_LINE.
+		{"server ", "app server ''", "<server>"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			r := require.New(t)
+
+			// The fake app reports the arguments it was asked to complete.
+			cmd := exec.Command(bash, "--noprofile", "--norc", "-c", `
+app() { printf '<%s>' "$@" >&3; }
+exec 3>&1
+eval "$1"
+COMP_LINE=$2
+eval "COMP_WORDS=($3)"
+COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+__app_bash_autocomplete
+`, "bash", script, tt.line, tt.words)
+
+			out, err := cmd.CombinedOutput()
+			r.NoError(err, string(out))
+			r.Equal(tt.args+"<--generate-shell-completion>", string(out))
+		})
+	}
+}
+
 func TestCompletionPowershell(t *testing.T) {
 	goTool, err := exec.LookPath("go")
 	if err != nil {
