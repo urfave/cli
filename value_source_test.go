@@ -640,6 +640,53 @@ func TestMapValueSourceIntegerSliceOverflow(t *testing.T) {
 	assert.Equal(t, []int8{10, 8}, signed.Get())
 }
 
+func TestMapValueSourceScalarIntegerBase(t *testing.T) {
+	ms := NewMapSource("config", map[any]any{
+		"ten":       10,
+		"big":       1000,
+		"max":       255,
+		"ten-float": float64(10),
+	})
+	source := func(key string) ValueSourceChain {
+		return NewValueSourceChain(NewMapValueSource(key, ms))
+	}
+
+	// A typed value is not digits written in the configured base:
+	// decimal 10 stays 10 instead of being re-read as binary.
+	signed := &IntFlag{Name: "ten", Config: IntegerConfig{Base: 2}, Sources: source("ten")}
+	require.NoError(t, signed.PostParse())
+	assert.Equal(t, 10, signed.Get())
+
+	// Decimal 1000 overflows int8. Re-reading it as binary would
+	// silently turn it into 8, so it is rejected and the default
+	// is left untouched.
+	small := &Int8Flag{Name: "big", Value: 7, Config: IntegerConfig{Base: 2}, Sources: source("big")}
+	assert.Error(t, small.PostParse())
+	assert.Equal(t, int8(7), small.Get())
+
+	// Base 16: typed 255 stays 255 instead of becoming 0x255.
+	hex := &IntFlag{Name: "max", Config: IntegerConfig{Base: 16}, Sources: source("max")}
+	require.NoError(t, hex.PostParse())
+	assert.Equal(t, 255, hex.Get())
+
+	unsigned := &Uint8Flag{Name: "ten", Config: IntegerConfig{Base: 2}, Sources: source("ten")}
+	require.NoError(t, unsigned.PostParse())
+	assert.Equal(t, uint8(10), unsigned.Get())
+
+	// Numbers decoded from JSON or YAML arrive as float64 and are
+	// treated the same way.
+	fromFloat := &IntFlag{Name: "ten-float", Config: IntegerConfig{Base: 2}, Sources: source("ten-float")}
+	require.NoError(t, fromFloat.PostParse())
+	assert.Equal(t, 10, fromFloat.Get())
+
+	// Text from an environment variable is digits the user wrote,
+	// so it is still read in the configured base.
+	t.Setenv("TEN", "10")
+	fromEnv := &IntFlag{Name: "ten", Config: IntegerConfig{Base: 2}, Sources: NewValueSourceChain(EnvVar("TEN"))}
+	require.NoError(t, fromEnv.PostParse())
+	assert.Equal(t, 2, fromEnv.Get())
+}
+
 // A list from a map source must reach the flag through its own element parser,
 // not through a JSON decode that silently produces zero values, and a scalar
 // flag must never see the internal serialization prefix.
