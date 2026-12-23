@@ -158,7 +158,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) *Comm
 			return &stringSliceArgs{posArgs}, nil
 		}
 
-		tracef("parseFlags (shortOptionHandling=%[1]q)", shortOptionHandling)
+		tracef("parseFlags (shortOptionHandling=%[1]v)", shortOptionHandling)
 
 		flagName := firstArg[numMinuses:]
 		flagVal := ""

@@ -57,6 +57,10 @@ func TestTracing(t *testing.T) {
 
 	tracef("foothing")
 
+	cmd := buildMinimalTestCommand()
+	cmd.Version = "1.0.0"
+	assert.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--version"}))
+
 	assert.NoError(t, file.Close())
 
 	b, err := os.ReadFile(file.Name())
@@ -66,4 +70,6 @@ func TestTracing(t *testing.T) {
 	assert.Contains(t, string(b), `returning deferErr (cmd="fail") "bad\ninput"`)
 	assert.Contains(t, string(b), "foothing")
 	assert.NotContains(t, string(b), "something")
+	assert.Contains(t, string(b), "shortOptionHandling=false")
+	assert.NotContains(t, string(b), "shortOptionHandling=%!")
 }
