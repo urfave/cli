@@ -21,6 +21,20 @@ type ValueSource interface {
 	Lookup() (string, bool)
 }
 
+// numberSource is implemented by sources that can tell a number from text.
+type numberSource interface {
+	// lookupNumber is Lookup, but returns a number in its serialized form.
+	lookupNumber() (string, bool)
+}
+
+// lookupNumber looks src up for a flag that reads serialized numbers.
+func lookupNumber(src ValueSource) (string, bool) {
+	if s, ok := src.(numberSource); ok {
+		return s.lookupNumber()
+	}
+	return src.Lookup()
+}
+
 // EnvValueSource is to specifically detect env sources when
 // printing help text
 type EnvValueSource interface {
@@ -103,6 +117,15 @@ func (vsc *ValueSourceChain) LookupWithSource() (string, ValueSource, bool) {
 	}
 
 	return "", nil, false
+}
+
+func (vsc *ValueSourceChain) lookupNumber() (string, bool) {
+	for _, src := range vsc.Chain {
+		if value, found := lookupNumber(src); found {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 // envVarValueSource encapsulates a ValueSource from an environment variable
@@ -258,6 +281,26 @@ func losesMethod[T any](ptr, elem any) bool {
 }
 
 func (mvs *mapValueSource) Lookup() (string, bool) {
+	v, ok := mvs.value()
+	if !ok {
+		return "", false
+	}
+	return mapValueText(v), true
+}
+
+func (mvs *mapValueSource) lookupNumber() (string, bool) {
+	v, ok := mvs.value()
+	if !ok {
+		return "", false
+	}
+	if number, ok := serializeNumber(v); ok {
+		return number, true
+	}
+	return mapValueText(v), true
+}
+
+// value returns the value of the key, or false if it has none.
+func (mvs *mapValueSource) value() (any, bool) {
 	v, ok := mvs.ms.Lookup(mvs.key)
 
 	// An optional field, such as a *int, holds the value it points to; %+v
@@ -266,11 +309,11 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// to itself has no value.
 	rv := reflect.ValueOf(v)
 	if isEndless(rv) {
-		return "", false
+		return nil, false
 	}
 	for rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
-			return "", false
+			return nil, false
 		}
 		elem := rv.Elem().Interface()
 		if losesMethod[fmt.Formatter](v, elem) || losesMethod[error](v, elem) || losesMethod[fmt.Stringer](v, elem) {
@@ -281,12 +324,19 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 
 	// A key without a value, such as "port:" in YAML, has nothing to parse.
 	if !ok || v == nil {
-		return "", false
+		return nil, false
 	}
 	k, _ := kindOf(v)
 	if (k == kindSlice || k == kindMap) && rv.IsNil() {
-		return "", false
+		return nil, false
 	}
+	return v, true
+}
+
+// mapValueText returns the text that a flag parses for v, a value of a map source.
+func mapValueText(v any) string {
+	rv := reflect.ValueOf(v)
+	k, _ := kindOf(v)
 
 	// A slice flag parses a serialized list without splitting it, so the value
 	// keeps its own separators (a comma inside an element, or a custom
@@ -299,7 +349,7 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 		if text, err := serializeList(v, nil); err == nil {
 			switch _, err := splitList(text); {
 			case err == nil:
-				return slPfx() + text, true
+				return slPfx() + text
 			case errors.Is(err, errNullElement):
 				withNull = slPfx() + text
 			}
@@ -308,26 +358,26 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 
 	switch f := v.(type) {
 	case time.Time:
-		return f.Format(time.RFC3339Nano), true
+		return f.Format(time.RFC3339Nano)
 	case fmt.Formatter, fmt.Stringer, error:
 		// Respect a custom representation even on a named float type.
 	default:
 		// encoding/json decodes numbers as float64; %+v would print 1000000 as
 		// "1e+06", which integer flags cannot parse.
 		if rv.CanFloat() {
-			return strconv.FormatFloat(rv.Float(), 'f', -1, rv.Type().Bits()), true
+			return strconv.FormatFloat(rv.Float(), 'f', -1, rv.Type().Bits())
 		}
 		// JSON has a []byte as one base64 string, but it is a list like any
 		// other.
 		if isBytes(rv) {
 			text, _ := serializeElements(rv, nil) // a byte is always a number
-			return slPfx() + text, true
+			return slPfx() + text
 		}
 		// Lookup can't return an error, so the flag reports the null element.
 		if withNull != "" {
-			return withNull, true
+			return withNull
 		}
 	}
 
-	return fmt.Sprintf("%+v", v), true
+	return fmt.Sprintf("%+v", v)
 }

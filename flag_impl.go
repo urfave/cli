@@ -153,8 +153,13 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 	trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
 	isMap := isMultiValue && k == kindMap
 
+	lookup := ValueSource.Lookup
+	if readsNumbers[V]() {
+		lookup = lookupNumber
+	}
+
 	for _, source := range f.Sources.Chain {
-		val, found := source.Lookup()
+		val, found := lookup(source)
 		err := checkSourceList(val)
 		if k != kindSlice && k != kindArray && !isMap {
 			val = scalarSourceText(val)
