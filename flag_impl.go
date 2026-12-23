@@ -401,8 +401,14 @@ func (f *FlagBase[T, C, V]) GetEnvVars() []string {
 
 // TakesValue returns true if the flag takes a value, otherwise false
 func (f *FlagBase[T, C, V]) TakesValue() bool {
-	var t T
-	return reflect.TypeOf(t) == nil || reflect.TypeOf(t).Kind() != reflect.Bool
+	// ask a value created like the parser's, so that help and parsing agree;
+	// Create may write to the destination, so give it a copy
+	p := new(T)
+	if f.Destination != nil {
+		*p = *f.Destination
+	}
+	bf, ok := f.creator.Create(f.Value, p, f.Config).(boolFlag)
+	return !ok || !bf.IsBoolFlag()
 }
 
 // takesFile returns true if the flag's value is a file path, for shell completion
