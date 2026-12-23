@@ -3892,6 +3892,90 @@ func TestExtFlag(t *testing.T) {
 
 	assert.Equal(t, "integer", extF.SchemaType())
 	assert.Equal(t, "", extF.SchemaItemsType())
+
+	// extFlag derives default visibility from the wrapped stdlib flag's
+	// DefValue, unlike FlagBase which keys off the HideDefault field.
+	assert.True(t, extF.IsDefaultVisible())
+	// extFlag is always persistent: it wraps a foreign flag that has no Local
+	// field to honor.
+	assert.False(t, extF.IsLocal())
+}
+
+func TestExtFlagMetadataVisibilityAndLocality(t *testing.T) {
+	// extFlag has no HideDefault field to consult, so IsDefaultVisible infers
+	// visibility from whether the wrapped stdlib flag declares a DefValue. This
+	// differs from FlagBase, where an explicit HideDefault opts out of showing
+	// the default even when one exists.
+	for _, tc := range []struct {
+		name             string
+		defValue         string
+		wantDefaultShown bool
+	}{
+		{name: "non-empty DefValue is visible", defValue: "10", wantDefaultShown: true},
+		{name: "empty DefValue is hidden", defValue: "", wantDefaultShown: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var iv intValue[int64]
+			var ipv int64
+
+			extF := &extFlag{f: &flag.Flag{
+				Name:     "bar",
+				Usage:    "bar usage",
+				Value:    iv.Create(11, &ipv, IntegerConfig{}),
+				DefValue: tc.defValue,
+			}}
+
+			assert.Equal(t, tc.wantDefaultShown, extF.IsDefaultVisible())
+			// extFlag is always persistent, regardless of the wrapped flag.
+			assert.False(t, extF.IsLocal())
+		})
+	}
+}
+
+func TestFlagBaseMetadataVisibilityAndLocality(t *testing.T) {
+	// FlagBase reports default visibility as the inverse of HideDefault, and
+	// locality as the Local field verbatim.
+	for _, tc := range []struct {
+		name             string
+		flag             Flag
+		wantLocal        bool
+		wantDefaultShown bool
+	}{
+		{
+			name:             "string defaults",
+			flag:             &StringFlag{Name: "s"},
+			wantLocal:        false,
+			wantDefaultShown: true,
+		},
+		{
+			name:             "string local",
+			flag:             &StringFlag{Name: "s", Local: true},
+			wantLocal:        true,
+			wantDefaultShown: true,
+		},
+		{
+			name:             "string hides default",
+			flag:             &StringFlag{Name: "s", HideDefault: true},
+			wantLocal:        false,
+			wantDefaultShown: false,
+		},
+		{
+			name:             "int local and hides default",
+			flag:             &IntFlag{Name: "i", Local: true, HideDefault: true},
+			wantLocal:        true,
+			wantDefaultShown: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lf, ok := tc.flag.(LocalFlag)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantLocal, lf.IsLocal())
+
+			df, ok := tc.flag.(DocGenerationFlag)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantDefaultShown, df.IsDefaultVisible())
+		})
+	}
 }
 
 func TestSliceValuesNil(t *testing.T) {
