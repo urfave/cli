@@ -51,6 +51,22 @@ func TestExtFlagDefaultNotAccepted(t *testing.T) {
 	require.NoError(t, cmd.Run(buildTestContext(t), []string{"foo"}))
 }
 
+func TestExtFlagInvalidIntKeepsProgramValue(t *testing.T) {
+	newTestCommandLine(t)
+	workers := flag.Int("workers", 2, "")
+	*workers = 5
+	cmd := &Command{
+		AllowExtFlags: true,
+		Writer:        &bytes.Buffer{},
+		Action:        func(context.Context, *Command) error { return nil },
+	}
+	require.Error(t, cmd.Run(buildTestContext(t), []string{"foo", "--workers=bad"}))
+	assert.Equal(t, 5, *workers)
+	assert.False(t, cmd.IsSet("workers"))
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"foo"}))
+	assert.Equal(t, 5, *workers)
+}
+
 func TestExtFlagResetOnRerun(t *testing.T) {
 	newTestCommandLine(t)
 	ext := flag.Int("ext", 2, "")

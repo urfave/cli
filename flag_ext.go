@@ -24,14 +24,18 @@ func (e *extFlag) PreParse() error {
 	// as klog's -log_backtrace_at (":0"), keeps the value that run set.
 	if e.hasBeenSet {
 		e.hasBeenSet = false
-		// Func and BoolFunc always stringify to "". Calling Set to restore
-		// that same value would run the callback a second time.
-		if e.f.Value.String() != e.orig {
-			_ = e.f.Value.Set(e.orig)
-		}
+		e.restore(e.orig)
 	}
 
 	return nil
+}
+
+func (e *extFlag) restore(orig string) {
+	// Func and BoolFunc always stringify to "". Calling Set to restore
+	// that same value would run the callback a second time.
+	if e.f.Value.String() != orig {
+		_ = e.f.Value.Set(orig)
+	}
 }
 
 func (e *extFlag) PostParse() error {
@@ -41,6 +45,8 @@ func (e *extFlag) PostParse() error {
 func (e *extFlag) Set(_ string, val string) error {
 	orig := e.f.Value.String()
 	if err := e.set(e.f.Name, val); err != nil {
+		// flag.Int and other Go flags can write a value even on error.
+		e.restore(orig)
 		return err
 	}
 	if !e.hasBeenSet {
