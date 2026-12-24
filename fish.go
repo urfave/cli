@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -37,7 +38,7 @@ func (cmd *Command) writeFishCompletionTemplate(w io.Writer) error {
 		fmt.Fprintf(&completion,
 			"complete -c %s -n '%s' -xa '(%s %s 2>/dev/null)'",
 			cmd.Name,
-			fishFlagHelper(cmd.Name, cmd),
+			fishCommandHelper(cmd.Name, cmd),
 			cmd.Name,
 			completionFlag,
 		)
@@ -71,7 +72,7 @@ func prepareFishCommands(binary string, parent *Command) []string {
 			fmt.Fprintf(&completion,
 				"complete -x -c %s -n '%s' -a '%s'",
 				binary,
-				fishSubcommandHelper(binary, parent, commands),
+				fishCommandHelper(binary, parent),
 				command.Name,
 			)
 
@@ -94,7 +95,7 @@ func prepareFishCommands(binary string, parent *Command) []string {
 			fmt.Fprintf(&completion,
 				"complete -c %s -n '%s' -xa '(%s %s %s 2>/dev/null)'",
 				binary,
-				fishFlagHelper(binary, command),
+				fishCommandHelper(binary, command),
 				binary,
 				strings.Join(path, " "),
 				completionFlag,
@@ -134,7 +135,7 @@ func prepareFishFlags(binary string, owner *Command) []string {
 		fmt.Fprintf(completion,
 			"complete -c %s -n '%s'",
 			binary,
-			fishFlagHelper(binary, owner),
+			fishCommandHelper(binary, owner),
 		)
 
 		fishAddFileFlag(f, completion)
@@ -177,29 +178,31 @@ func fishAddFileFlag(flag Flag, completion *strings.Builder) {
 	completion.WriteString(" -f")
 }
 
-func fishSubcommandHelper(binary string, command *Command, siblings []*Command) string {
-	fishHelper := fmt.Sprintf("__fish_%s_no_subcommand", binary)
-	if len(command.Lineage()) > 1 {
-		var siblingNames []string
-		for _, sibling := range siblings {
-			siblingNames = append(siblingNames, sibling.Names()...)
-		}
-		ancestry := commandAncestry(command)
-		fishHelper = fmt.Sprintf(
-			"%s; and not __fish_seen_subcommand_from %s",
-			ancestry,
-			strings.Join(siblingNames, " "),
-		)
+// fishCommandHelper returns the fish condition under which command is the
+// active command: its name is on the command line and no child's name is.
+// Each child has its own rules, which cover the flags it inherits.
+func fishCommandHelper(binary string, command *Command) string {
+	lineage := command.Lineage()
+	if len(lineage) == 1 {
+		return fmt.Sprintf("__fish_%s_no_subcommand", binary)
 	}
-	return fishHelper
-}
 
-func fishFlagHelper(binary string, command *Command) string {
-	fishHelper := fmt.Sprintf("__fish_%s_no_subcommand", binary)
-	if len(command.Lineage()) > 1 {
-		fishHelper = commandAncestry(command)
+	// fish can't tell which command a name selected, so leave out a child's
+	// name that also selects command or one of its ancestors
+	var childNames []string
+	for _, child := range command.Commands {
+		for _, name := range child.Names() {
+			if !slices.ContainsFunc(lineage[:len(lineage)-1], func(c *Command) bool { return c.HasName(name) }) {
+				childNames = append(childNames, name)
+			}
+		}
 	}
-	return fishHelper
+
+	condition := commandAncestry(command)
+	if len(childNames) > 0 {
+		condition += "; and not __fish_seen_subcommand_from " + strings.Join(childNames, " ")
+	}
+	return condition
 }
 
 func commandAncestry(command *Command) string {
