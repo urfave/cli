@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -264,7 +263,7 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// internal prefix into a flag that cannot strip it.
 	rv := reflect.ValueOf(v)
 	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		if b, err := json.Marshal(v); err == nil {
+		if b, err := marshalList(v); err == nil {
 			if _, err := serializedListElements(string(b)); err == nil {
 				return slPfx() + string(b), true
 			}

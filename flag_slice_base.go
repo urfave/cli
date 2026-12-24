@@ -146,7 +146,7 @@ func (i *SliceBase[T, C, VC]) String() string {
 
 // Serialize allows SliceBase to fulfill Serializer
 func (i *SliceBase[T, C, VC]) Serialize() string {
-	jsonBytes, _ := json.Marshal(i.slice)
+	jsonBytes, _ := marshalList(i.Value())
 	return fmt.Sprintf("%s%s", slPfx(), string(jsonBytes))
 }
 

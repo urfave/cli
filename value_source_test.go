@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -791,6 +792,31 @@ func TestMapValueSourceListElementsSurviveTheSerializedForm(t *testing.T) {
 	}
 	require.NoError(t, cmd.Run(context.Background(), []string{"app"}))
 	assert.Equal(t, want, got)
+}
+
+// JSON has no number for NaN or an infinity, so those elements travel as text.
+func TestMapValueSourceNonFiniteFloats(t *testing.T) {
+	nan, inf := math.NaN(), math.Inf(1)
+	src := func(v any) ValueSourceChain {
+		return NewValueSourceChain(NewMapValueSource("f", NewMapSource("test", map[any]any{"f": v})))
+	}
+	for _, tc := range []struct {
+		name string
+		flag Flag
+		want string
+	}{
+		{"any list", &FloatSliceFlag{Name: "f", Sources: src([]any{1.5, nan, inf, -inf})}, "[1.5 NaN +Inf -Inf]"},
+		{"float64 list", &FloatSliceFlag{Name: "f", Sources: src([]float64{1.5, nan, inf, -inf})}, "[1.5 NaN +Inf -Inf]"},
+		{"float32 array", &Float32SliceFlag{Name: "f", Sources: src([2]float32{0.1, float32(inf)})}, "[0.1 +Inf]"},
+		{"finite elements stay numbers", &StringSliceFlag{Name: "f", Sources: src([]any{1000000.0, inf})}, "[1000000 +Inf]"},
+		{"scalar flag", &StringFlag{Name: "f", Sources: src([]any{1.5, inf})}, "1.5,+Inf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tc.flag}}
+			require.NoError(t, cmd.Run(t.Context(), []string{"app"}))
+			assert.Equal(t, tc.want, fmt.Sprint(cmd.Value("f")))
+		})
+	}
 }
 
 // The serialized scanner is hand-written, so its refusals are pinned here: a
