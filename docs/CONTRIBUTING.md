@@ -78,6 +78,13 @@ To install `gfmrun`, you can use `go install`:
 go install github.com/urfave/gfmrun/cmd/gfmrun@latest
 ```
 
+The default `make` target does not run the examples in `docs/v3`, but continuous
+integration does. To run them locally:
+
+```sh
+make gfmrun FLAGS='--walk docs/v3/'
+```
+
 In the event that the `v3diff` target exits non-zero, this is a signal that the public API
 surface area has changed. If the changes are acceptable, then manually running the
 approval step will "promote" the current `go doc` output:
