@@ -262,6 +262,9 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// a string and a slice of structs to objects, and both would carry the
 	// internal prefix into a flag that cannot strip it.
 	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return "", false
+	}
 	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
 		if b, err := marshalList(v); err == nil {
 			if _, err := serializedListElements(string(b)); err == nil {
