@@ -156,3 +156,16 @@ func TestTextValueString(t *testing.T) {
 	tvOK := &textValue{destination: lv}
 	assert.Equal(t, "WARN", tvOK.String())
 }
+
+type boolTextValue struct{ slog.LevelVar }
+
+func (*boolTextValue) IsBoolFlag() bool { return true }
+
+func TestTextFlagBoolValueTakesValue(t *testing.T) {
+	fl := &TextFlag{Name: "level", Value: &boolTextValue{}}
+	cmd := &Command{Flags: []Flag{fl}}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--level", "WARN"}))
+	require.Equal(t, "WARN", fl.GetValue())
+	require.True(t, fl.TakesValue())
+}

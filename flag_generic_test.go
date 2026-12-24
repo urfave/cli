@@ -340,3 +340,24 @@ func TestGenericFlagDestinationError(t *testing.T) {
 	require.ErrorIs(t, fl.Set("value", "invalid"), failure)
 	require.Same(t, value, destination)
 }
+
+type genericBoolValue struct{ genericPayloadValue }
+
+func (*genericBoolValue) IsBoolFlag() bool { return true }
+
+func TestGenericFlagBoolValueTakesNoValue(t *testing.T) {
+	fl := &GenericFlag{Name: "debug", Usage: "log more", Value: &genericBoolValue{}, HideDefault: true}
+
+	require.False(t, fl.TakesValue())
+	require.Equal(t, "--debug\tlog more", fl.String())
+}
+
+func TestGenericFlagBoolDestinationTakesNoValue(t *testing.T) {
+	var destination Value = &genericBoolValue{}
+	fl := &GenericFlag{Name: "debug", Destination: &destination}
+	cmd := &Command{Flags: []Flag{fl}}
+
+	require.False(t, fl.TakesValue())
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--debug"}))
+	require.False(t, fl.TakesValue())
+}
