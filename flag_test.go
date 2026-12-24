@@ -476,6 +476,11 @@ func TestFlagStringifying(t *testing.T) {
 			expected: "--vividly\t",
 		},
 		{
+			name:     "bool-flag-with-quoted-usage",
+			fl:       &BoolFlag{Name: "verbose", Aliases: []string{"v"}, Usage: "show `debug` messages"},
+			expected: "--verbose, -v\tshow debug messages",
+		},
+		{
 			name:     "bool-flag-with-default-text",
 			fl:       &BoolFlag{Name: "wildly", DefaultText: "scrambled"},
 			expected: "--wildly\t(default: scrambled)",

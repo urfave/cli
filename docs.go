@@ -98,9 +98,9 @@ func stringifyFlag(f Flag) string {
 		return ""
 	}
 	placeholder, usage := unquoteUsage(df.GetUsage())
-	needsPlaceholder := df.TakesValue()
-	// if needsPlaceholder is true, placeholder is empty
-	if needsPlaceholder && placeholder == "" {
+	if !df.TakesValue() {
+		placeholder = ""
+	} else if placeholder == "" {
 		// try to get type from flag
 		if tname := df.TypeName(); tname != "" {
 			placeholder = tname
