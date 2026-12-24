@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -454,6 +455,72 @@ __app_bash_autocomplete
 			out, err := cmd.CombinedOutput()
 			r.NoError(err, string(out))
 			r.Equal(tt.args+"<--generate-shell-completion>", string(out))
+		})
+	}
+}
+
+func TestCompletionZshPassesWordsBeforeCursor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("zsh completion is not tested on Windows")
+	}
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not found")
+	}
+
+	script, err := shellCompletions["zsh"](&Command{}, "app")
+	require.NoError(t, err)
+
+	// The fake app reports the arguments it was asked to complete.
+	home := t.TempDir()
+	app := `#!/bin/sh
+printf '<%s>' "$@" >&3
+if [ "$1" = --bad ]; then echo failed >&2; fi
+echo build
+`
+	require.NoError(t, os.WriteFile(filepath.Join(home, "app"), []byte(app), 0o755))
+
+	const completed = "<--generate-shell-completion>build"
+	// words is the line as zsh fills it, with the quotes and the ~ as typed, and
+	// current is the word the cursor is in.
+	tests := []struct {
+		name, words string
+		current     int
+		want        string
+	}{
+		{"at the end", "app server ''", 3, "<server>" + completed},
+		{"flag at the end", "app server --po", 3, "<server><--po>" + completed},
+		{"before a flag", "app server '' --port 80", 3, "<server>" + completed},
+		{"flag before a word", "app --po server", 2, "<--po>" + completed},
+		{"before a word", "app ser stop", 2, completed},
+		{"quoted value", `app --name "'a b'" "--dir=c\\ d" "''" ''`, 6, "<--name><a b><--dir=c d><>" + completed},
+		{"nothing is evaluated", `app '$(echo x)' ''`, 3, "<$(echo x)>" + completed},
+		{"error output is dropped", "app --bad ''", 3, "<--bad>" + completed},
+		{"path from the home directory", "'~/app' server ''", 3, "<server>" + completed},
+		{"path from an unknown user", "'~nosuchuser/app' server ''", 3, "files"},
+		{"path with a glob qualifier runs nothing", "'~+(e:app:)/app' server ''", 3, "files"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := require.New(t)
+
+			cmd := exec.Command(zsh, "-f", "-c", `
+compdef() { }
+_describe() { print -rn -- "${(P)2}" }
+_files() { print -rn -- files }
+path=($HOME $path)
+exec 3>&1
+eval "$1"
+eval "words=($2)"
+CURRENT=$3
+_app
+`, "zsh", script, tt.words, strconv.Itoa(tt.current))
+			cmd.Env = append(os.Environ(), "HOME="+home)
+
+			out, err := cmd.CombinedOutput()
+			r.NoError(err, string(out))
+			r.Equal(tt.want, string(out))
 		})
 	}
 }
