@@ -1527,6 +1527,13 @@ func (f *completionOnlyFlag) Set(string, string) error { return nil }
 func (f *completionOnlyFlag) Names() []string          { return []string{f.name} }
 func (f *completionOnlyFlag) IsSet() bool              { return false }
 
+func TestDefaultCompleteWithFlagsNilCommand(t *testing.T) {
+	for _, word := range []string{"sub", "--ver"} {
+		ctx := context.WithValue(buildTestContext(t), runArgsKey{}, []string{"app", word, completionFlag})
+		assert.NotPanics(t, func() { DefaultCompleteWithFlags(ctx, nil) })
+	}
+}
+
 func TestDefaultCompleteWithFlags(t *testing.T) {
 	origArgv := os.Args
 	t.Cleanup(func() { os.Args = origArgv })

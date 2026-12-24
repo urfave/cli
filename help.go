@@ -331,8 +331,12 @@ func isCompleteFlag(arg string, flags []Flag) bool {
 }
 
 func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
+	if cmd == nil {
+		return
+	}
+
 	args := os.Args
-	if cmd != nil && cmd.parent != nil {
+	if cmd.parent != nil {
 		args = cmd.Args().Slice()
 		tracef("running default complete with flags[%v] on command %[2]q", args, cmd.Name)
 	} else if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
@@ -376,11 +380,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 		}
 	}
 
-	if cmd != nil {
-		tracef("printing command suggestions on command %[1]q", cmd.Name)
-		printCommandSuggestions(cmd.Commands, cmd.Root().Writer)
-		return
-	}
+	tracef("printing command suggestions on command %[1]q", cmd.Name)
+	printCommandSuggestions(cmd.Commands, cmd.Root().Writer)
 }
 
 // ShowCommandHelpAndExit exits with code after showing help via ShowCommandHelp.
