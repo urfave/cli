@@ -200,7 +200,7 @@ func (a *ArgumentsBase[T, C, VC]) Usage() string {
 	}
 
 	usageFormat := ""
-	switch a.Min {
+	switch max(a.Min, 0) { // Parse treats a negative Min as 0
 	case 0:
 		if a.Max == 1 {
 			usageFormat = "[%[1]s]"
@@ -210,7 +210,11 @@ func (a *ArgumentsBase[T, C, VC]) Usage() string {
 	case a.Max: // Min == Max
 		return strings.TrimSuffix(strings.Repeat(a.Name+" ", a.Min), " ")
 	default:
-		return strings.Repeat(a.Name+" ", max(a.Min, 1)) + "[" + a.Name + " ...]"
+		required := strings.Repeat(a.Name+" ", a.Min)
+		if a.Max == a.Min+1 {
+			return required + "[" + a.Name + "]"
+		}
+		return required + "[" + a.Name + " ...]"
 	}
 	return fmt.Sprintf(usageFormat, a.Name)
 }
