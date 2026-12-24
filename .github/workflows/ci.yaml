@@ -1,4 +1,4 @@
-name: Run tests
+name: CI
 
 on:
   push:
@@ -109,3 +109,24 @@ jobs:
           FLAGS: --walk docs/v3/
 
       - run: make diffcheck
+
+  # Lints the code, with and without the build tag.
+  golangci-lint:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+
+      # The step above skips the files that need this build tag.
+      - name: Run golangci-lint with urfave_cli_no_template
+        run: golangci-lint run --build-tags urfave_cli_no_template

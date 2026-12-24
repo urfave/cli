@@ -4,7 +4,7 @@ https://github.com/urfave/cli/blob/main/README.md
 -->
 # Welcome to urfave/cli
 
-[![Run Tests](https://github.com/urfave/cli/actions/workflows/test.yml/badge.svg)](https://github.com/urfave/cli/actions/workflows/test.yml)
+[![CI](https://github.com/urfave/cli/actions/workflows/ci.yaml/badge.svg)](https://github.com/urfave/cli/actions/workflows/ci.yaml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/urfave/cli/v3.svg)](https://pkg.go.dev/github.com/urfave/cli/v3)
 [![Go Report Card](https://goreportcard.com/badge/github.com/urfave/cli/v3)](https://goreportcard.com/report/github.com/urfave/cli/v3)
 [![codecov](https://codecov.io/gh/urfave/cli/branch/main/graph/badge.svg?token=t9YGWLh05g)](https://codecov.io/gh/urfave/cli)
@@ -94,4 +94,4 @@ you need help with the migration to `v2`.
 cli is tested against the two latest major versions of Go on Linux, macOS and
 Windows. This project uses GitHub Actions for builds. To see our currently
 supported go versions and platforms, look at the [github workflow
-configuration](https://github.com/urfave/cli/blob/main/.github/workflows/test.yml).
+configuration](https://github.com/urfave/cli/blob/main/.github/workflows/ci.yaml).

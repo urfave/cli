@@ -64,7 +64,7 @@ make
 Running the default `make` target (`all`) will ensure all of the critical steps are run to
 verify one's changes are harmonious in nature. The same steps are also run during the
 [continuous integration
-phase](https://github.com/urfave/cli/blob/main/.github/workflows/test.yml).
+phase](https://github.com/urfave/cli/blob/main/.github/workflows/ci.yaml).
 
 `gfmrun` is required to run the examples, and without it `make all` will fail.
 
