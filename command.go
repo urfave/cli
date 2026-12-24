@@ -752,10 +752,18 @@ func (cmd *Command) FlagNames() []string {
 // Lineage returns *this* command and all of its ancestor commands
 // in order from child to parent
 func (cmd *Command) Lineage() []*Command {
-	lineage := []*Command{cmd}
+	if cmd.parent == nil {
+		return []*Command{cmd}
+	}
 
-	if cmd.parent != nil {
-		lineage = append(lineage, cmd.parent.Lineage()...)
+	depth := 1
+	for c := cmd.parent; c != nil; c = c.parent {
+		depth++
+	}
+
+	lineage := make([]*Command, 0, depth)
+	for c := cmd; c != nil; c = c.parent {
+		lineage = append(lineage, c)
 	}
 
 	return lineage

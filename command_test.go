@@ -6500,6 +6500,33 @@ func TestCommand_NumFlags(t *testing.T) {
 	r.Equal(rootCmd, lineage[1])
 }
 
+func TestCommandLineageOrder(t *testing.T) {
+	root := &Command{Name: "root"}
+	parent := &Command{Name: "parent", parent: root}
+	child := &Command{Name: "child", parent: parent}
+
+	lineage := child.Lineage()
+	require.Equal(t, []*Command{child, parent, root}, lineage)
+	lineage[1] = nil
+	require.Same(t, parent, child.Lineage()[1])
+	require.Equal(t, []*Command{root}, root.Lineage())
+}
+
+func BenchmarkCommandLineage(b *testing.B) {
+	for _, depth := range []int{1, 4, 16} {
+		b.Run(strconv.Itoa(depth), func(b *testing.B) {
+			var cmd *Command
+			for range depth {
+				cmd = &Command{parent: cmd}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				cmd.Lineage()
+			}
+		})
+	}
+}
+
 func TestCommand_Set(t *testing.T) {
 	cmd := &Command{
 		Flags: []Flag{
