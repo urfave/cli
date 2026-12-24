@@ -97,15 +97,8 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 		return nil
 	}
 
-	trimSpace := true
-	// hack. How do we know if we should trim spaces?
-	// it makes sense only for string slice flags which have
-	// an option to not trim spaces. So by default we trim spaces
-	// otherwise we let the underlying value type handle it.
-	var t T
-	if reflect.TypeOf(t).Kind() == reflect.String {
-		trimSpace = false
-	}
+	// String elements handle whitespace according to StringConfig.
+	trimSpace := reflect.TypeFor[T]().Kind() != reflect.String
 
 	// Only the first successful Set replaces the defaults. Keep the new
 	// length local until every element has parsed, so a retry starts clean.

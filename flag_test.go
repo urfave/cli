@@ -21,6 +21,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type interfaceElementCreator struct{}
+
+func (interfaceElementCreator) Create(any, *any, NoConfig) Value {
+	return &stringValue{destination: new(string)}
+}
+
+func (interfaceElementCreator) ToString(v any) string { return fmt.Sprint(v) }
+
+func TestInterfaceElementCollections(t *testing.T) {
+	list := NewSliceBase[any, NoConfig, interfaceElementCreator]()
+	require.NoError(t, list.Set("one, two"))
+	assert.Equal(t, []any{"one", "two"}, list.Value())
+
+	dict := NewMapBase[any, NoConfig, interfaceElementCreator](map[string]any{"key": 42})
+	assert.Contains(t, dict.String(), "key=42")
+}
+
 type Parser [2]string
 
 func (p *Parser) Set(value string) error {
