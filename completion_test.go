@@ -155,6 +155,28 @@ func TestCompletionAfterFlag(t *testing.T) {
 	}
 }
 
+func TestCompletionAfterShortFlag(t *testing.T) {
+	// "-c" is a flag of its own, and "--config" must not be offered as its value.
+	// A hidden flag that takes no value is ignored.
+	tests := []struct {
+		name string
+		flag Flag
+		want string
+	}{
+		{name: "bool flag", flag: &BoolFlag{Name: "c"}},
+		{name: "flag without its value", flag: &StringFlag{Name: "c"}},
+		{name: "hidden bool flag", flag: &BoolFlag{Name: "c", Hidden: true}, want: "--config\n"},
+		{name: "hidden flag without its value", flag: &StringFlag{Name: "c", Hidden: true}},
+		{name: "custom flag without a visibility", flag: &stubFlag{name: "c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{HideHelp: true, Flags: []Flag{tt.flag, &StringFlag{Name: "config"}}}
+			assert.Equal(t, tt.want, tabComplete(t, cmd, "-c"))
+		})
+	}
+}
+
 func TestCompletionAfterShortFlagGroup(t *testing.T) {
 	newCommand := func(flags ...Flag) *Command {
 		return &Command{
