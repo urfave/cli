@@ -36,3 +36,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: latest
+
+      # The step above skips the files that need this build tag.
+      - name: Run golangci-lint with urfave_cli_no_template
+        run: golangci-lint run --build-tags urfave_cli_no_template
