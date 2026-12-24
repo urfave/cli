@@ -52,8 +52,6 @@ jobs:
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
-          verbose: true
 
   # Runs the tests on every other platform and Go version.
   test:
