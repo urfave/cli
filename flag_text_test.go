@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"log/slog"
 	"testing"
@@ -166,6 +167,24 @@ func TestTextFlagBoolValueTakesValue(t *testing.T) {
 	cmd := &Command{Flags: []Flag{fl}}
 
 	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--level", "WARN"}))
-	require.Equal(t, "WARN", fl.GetValue())
+	require.Equal(t, "WARN", fl.value.String())
 	require.True(t, fl.TakesValue())
+}
+
+func TestTextAndGenericFlagHelpDefaultAfterParse(t *testing.T) {
+	level := &TextFlag{Name: "level", Value: &slog.LevelVar{}}
+	parser := &GenericFlag{Name: "parser", Value: &Parser{"a", "b"}}
+	empty := &GenericFlag{Name: "empty", Value: &genericPayloadValue{}}
+	var help bytes.Buffer
+	cmd := &Command{Flags: []Flag{level, parser, empty}, Writer: &help}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--level", "ERROR", "--level", "WARN", "--parser", "c,d", "--empty", "x", "--help"}))
+	assert.Contains(t, help.String(), "(default: INFO)")
+	assert.Contains(t, help.String(), "(default: a,b)")
+	assert.NotContains(t, help.String(), "(default: x)")
+
+	// a run without the flags keeps the values, so they are the defaults now
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{""}))
+	assert.Contains(t, level.String(), "(default: WARN)")
+	assert.Contains(t, parser.String(), "(default: c,d)")
 }
