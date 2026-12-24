@@ -91,6 +91,8 @@ func formatDefault(format string) string {
 	return " (default: " + format + ")"
 }
 
+func (f *FlagBase[T, C, V]) onlyOnce() bool { return f.OnlyOnce }
+
 func stringifyFlag(f Flag) string {
 	// enforce DocGeneration interface on flags to avoid reflection
 	df, ok := f.(DocGenerationFlag)
@@ -126,7 +128,8 @@ func stringifyFlag(f Flag) string {
 
 	pn := FlagNamePrefixer(f.Names(), placeholder)
 	sliceFlag, ok := f.(DocGenerationMultiValueFlag)
-	if ok && sliceFlag.IsMultiValueFlag() {
+	once, restricted := f.(interface{ onlyOnce() bool })
+	if ok && sliceFlag.IsMultiValueFlag() && !(restricted && once.onlyOnce()) {
 		pn = pn + " [ " + pn + " ]"
 	}
 
