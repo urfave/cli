@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Publish one release at a time, so that an older one can't finish last and
+# replace the docs of a newer one.
+concurrency:
+  group: ${{ github.workflow }}
+
 jobs:
   publish:
     permissions:
