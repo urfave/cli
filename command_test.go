@@ -1675,6 +1675,25 @@ func TestCommand_DigitFlag(t *testing.T) {
 		{
 			name:         "undefined digit flag is still a positional argument",
 			args:         []string{"app", "-5", "-4"},
+			expectedFour: true,
+			expectedArgs: []string{"-5"},
+		},
+		{
+			name:          "flags after negative numbers",
+			args:          []string{"app", "-5", "3", "--level", "high", "-1.5", "-6"},
+			expectedSix:   true,
+			expectedLevel: "high",
+			expectedArgs:  []string{"-5", "3", "-1.5"},
+		},
+		{
+			name:          "a negative number after another argument",
+			args:          []string{"app", "3", "-5", "--level", "high"},
+			expectedLevel: "high",
+			expectedArgs:  []string{"3", "-5"},
+		},
+		{
+			name:         "a negative number after --",
+			args:         []string{"app", "-5", "--", "-4"},
 			expectedArgs: []string{"-5", "-4"},
 		},
 	}
@@ -1706,6 +1725,98 @@ func TestCommand_DigitFlag(t *testing.T) {
 			assert.Equal(t, test.expectedSix, six)
 			assert.Equal(t, test.expectedLevel, level)
 			assert.Equal(t, test.expectedArgs, args)
+		})
+	}
+}
+
+func TestCommand_NegativeNumberArg_Subcommand(t *testing.T) {
+	tests := []struct {
+		name           string
+		defaultCommand string
+		args           []string
+		expectedArgs   []string
+	}{
+		{
+			name:           "argument of the default command",
+			defaultCommand: "sub",
+			args:           []string{"app", "-7", "--level", "high"},
+			expectedArgs:   []string{"-7"},
+		},
+		{
+			name:           "flag of the default command",
+			defaultCommand: "sub",
+			args:           []string{"app", "-5", "3", "--level", "high"},
+			expectedArgs:   []string{"3"},
+		},
+		{
+			name:         "name of a command",
+			args:         []string{"app", "-1", "--level", "high", "operand"},
+			expectedArgs: []string{"operand"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var level string
+			var args []string
+			cmd := &Command{
+				Name:           "app",
+				DefaultCommand: test.defaultCommand,
+				Flags:          []Flag{&StringFlag{Name: "level", Local: true}},
+				Commands: []*Command{{
+					Name:    "sub",
+					Aliases: []string{"-1"},
+					Flags:   []Flag{&BoolFlag{Name: "5"}, &StringFlag{Name: "level"}},
+					Action: func(_ context.Context, cmd *Command) error {
+						level = cmd.String("level")
+						args = cmd.Args().Slice()
+						return nil
+					},
+				}},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), test.args))
+			assert.Equal(t, "high", level)
+			assert.Equal(t, test.expectedArgs, args)
+		})
+	}
+}
+
+func TestCommand_NegativeNumberArg_UndefinedFlag(t *testing.T) {
+	cmd := &Command{
+		Name:      "app",
+		Writer:    io.Discard,
+		ErrWriter: io.Discard,
+		Action: func(context.Context, *Command) error {
+			t.Error("the action ran")
+			return nil
+		},
+	}
+
+	err := cmd.Run(buildTestContext(t), []string{"app", "-5", "--unknown"})
+	assert.EqualError(t, err, "flag provided but not defined: -unknown")
+}
+
+func TestCommand_NegativeNumberArg_CommandPrefix(t *testing.T) {
+	for _, aliased := range []bool{false, true} {
+		t.Run(fmt.Sprintf("alias=%v", aliased), func(t *testing.T) {
+			sub := &Command{
+				Name:  "-123",
+				Flags: []Flag{&BoolFlag{Name: "flag"}},
+			}
+			if aliased {
+				sub.Name, sub.Aliases = "sub", []string{"-123"}
+			}
+			ran, flag := false, false
+			sub.Action = func(_ context.Context, cmd *Command) error {
+				ran, flag = true, cmd.Bool("flag")
+				return nil
+			}
+			cmd := &Command{Name: "app", PrefixMatchCommands: true, Commands: []*Command{sub}}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "-12", "--flag"}))
+			assert.True(t, ran)
+			assert.True(t, flag)
 		})
 	}
 }
