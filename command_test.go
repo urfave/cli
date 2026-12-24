@@ -1686,6 +1686,12 @@ func TestCommand_DigitFlag(t *testing.T) {
 			expectedArgs:  []string{"-5", "3", "-1.5"},
 		},
 		{
+			name:          "a negative number after another argument",
+			args:          []string{"app", "3", "-5", "--level", "high"},
+			expectedLevel: "high",
+			expectedArgs:  []string{"3", "-5"},
+		},
+		{
 			name:         "a negative number after --",
 			args:         []string{"app", "-5", "--", "-4"},
 			expectedArgs: []string{"-5", "-4"},
@@ -1772,6 +1778,45 @@ func TestCommand_NegativeNumberArg_Subcommand(t *testing.T) {
 			require.NoError(t, cmd.Run(buildTestContext(t), test.args))
 			assert.Equal(t, "high", level)
 			assert.Equal(t, test.expectedArgs, args)
+		})
+	}
+}
+
+func TestCommand_NegativeNumberArg_UndefinedFlag(t *testing.T) {
+	cmd := &Command{
+		Name:      "app",
+		Writer:    io.Discard,
+		ErrWriter: io.Discard,
+		Action: func(context.Context, *Command) error {
+			t.Error("the action ran")
+			return nil
+		},
+	}
+
+	err := cmd.Run(buildTestContext(t), []string{"app", "-5", "--unknown"})
+	assert.EqualError(t, err, "flag provided but not defined: -unknown")
+}
+
+func TestCommand_NegativeNumberArg_CommandPrefix(t *testing.T) {
+	for _, aliased := range []bool{false, true} {
+		t.Run(fmt.Sprintf("alias=%v", aliased), func(t *testing.T) {
+			sub := &Command{
+				Name:  "-123",
+				Flags: []Flag{&BoolFlag{Name: "flag"}},
+			}
+			if aliased {
+				sub.Name, sub.Aliases = "sub", []string{"-123"}
+			}
+			ran, flag := false, false
+			sub.Action = func(_ context.Context, cmd *Command) error {
+				ran, flag = true, cmd.Bool("flag")
+				return nil
+			}
+			cmd := &Command{Name: "app", PrefixMatchCommands: true, Commands: []*Command{sub}}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "-12", "--flag"}))
+			assert.True(t, ran)
+			assert.True(t, flag)
 		})
 	}
 }
