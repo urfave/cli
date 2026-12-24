@@ -169,8 +169,10 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		// GenericFlag) and the value is nil, so the kind has to be
 		// derived defensively.
 		kind := reflect.Invalid
+		skipBlank := false
 		if ty := reflect.TypeOf(f.Value); ty != nil {
 			kind = ty.Kind()
+			skipBlank = kind == reflect.Map || (kind == reflect.Slice && ty.Elem().Kind() != reflect.String)
 		}
 
 		// An empty value is a value only for a string, and reads as false
@@ -183,7 +185,8 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		// whitespace, such as the newline a file usually ends in, so it is
 		// dropped from a source's value for those. Strings keep it unless
 		// StringConfig.TrimSpace is set, and slices already trim each
-		// non-string element.
+		// non-string element. For number slices and maps, a value of only
+		// whitespace counts as empty.
 		_, isTime := any(f.Value).(time.Time)
 		trimSpace := (kind >= reflect.Bool && kind <= reflect.Float64) || isTime
 
@@ -195,7 +198,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 			if trimSpace {
 				val = strings.TrimSpace(val)
 			}
-			if !found || (val == "" && !emptyIsValue) {
+			if !found || (val == "" && !emptyIsValue) || (skipBlank && strings.TrimSpace(val) == "") {
 				continue
 			}
 

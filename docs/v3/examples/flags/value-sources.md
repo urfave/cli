@@ -144,7 +144,8 @@ empty string and `false`. For any other flag it is skipped, so it does not satis
 A `nil` value in a map passed to `cli.NewMapSource` is skipped for every flag type.
 
 Surrounding whitespace, such as the newline at the end of a file, is dropped for bool,
-number, duration and timestamp flags, so a value of only whitespace counts as empty. A
+number, duration and timestamp flags, so a value of only whitespace counts as empty.
+A value of only whitespace also counts as empty for number slice and map flags. A
 string flag keeps it unless `StringConfig.TrimSpace` is set.
 
 #### Values from alternate input sources (YAML, TOML, and others)
