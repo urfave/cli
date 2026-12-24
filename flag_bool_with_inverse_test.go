@@ -666,6 +666,16 @@ func TestBoolWithInverseFlag_SatisfiesVisibleFlagInterface(t *testing.T) {
 	_ = f.IsVisible()
 }
 
+func TestBoolWithInverseMetadataVisibilityAndLocality(t *testing.T) {
+	// BoolWithInverseFlag implements these independently of FlagBase, so it is
+	// not covered by TestFlagBaseMetadataVisibilityAndLocality.
+	require.False(t, (&BoolWithInverseFlag{}).IsLocal())
+	require.True(t, (&BoolWithInverseFlag{}).IsDefaultVisible())
+
+	require.True(t, (&BoolWithInverseFlag{Local: true}).IsLocal())
+	require.False(t, (&BoolWithInverseFlag{HideDefault: true}).IsDefaultVisible())
+}
+
 // TestBoolWithInverseFlagStringNoPanicWithNoTabStringer is a regression test for
 // https://github.com/urfave/cli/issues/2303.
 // BoolWithInverseFlag.String() panicked with "slice bounds out of range [-1:]"
