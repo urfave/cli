@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - v3.*
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run for the previous push.
+# Runs for main and for tags are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# Merging into main requires three of these checks, by name:
+# "ubuntu-24.04 @ Go stable", "macos-15 @ Go stable" and
+# "windows-2025 @ Go stable". Without them, no pull request can be merged, so
+# change a name here only together with the repository ruleset. That ruleset also
+# covers v1-maint and v2-maint, so change the names in their workflows as well.
+jobs:
+  # Runs the tests, plus the checks that are needed only once.
+  ubuntu-stable:
+    name: ubuntu-24.04 @ Go stable
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Check the formatting
+        run: make ensure-goimports lint
+
+      - run: make vet
+      - run: make test GFLAGS='--tags urfave_cli_no_template'
+
+      - name: Keep the coverage, which the next test run overwrites
+        run: mv coverage.txt coverage-no-template.txt
+
+      - run: make test
+      - run: make check-binary-size
+
+      - name: Check the public API
+        run: make generate diffcheck v3diff
+
+      - name: Upload the coverage
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.txt,coverage-no-template.txt
+
+  # Runs the tests on every other platform and Go version.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        go: [stable, oldstable]
+        exclude:
+          # This is the ubuntu-stable job.
+          - os: ubuntu-24.04
+            go: stable
+
+    name: ${{ matrix.os }} @ Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+
+      - run: make vet
+      - run: make test GFLAGS='--tags urfave_cli_no_template'
+      - run: make test
+      - run: make check-binary-size
+
+  # Runs the examples in docs/v3.
+  test-docs:
+    name: test-docs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Set PATH
+        run: echo "${GITHUB_WORKSPACE}/.local/bin" >>"${GITHUB_PATH}"
+
+      - run: make ensure-gfmrun
+
+      - run: make gfmrun
+        env:
+          FLAGS: --walk docs/v3/
+
+      - run: make diffcheck
+
+  # Lints the code, with and without the build tag.
+  golangci-lint:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+
+      # The step above skips the files that need this build tag.
+      - name: Run golangci-lint with urfave_cli_no_template
+        run: golangci-lint run --build-tags urfave_cli_no_template

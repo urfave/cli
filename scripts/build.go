@@ -544,7 +544,7 @@ func EnsureGoimportsActionFunc(ctx context.Context, cmd *cli.Command) error {
 
 	if err := runCmd(
 		ctx,
-		"goimports",
+		filepath.Join(topDir, ".local/bin/goimports"),
 		"-d",
 		filepath.Join(topDir, "scripts/build.go"),
 	); err == nil {

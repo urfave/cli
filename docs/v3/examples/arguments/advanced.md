@@ -320,7 +320,7 @@ For example
 
 <!-- {
   "args" : ["boo", "bar"],
-  "output": "first=&#34;boo&#34; leftover=[bar]"
+  "output": "first=\"boo\" leftover=\\[bar\\]"
 } -->
 ```go
 package main

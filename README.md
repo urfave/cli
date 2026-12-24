@@ -3,7 +3,7 @@
 [![Go Reference][goreference_badge]][goreference_link]
 [![Go Report Card][goreportcard_badge]][goreportcard_link]
 [![codecov][codecov_badge]][codecov_link]
-[![Tests status][test_badge]][test_link]
+[![CI][ci_badge]][ci_link]
 
 urfave/cli is a **declarative**, simple, fast, and fun package for building
 command line tools in Go featuring:
@@ -62,8 +62,8 @@ Please keep in mind that this project is run by unpaid volunteers.
 
 See [`LICENSE`](./LICENSE).
 
-[test_badge]: https://github.com/urfave/cli/actions/workflows/test.yml/badge.svg
-[test_link]: https://github.com/urfave/cli/actions/workflows/test.yml
+[ci_badge]: https://github.com/urfave/cli/actions/workflows/ci.yaml/badge.svg
+[ci_link]: https://github.com/urfave/cli/actions/workflows/ci.yaml
 [goreference_badge]: https://pkg.go.dev/badge/github.com/urfave/cli/v3.svg
 [goreference_link]: https://pkg.go.dev/github.com/urfave/cli/v3
 [goreportcard_badge]: https://goreportcard.com/badge/github.com/urfave/cli/v3
