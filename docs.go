@@ -129,7 +129,7 @@ func stringifyFlag(f Flag) string {
 	pn := FlagNamePrefixer(f.Names(), placeholder)
 	sliceFlag, ok := f.(DocGenerationMultiValueFlag)
 	once, restricted := f.(interface{ onlyOnce() bool })
-	if ok && sliceFlag.IsMultiValueFlag() && !(restricted && once.onlyOnce()) {
+	if ok && sliceFlag.IsMultiValueFlag() && (!restricted || !once.onlyOnce()) {
 		pn = pn + " [ " + pn + " ]"
 	}
 
