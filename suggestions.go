@@ -22,7 +22,7 @@ type SuggestCommandFunc func(commands []*Command, provided string) string
 // completely different strings.
 //
 // Adapted from https://github.com/xrash/smetrics/blob/5f08fbb34913bc8ab95bb4f2a89a0637ca922666/jaro.go.
-func jaroDistance(a, b string) float64 {
+func jaroDistance(a, b []rune) float64 {
 	if len(a) == 0 && len(b) == 0 {
 		return 1
 	}
@@ -80,7 +80,8 @@ func jaroDistance(a, b string) float64 {
 // defined maximum length.
 //
 // Adapted from https://github.com/xrash/smetrics/blob/5f08fbb34913bc8ab95bb4f2a89a0637ca922666/jaro-winkler.go.
-func jaroWinkler(a, b string) float64 {
+func jaroWinkler(left, right string) float64 {
+	a, b := []rune(left), []rune(right)
 	const (
 		boostThreshold = 0.7
 		prefixSize     = 4
