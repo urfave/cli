@@ -273,12 +273,14 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// encoding/json decodes numbers as float64; %+v would print 1000000 as
 	// "1e+06", which integer flags cannot parse.
 	switch f := v.(type) {
-	case float64:
-		return strconv.FormatFloat(f, 'f', -1, 64), true
-	case float32:
-		return strconv.FormatFloat(float64(f), 'f', -1, 32), true
 	case time.Time:
 		return f.Format(time.RFC3339Nano), true
+	case fmt.Formatter, fmt.Stringer, error:
+		// Respect a custom representation even on a named float type.
+	default:
+		if rv.Kind() == reflect.Float32 || rv.Kind() == reflect.Float64 {
+			return strconv.FormatFloat(rv.Float(), 'f', -1, rv.Type().Bits()), true
+		}
 	}
 
 	return fmt.Sprintf("%+v", v), true
