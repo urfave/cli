@@ -57,9 +57,22 @@ func TestTracing(t *testing.T) {
 
 	tracef("foothing")
 
+	_, err = (&IntArg{Name: "count"}).Parse([]string{"42"})
+	require.NoError(t, err)
+	_, err = (&StringArgs{Name: "files", Max: -1}).Parse([]string{"a", "b"})
+	require.NoError(t, err)
+
 	cmd := buildMinimalTestCommand()
 	cmd.Version = "1.0.0"
 	assert.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--version"}))
+
+	cmd = buildMinimalTestCommand()
+	cmd.EnableShellCompletion = true
+	cmd.Flags = []Flag{&FloatSliceFlag{Name: "ratios", Value: []float64{0.5}}}
+	assert.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "help"}))
+	assert.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--rat", completionFlag}))
+	assert.Equal(t, []float64{0.5}, cmd.FloatSlice("ratios"))
+	assert.Nil(t, cmd.FloatSlice("missing"))
 
 	assert.NoError(t, file.Close())
 
@@ -71,5 +84,14 @@ func TestTracing(t *testing.T) {
 	assert.Contains(t, string(b), "foothing")
 	assert.NotContains(t, string(b), "something")
 	assert.Contains(t, string(b), "shortOptionHandling=false")
-	assert.NotContains(t, string(b), "shortOptionHandling=%!")
+	assert.NotContains(t, string(b), "%!")
+	assert.Contains(t, string(b), `calling arg "count" parse with args ["42"]`)
+	assert.Contains(t, string(b), `set arg "count" to 42`)
+	assert.Contains(t, string(b), `calling arg "files" parse with args ["a" "b"]`)
+	assert.Contains(t, string(b), `attempting arg "files" parse`)
+	assert.Contains(t, string(b), `set arg "files" to b`)
+	assert.Contains(t, string(b), `doing help for cmd "help"`)
+	assert.Contains(t, string(b), `printing flag suggestion for flag[--rat] on command "app"`)
+	assert.Contains(t, string(b), `float64 slice available for flag name "ratios" with value=[0.5] (cmd="app")`)
+	assert.Contains(t, string(b), `float64 slice NOT available for flag name "missing" (cmd="app")`)
 }

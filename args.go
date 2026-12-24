@@ -134,7 +134,7 @@ func (a *ArgumentBase[T, C, VC]) Usage() string {
 // Parse parses this argument's value from s, returning the unconsumed
 // arguments and any error encountered.
 func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
-	tracef("calling arg%[1] parse with args %[2]", a.Name, s)
+	tracef("calling arg %[1]q parse with args %[2]q", a.Name, s)
 
 	if a.Required && len(s) == 0 {
 		return s, &errRequiredArguments{missingArguments: []string{a.Name}}
@@ -144,13 +144,13 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	var t T
 	value := vc.Create(a.Value, &t, a.Config)
 
-	tracef("attempting arg%[1] parse", &a.Name)
+	tracef("attempting arg %[1]q parse", a.Name)
 	if len(s) > 0 {
 		if err := value.Set(s[0]); err != nil {
 			return s, fmt.Errorf("invalid value %q for argument %s: %v", s[0], a.Name, err)
 		}
 		t = value.Get().(T)
-		tracef("set arg%[1] one value", a.Name, t)
+		tracef("set arg %[1]q to %[2]v", a.Name, t)
 	}
 
 	a.value = &t
@@ -222,7 +222,7 @@ func (a *ArgumentsBase[T, C, VC]) Usage() string {
 // Parse parses this argument's values from s, enforcing Min/Max
 // occurrences, and returns the unconsumed arguments and any error.
 func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
-	tracef("calling arg%[1] parse with args %[2]", &a.Name, s)
+	tracef("calling arg %[1]q parse with args %[2]q", a.Name, s)
 	if a.Max == 0 {
 		return s, fmt.Errorf("args %s has max 0, not parsing argument", a.Name)
 	}
@@ -236,12 +236,12 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	value := vc.Create(a.Value, &t, a.Config)
 	values := []T{}
 
-	tracef("attempting arg%[1] parse", &a.Name)
+	tracef("attempting arg %[1]q parse", a.Name)
 	for _, arg := range s {
 		if err := value.Set(arg); err != nil {
 			return s, fmt.Errorf("invalid value %q for argument %s: %v", arg, a.Name, err)
 		}
-		tracef("set arg%[1] one value", &a.Name, value.Get().(T))
+		tracef("set arg %[1]q to %[2]v", a.Name, value.Get())
 		values = append(values, value.Get().(T))
 		count++
 		if count >= a.Max && a.Max > -1 {

@@ -84,7 +84,7 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 	firstArg := args.First()
 	helpFromFlag := ctx.Value(helpFlagKey{}) != nil
 
-	tracef("doing help for cmd %[1]q with args %[2]q", cmd, args)
+	tracef("doing help for cmd %[1]q with args %[2]q", cmd.Name, args)
 
 	// helpCommandAction is triggered in several ways:
 	//
@@ -357,7 +357,7 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	}
 
 	if strings.HasPrefix(lastArg, "-") {
-		tracef("printing flag suggestion for flag[%v] on command %[1]q", lastArg, cmd.Name)
+		tracef("printing flag suggestion for flag[%v] on command %[2]q", lastArg, cmd.Name)
 		flags := cmd.allFlags()
 		if !cmd.SkipFlagParsing {
 			for _, fl := range cmd.VisiblePersistentFlags() {
