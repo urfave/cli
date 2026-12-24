@@ -171,17 +171,14 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	// Parsing and dispatch may both need the match for the first positional
 	// argument. A custom matcher should see that argument only once.
 	var matchedCommand *Command
+	var matchErr error
 	var resolved bool
-	resolveFirstCommand := func(name string) *Command {
+	resolveFirstCommand := func(name string) (*Command, error) {
 		if !resolved {
-			if cmd.SuggestCommandFunc != nil && name != "--" {
-				name = cmd.SuggestCommandFunc(cmd.Commands, name)
-				tracef("suggested command name=%[1]q (cmd=%[2]q)", name, cmd.Name)
-			}
-			matchedCommand = cmd.Command(name)
+			matchedCommand, matchErr = cmd.findCommand(name)
 			resolved = true
 		}
-		return matchedCommand
+		return matchedCommand, matchErr
 	}
 
 	if cmd.SkipFlagParsing {
@@ -311,7 +308,10 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 		tracef("using first positional argument as sub-command name=%[1]q (cmd=%[2]q)", name, cmd.Name)
 
-		subCmd = resolveFirstCommand(name)
+		subCmd, err = resolveFirstCommand(name)
+		if err != nil {
+			return ctx, cmd.handleExitCoder(ctx, err)
+		}
 		if subCmd == nil {
 			hasDefault := cmd.DefaultCommand != ""
 
