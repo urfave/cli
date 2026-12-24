@@ -3,8 +3,10 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,6 +94,29 @@ func TestTextFlagInvalidValue(t *testing.T) {
 
 	err := cmd.Run(buildTestContext(t), []string{"", "--level", "NOPE"})
 	require.Error(t, err)
+}
+
+func TestTextFlagInvalidValueKeepsPrevious(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want time.Time
+	}{
+		{"default", []string{"foo", "--since=bad"}, time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)},
+		{"earlier value", []string{"foo", "--since=2025-01-01T00:00:00Z", "--since=bad"}, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// time.Time's UnmarshalText writes the zero time before it
+			// returns an error.
+			since := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+			cmd := &Command{
+				Flags:  []Flag{&TextFlag{Name: "since", Value: &since}},
+				Writer: io.Discard,
+			}
+			require.Error(t, cmd.Run(buildTestContext(t), tc.args))
+			assert.Equal(t, tc.want, since)
+		})
+	}
 }
 
 func TestTextFlagValueFromCommand(t *testing.T) {

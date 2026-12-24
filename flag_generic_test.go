@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -339,6 +342,61 @@ func TestGenericFlagDestinationError(t *testing.T) {
 	require.NoError(t, fl.PreParse())
 	require.ErrorIs(t, fl.Set("value", "invalid"), failure)
 	require.Same(t, value, destination)
+}
+
+func TestGenericFlagInvalidValueKeepsPrevious(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  string
+		args []string
+		want int
+	}{
+		{"default", "", []string{"foo", "--workers=bad"}, 5},
+		{"earlier value", "", []string{"foo", "--workers=7", "--workers=bad"}, 7},
+		{"invalid source", "bad", []string{"foo"}, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WORKERS", tc.env)
+			// flag.Int's Value writes 0 before it returns an error.
+			fs := flag.NewFlagSet("foo", flag.ContinueOnError)
+			workers := fs.Int("workers", 5, "")
+			cmd := &Command{
+				Flags: []Flag{&GenericFlag{
+					Name:    "workers",
+					Value:   fs.Lookup("workers").Value.(Value),
+					Sources: EnvVars("WORKERS"),
+				}},
+				Writer: io.Discard,
+			}
+			require.Error(t, cmd.Run(buildTestContext(t), tc.args))
+			assert.Equal(t, tc.want, *workers)
+		})
+	}
+}
+
+type genericListValue []string
+
+func (l *genericListValue) String() string { return strings.Join(*l, ",") }
+
+func (l *genericListValue) Set(s string) error {
+	if s == "bad" {
+		return errors.New("invalid element")
+	}
+	*l = append(*l, s)
+	return nil
+}
+
+func (l *genericListValue) Get() any { return []string(*l) }
+
+func TestGenericFlagInvalidValueNotAppended(t *testing.T) {
+	// The list is unchanged, so restoring it would add its elements again.
+	list := &genericListValue{}
+	cmd := &Command{
+		Flags:  []Flag{&GenericFlag{Name: "tag", Value: list}},
+		Writer: io.Discard,
+	}
+	require.Error(t, cmd.Run(buildTestContext(t), []string{"foo", "--tag=a", "--tag=bad"}))
+	assert.Equal(t, []string{"a"}, list.Get())
 }
 
 type genericBoolValue struct{ genericPayloadValue }

@@ -28,10 +28,17 @@ func (f genericValue) ToString(b Value) string {
 // Below functions are to satisfy the flag.Value interface
 
 func (f *genericValue) Set(s string) error {
-	if f.val != nil {
-		return f.val.Set(s)
+	if f.val == nil {
+		return nil
 	}
-	return nil
+	orig := f.val.String()
+	err := f.val.Set(s)
+	// flag.Int's Value and others can write a value even on error. An
+	// unchanged one is left alone, because Set may append to a list.
+	if err != nil && f.val.String() != orig {
+		_ = f.val.Set(orig)
+	}
+	return err
 }
 
 func (f *genericValue) Get() any {

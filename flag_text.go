@@ -58,7 +58,13 @@ func (t *textValue) Set(val string) error {
 	if t.trimSpace {
 		val = strings.TrimSpace(val)
 	}
-	return t.destination.UnmarshalText([]byte(val))
+	orig := t.String()
+	err := t.destination.UnmarshalText([]byte(val))
+	// time.Time and other types can write a value even on error.
+	if err != nil && t.String() != orig {
+		_ = t.destination.UnmarshalText([]byte(orig))
+	}
+	return err
 }
 
 func (t *textValue) Get() any { return t.destination }
