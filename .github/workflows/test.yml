@@ -22,7 +22,8 @@ concurrency:
 # Merging into main requires three of these checks, by name:
 # "ubuntu-24.04 @ Go stable", "macos-15 @ Go stable" and
 # "windows-2025 @ Go stable". Without them, no pull request can be merged, so
-# change a name here only together with the repository ruleset.
+# change a name here only together with the repository ruleset. That ruleset also
+# covers v1-maint and v2-maint, so change the names in their workflows as well.
 jobs:
   # Runs the tests, plus the checks that are needed only once.
   ubuntu-stable:
