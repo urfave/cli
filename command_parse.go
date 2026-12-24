@@ -155,9 +155,15 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 		} else if firstRune, _ := utf8.DecodeRuneInString(firstArg[1:]); !unicode.IsLetter(firstRune) &&
 			!cmd.startsWithAppliedFlag(firstArg[1:], firstRune, shortOptionHandling) {
 			// this is not a flag, e.g. a negative number
-			tracef("parseFlags not a unicode letter. Stop parsing")
-			posArgs = append(posArgs, rargs...)
-			return &stringSliceArgs{posArgs}, nil
+			tracef("parseFlags not a unicode letter, so not a flag (cmd=%[1]q) %[2]q", cmd.Name, firstArg)
+			// It can be a flag of the default command, or the name of a
+			// command: they parse the rest.
+			if cmd.DefaultCommand != "" || (len(posArgs) == 0 && cmd.Command(rargs[0]) != nil) {
+				posArgs = append(posArgs, rargs...)
+				return &stringSliceArgs{posArgs}, nil
+			}
+			posArgs = append(posArgs, rargs[0])
+			continue
 		}
 
 		tracef("parseFlags (shortOptionHandling=%[1]v)", shortOptionHandling)

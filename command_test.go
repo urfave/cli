@@ -1675,6 +1675,19 @@ func TestCommand_DigitFlag(t *testing.T) {
 		{
 			name:         "undefined digit flag is still a positional argument",
 			args:         []string{"app", "-5", "-4"},
+			expectedFour: true,
+			expectedArgs: []string{"-5"},
+		},
+		{
+			name:          "flags after negative numbers",
+			args:          []string{"app", "-5", "3", "--level", "high", "-1.5", "-6"},
+			expectedSix:   true,
+			expectedLevel: "high",
+			expectedArgs:  []string{"-5", "3", "-1.5"},
+		},
+		{
+			name:         "a negative number after --",
+			args:         []string{"app", "-5", "--", "-4"},
 			expectedArgs: []string{"-5", "-4"},
 		},
 	}
@@ -1705,6 +1718,59 @@ func TestCommand_DigitFlag(t *testing.T) {
 			assert.Equal(t, test.expectedFour, four)
 			assert.Equal(t, test.expectedSix, six)
 			assert.Equal(t, test.expectedLevel, level)
+			assert.Equal(t, test.expectedArgs, args)
+		})
+	}
+}
+
+func TestCommand_NegativeNumberArg_Subcommand(t *testing.T) {
+	tests := []struct {
+		name           string
+		defaultCommand string
+		args           []string
+		expectedArgs   []string
+	}{
+		{
+			name:           "argument of the default command",
+			defaultCommand: "sub",
+			args:           []string{"app", "-7", "--level", "high"},
+			expectedArgs:   []string{"-7"},
+		},
+		{
+			name:           "flag of the default command",
+			defaultCommand: "sub",
+			args:           []string{"app", "-5", "3", "--level", "high"},
+			expectedArgs:   []string{"3"},
+		},
+		{
+			name:         "name of a command",
+			args:         []string{"app", "-1", "--level", "high", "operand"},
+			expectedArgs: []string{"operand"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var level string
+			var args []string
+			cmd := &Command{
+				Name:           "app",
+				DefaultCommand: test.defaultCommand,
+				Flags:          []Flag{&StringFlag{Name: "level", Local: true}},
+				Commands: []*Command{{
+					Name:    "sub",
+					Aliases: []string{"-1"},
+					Flags:   []Flag{&BoolFlag{Name: "5"}, &StringFlag{Name: "level"}},
+					Action: func(_ context.Context, cmd *Command) error {
+						level = cmd.String("level")
+						args = cmd.Args().Slice()
+						return nil
+					},
+				}},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), test.args))
+			assert.Equal(t, "high", level)
 			assert.Equal(t, test.expectedArgs, args)
 		})
 	}
