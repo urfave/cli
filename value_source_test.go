@@ -333,6 +333,29 @@ func TestMapValueSource(t *testing.T) {
 	}
 }
 
+func TestMapSourceLookupTypedSections(t *testing.T) {
+	type key string
+	source := NewMapSource("config", map[any]any{
+		"server": map[string]int{"port": 8080},
+		"client": map[any]int{"port": 9090},
+		"labels": map[key]string{"name": "api"},
+		"codes":  map[int]string{1: "one"},
+	})
+	port, ok := source.Lookup("server.port")
+	require.True(t, ok)
+	assert.Equal(t, 8080, port)
+	port, ok = source.Lookup("client.port")
+	require.True(t, ok)
+	assert.Equal(t, 9090, port)
+	name, ok := NewMapValueSource("labels.name", source).Lookup()
+	require.True(t, ok)
+	assert.Equal(t, "api", name)
+	for _, path := range []string{"server.missing", "server.port.extra", "codes.1"} {
+		_, ok := source.Lookup(path)
+		assert.False(t, ok, path)
+	}
+}
+
 func TestMapSourceLookupNilValue(t *testing.T) {
 	source := NewMapSource("config", map[any]any{
 		"server": map[string]any{"host": nil},
