@@ -1,5 +1,7 @@
 package cli
 
+import "strings"
+
 const suggestDidYouMeanTemplate = "Did you mean %q?"
 
 var (
@@ -157,4 +159,21 @@ func suggestCommand(commands []*Command, provided string) (suggestion string) {
 	}
 
 	return suggestion
+}
+
+// matchCommandPrefix is the default SuggestCommandFunc for PrefixMatchCommands.
+// It returns the shortest command name or alias that starts with provided, so
+// an exact name wins over a longer one, or "" if there is none.
+func matchCommandPrefix(commands []*Command, provided string) (match string) {
+	if provided == "" {
+		return ""
+	}
+	for _, command := range commands {
+		for _, name := range command.Names() {
+			if strings.HasPrefix(name, provided) && (match == "" || len(name) < len(match)) {
+				match = name
+			}
+		}
+	}
+	return match
 }

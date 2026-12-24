@@ -5988,7 +5988,7 @@ func TestShorthandCommand(t *testing.T) {
 
 	err = cmd.Run(buildTestContext(t), []string{"foo", "cthe"})
 	assert.NoError(t, err)
-	assert.True(t, cmd1 == 1 && cmd2 == 0, "Expected command1 to be triggered once")
+	assert.True(t, cmd1 == 0 && cmd2 == 1, "Expected command2 to match the literal prefix")
 
 	cmd1 = 0
 	cmd2 = 0
@@ -6001,8 +6001,8 @@ func TestShorthandCommand(t *testing.T) {
 	cmd2 = 0
 
 	err = cmd.Run(buildTestContext(t), []string{"foo", "cthet"})
-	assert.NoError(t, err)
-	assert.True(t, cmd1 == 0 && cmd2 == 1, "Expected command1 to be triggered once")
+	assert.Error(t, err)
+	assert.True(t, cmd1 == 0 && cmd2 == 0, "A non-prefix must not trigger either command")
 }
 
 func TestPrefixMatchCommandParsesChildFlags(t *testing.T) {
