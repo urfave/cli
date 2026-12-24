@@ -58,6 +58,7 @@ jobs:
   # Runs the tests on every other platform and Go version.
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
         go: [stable, oldstable]
