@@ -93,11 +93,19 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	stringer   FlagStringFunc // optional per-flag override of FlagStringer
 
 	multiValueConfig *multiValueParsingConfig // last parsing config passed to value
+
+	// text of the default Value of an interface type, as of a TextFlag or
+	// GenericFlag, which parsing changes in place
+	savedDefault    string
+	hasSavedDefault bool
 }
 
 // GetValue returns the flags value as string representation and an empty
 // string if the flag takes no value at all.
 func (f *FlagBase[T, C, V]) GetValue() string {
+	if f.hasSavedDefault {
+		return f.savedDefault
+	}
 	var v V
 	// Format through a value created with the flag's Config, so that e.g.
 	// IntegerConfig.Base is honored, and given its parsing config, so that a
@@ -250,6 +258,7 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 	f.count = 0
 	f.hasBeenSet = false
 	f.fromSource = false
+	f.hasSavedDefault = false
 
 	// Validate the given default or values set from external sources as well
 	if f.Validator != nil && f.ValidateDefaults {
@@ -276,6 +285,13 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 			return err
 		}
 		f.applied = true
+	}
+
+	// save the text of the default before the first value changes it; on
+	// later calls GetValue returns the saved text
+	if reflect.TypeFor[T]().Kind() == reflect.Interface {
+		f.savedDefault = f.GetValue()
+		f.hasSavedDefault = true
 	}
 
 	// A successful override replaces the source value, even for OnlyOnce
