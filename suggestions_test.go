@@ -11,6 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestSuggestFlagUnrelatedRunes(t *testing.T) {
+	flags := []Flag{&BoolFlag{Name: "é"}}
+	assert.Empty(t, suggestFlag(flags, "ê", true))
+	assert.Equal(t, "-é", suggestFlag(flags, "é", true))
+}
+
 func TestJaroWinkler(t *testing.T) {
 	// Given
 	for _, testCase := range []struct {
@@ -29,6 +35,8 @@ func TestJaroWinkler(t *testing.T) {
 		{"aa", "ba", 0.6666666666666666},
 		{"ba", "aa", 0.6666666666666666},
 		{"ab", "aa", 0.6666666666666666},
+		{"é", "ê", 0},
+		{"éabc", "êabc", 0.8333333333333334},
 	} {
 		// When
 		res := jaroWinkler(testCase.a, testCase.b)
