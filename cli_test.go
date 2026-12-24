@@ -91,7 +91,9 @@ func TestTracing(t *testing.T) {
 	assert.Contains(t, string(b), `attempting arg "files" parse`)
 	assert.Contains(t, string(b), `set arg "files" to b`)
 	assert.Contains(t, string(b), `doing help for cmd "help"`)
-	assert.Contains(t, string(b), `printing flag suggestion for flag[--rat] on command "app"`)
+	if completionSupported {
+		assert.Contains(t, string(b), `printing flag suggestion for flag[--rat] on command "app"`)
+	}
 	assert.Contains(t, string(b), `float64 slice available for flag name "ratios" with value=[0.5] (cmd="app")`)
 	assert.Contains(t, string(b), `float64 slice NOT available for flag name "missing" (cmd="app")`)
 }

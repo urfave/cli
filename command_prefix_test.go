@@ -215,6 +215,9 @@ func TestPrefixMatchCommandsSelectsCommand(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			if !completionSupported && test.cmd.ConfigureShellCompletionCommand != nil {
+				t.Skip("needs the completion command")
+			}
 			ran = ""
 			cmd := test.cmd
 			cmd.Name, cmd.PrefixMatchCommands = "app", true
