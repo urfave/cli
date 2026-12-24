@@ -91,8 +91,7 @@ you need help with the migration to `v2`.
 
 ### Supported platforms
 
-cli is tested against multiple versions of Go on Linux, and against the latest
-released version of Go on OS X and Windows. This project uses GitHub Actions
-for builds. To see our currently supported go versions and platforms, look at
-the [github workflow
+cli is tested against the two latest major versions of Go on Linux, macOS and
+Windows. This project uses GitHub Actions for builds. To see our currently
+supported go versions and platforms, look at the [github workflow
 configuration](https://github.com/urfave/cli/blob/main/.github/workflows/test.yml).
