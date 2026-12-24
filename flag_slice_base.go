@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -132,7 +133,8 @@ func (i *SliceBase[T, C, VC]) String() string {
 		toString = cv.ToString
 	}
 	for _, s := range *i.slice {
-		defaultVals = append(defaultVals, toString(s))
+		// keep an empty element visible in the list
+		defaultVals = append(defaultVals, cmp.Or(toString(s), `""`))
 	}
 	return strings.Join(defaultVals, ", ")
 }

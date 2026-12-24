@@ -951,6 +951,17 @@ var stringSliceFlagTests = []struct {
 	{"dee", []string{"d"}, []string{"Inka", "Dinka", "dooo"}, "--dee string, -d string [ --dee string, -d string ]\t(default: \"Inka\", \"Dinka\", \"dooo\")"},
 }
 
+func TestEmptyStringSliceDefaults(t *testing.T) {
+	list := &StringSliceFlag{Name: "tags", Value: []string{""}}
+	assert.Contains(t, list.String(), `(default: "")`)
+	list.Value = []string{"a", "", "b"}
+	assert.Equal(t, `"a", "", "b"`, list.GetValue())
+	custom := NewSliceBase[any, NoConfig, interfaceElementCreator]("a", "", "b")
+	assert.Equal(t, `a, "", b`, custom.String())
+	assert.Empty(t, (&StringSliceFlag{Name: "tags"}).GetValue())
+	assert.Empty(t, (&StringFlag{Name: "tag"}).GetValue())
+}
+
 func TestStringSliceFlagHelpOutput(t *testing.T) {
 	for _, test := range stringSliceFlagTests {
 		f := &StringSliceFlag{Name: test.name, Aliases: test.aliases, Value: test.value}
