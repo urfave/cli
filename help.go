@@ -23,17 +23,18 @@ type HelpPrinterFunc func(w io.Writer, templ string, data any)
 type HelpPrinterCustomFunc func(w io.Writer, templ string, data any, customFunc map[string]any)
 
 // HelpPrinter is a function that writes the help output. If not set explicitly,
-// this calls HelpPrinterCustom using only the default template functions.
+// this calls HelpPrinterCustom with the default template functions, and with
+// ExtraInfo if the Command sets it.
 //
 // If custom logic for printing help is required, this function can be
-// overridden. If the ExtraInfo field is defined on a Command, this function
-// should not be modified, as HelpPrinterCustom will be used directly in order
-// to capture the extra information.
+// overridden. If the ExtraInfo field is defined on the root Command, this
+// function should not be modified, as HelpPrinterCustom will be used directly
+// in order to capture the extra information.
 var HelpPrinter HelpPrinterFunc = DefaultPrintHelp
 
 // HelpPrinterCustom is a function that writes the help output. It is used as
 // the default implementation of HelpPrinter, and may be called directly if
-// the ExtraInfo field is set on a Command.
+// the ExtraInfo field is set on the root Command.
 //
 // In the default implementation, if the customFuncs argument contains a
 // "wrapAt" key, which is a function which takes no arguments and returns
@@ -506,7 +507,11 @@ func handleTemplateError(err error) {
 
 // DefaultPrintHelp is the default implementation of HelpPrinter.
 func DefaultPrintHelp(out io.Writer, templ string, data any) {
-	HelpPrinterCustom(out, templ, data, nil)
+	var customFuncs map[string]any
+	if cmd, ok := data.(*Command); ok && cmd.ExtraInfo != nil {
+		customFuncs = map[string]any{"ExtraInfo": cmd.ExtraInfo}
+	}
+	HelpPrinterCustom(out, templ, data, customFuncs)
 }
 
 func checkVersion(cmd *Command) bool {

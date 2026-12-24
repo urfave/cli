@@ -778,6 +778,78 @@ func TestShowSubcommandHelp_CustomHelpTemplate(t *testing.T) {
 	}
 }
 
+func TestShowCommandHelp_CustomHelpTemplateExtraInfo(t *testing.T) {
+	skipIfNoTemplates(t)
+
+	extraInfo := func() map[string]string {
+		return map[string]string{"PLATFORM": "plan9"}
+	}
+	template := "{{range $key, $value := ExtraInfo}}{{$key}}: {{$value}}{{end}}\n"
+
+	for name, sub := range map[string]*Command{
+		"command": {
+			Name:               "my-command",
+			ExtraInfo:          extraInfo,
+			CustomHelpTemplate: template,
+		},
+		"command with subcommands": {
+			Name:               "my-command",
+			ExtraInfo:          extraInfo,
+			CustomHelpTemplate: template,
+			Commands:           []*Command{{Name: "my-subcommand"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			cmd := &Command{
+				Name:     "my-app",
+				Writer:   out,
+				Commands: []*Command{sub},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"my-app", "my-command", "--help"}))
+			assert.Equal(t, "PLATFORM: plan9\n", out.String())
+		})
+	}
+}
+
+// A replaced HelpPrinter must still print the help of a subcommand that sets
+// ExtraInfo.
+func TestShowCommandHelp_HelpPrinterExtraInfo(t *testing.T) {
+	defer func(old HelpPrinterFunc) {
+		HelpPrinter = old
+	}(HelpPrinter)
+	HelpPrinter = func(w io.Writer, _ string, data any) {
+		cmd := data.(*Command)
+		fmt.Fprintf(w, "%s: %s", cmd.Name, cmd.ExtraInfo()["PLATFORM"])
+	}
+
+	for name, commands := range map[string][]*Command{
+		"command":                  nil,
+		"command with subcommands": {{Name: "my-subcommand"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			cmd := &Command{
+				Name:   "my-app",
+				Writer: out,
+				Commands: []*Command{
+					{
+						Name: "my-command",
+						ExtraInfo: func() map[string]string {
+							return map[string]string{"PLATFORM": "plan9"}
+						},
+						Commands: commands,
+					},
+				},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"my-app", "my-command", "--help"}))
+			assert.Equal(t, "my-command: plan9", out.String())
+		})
+	}
+}
+
 func TestShowCommandHelp_CommandAliases(t *testing.T) {
 	out := &bytes.Buffer{}
 
