@@ -515,6 +515,12 @@ func (cmd *Command) hasPersistentFlagNameOnAncestor(name string) bool {
 }
 
 func (cmd *Command) lookupFlag(name string) Flag {
+	// The parser gives cmd the persistent flags of its ancestors, even past
+	// an intermediate command with a local flag of the same name.
+	if f := cmd.inheritedFlag(name); f != nil {
+		return f
+	}
+
 	for _, pCmd := range cmd.Lineage() {
 		if f := pCmd.lFlag(name); f != nil {
 			return f
@@ -523,6 +529,24 @@ func (cmd *Command) lookupFlag(name string) Flag {
 
 	tracef("flag NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 	cmd.onInvalidFlag(context.TODO(), name)
+	return nil
+}
+
+// inheritedFlag returns the persistent flag of the nearest ancestor that cmd
+// accepts by name. As in initAppliedFlags, a flag of which cmd has any name
+// is not accepted.
+func (cmd *Command) inheritedFlag(name string) Flag {
+	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
+		for _, f := range pCmd.allFlags() {
+			pfl, ok := f.(LocalFlag)
+			if !ok || pfl.IsLocal() || !slices.Contains(f.Names(), name) {
+				continue
+			}
+			if !slices.ContainsFunc(f.Names(), func(n string) bool { return cmd.lFlag(n) != nil }) {
+				return f
+			}
+		}
+	}
 	return nil
 }
 

@@ -9714,3 +9714,65 @@ func TestCommand_CommandNameAfterPositionalArg(t *testing.T) {
 		})
 	}
 }
+
+func TestPersistentFlagReadPastLocalFlagOfSameName(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		want  string
+		isSet bool
+	}{
+		{name: "not set", args: []string{"app", "remote", "add"}, want: "text"},
+		{name: "set", args: []string{"app", "remote", "add", "--output", "json"}, want: "json", isSet: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			var isSet bool
+			add := &Command{
+				Name: "add",
+				Action: func(_ context.Context, cmd *Command) error {
+					got, isSet = cmd.String("output"), cmd.IsSet("output")
+					return nil
+				},
+			}
+			cmd := &Command{
+				Name:  "app",
+				Flags: []Flag{&StringFlag{Name: "output", Value: "text"}},
+				Commands: []*Command{{
+					Name:     "remote",
+					Flags:    []Flag{&StringFlag{Name: "output", Value: "remote", Local: true}},
+					Commands: []*Command{add},
+				}},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), tc.args))
+			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.isSet, isSet)
+			require.Len(t, add.VisiblePersistentFlags(), 1)
+		})
+	}
+
+	t.Run("an alias taken by the command keeps the persistent flag out", func(t *testing.T) {
+		var got string
+		cmd := &Command{
+			Name:  "app",
+			Flags: []Flag{&StringFlag{Name: "output", Aliases: []string{"o"}, Value: "text"}},
+			Commands: []*Command{{
+				Name:  "remote",
+				Flags: []Flag{&StringFlag{Name: "output", Value: "remote", Local: true}},
+				Commands: []*Command{{
+					Name:  "add",
+					Flags: []Flag{&StringFlag{Name: "o"}},
+					Action: func(_ context.Context, cmd *Command) error {
+						got = cmd.String("output")
+						return nil
+					},
+				}},
+			}},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "remote", "add"}))
+		require.Equal(t, "remote", got)
+	})
+}
