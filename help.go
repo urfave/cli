@@ -228,6 +228,13 @@ func completionUsage(usage string) string {
 	return usage
 }
 
+// flagCompletionUsage returns the usage of flag for shell completion. As in
+// the help output, the backquotes around a placeholder are left out.
+func flagCompletionUsage(flag DocGenerationFlag) string {
+	_, usage := unquoteUsage(flag.GetUsage())
+	return completionUsage(usage)
+}
+
 func cliArgContains(flagName string, args []string) bool {
 	for name := range strings.SplitSeq(flagName, ",") {
 		name = strings.TrimSpace(name)
@@ -259,7 +266,7 @@ func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 
 		usage := ""
 		if docFlag, ok := flag.(DocGenerationFlag); ok {
-			usage = completionUsage(docFlag.GetUsage())
+			usage = flagCompletionUsage(docFlag)
 		}
 
 		for _, name := range completionNames(flag, lastArg) {

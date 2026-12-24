@@ -961,6 +961,28 @@ func TestCompletionMultilineUsage(t *testing.T) {
 	}
 }
 
+func TestCompletionFlagUsagePlaceholder(t *testing.T) {
+	out := &bytes.Buffer{}
+	cmd := &Command{
+		EnableShellCompletion: true,
+		HideHelp:              true,
+		Writer:                out,
+		Flags: []Flag{
+			&StringFlag{Name: "config", Usage: "load configuration from `FILE`"},
+			&StringFlag{Name: "level", Usage: "set the `log\nlevel`"},
+			&BoolFlag{Name: "quiet", Usage: "same as `--level=error`"},
+			&BoolFlag{Name: "tick", Usage: "print a ` every second"},
+		},
+	}
+
+	r := require.New(t)
+	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "--", completionFlag}))
+	r.Equal("--config:load configuration from FILE\n"+
+		"--level:set the log\n"+
+		"--quiet:same as --level=error\n"+
+		"--tick:print a ` every second\n", out.String())
+}
+
 func TestCompletionRunsBeforeChain(t *testing.T) {
 	type contextKey struct{}
 

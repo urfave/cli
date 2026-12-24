@@ -157,7 +157,7 @@ func prepareFishFlags(binary string, owner *Command) []string {
 				completion.WriteString(" -r")
 			}
 
-			if usage := completionUsage(flag.GetUsage()); usage != "" {
+			if usage := flagCompletionUsage(flag); usage != "" {
 				fmt.Fprintf(completion,
 					" -d '%s'",
 					escapeSingleQuotes(usage))

@@ -224,3 +224,17 @@ func TestFishCompletionUsesFirstLineOfUsage(t *testing.T) {
 	assert.NotContains(t, res, "stdout")
 	assert.NotContains(t, res, "remove build output")
 }
+
+func TestFishCompletionFlagUsagePlaceholder(t *testing.T) {
+	cmd := &Command{
+		Name: "greet",
+		Flags: []Flag{
+			&StringFlag{Name: "config", Usage: "load configuration from `FILE`"},
+		},
+	}
+
+	res, err := cmd.ToFishCompletion()
+	require.NoError(t, err)
+
+	assert.Contains(t, res, "-l config -r -d 'load configuration from FILE'\n")
+}
