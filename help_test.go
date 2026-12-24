@@ -1740,6 +1740,20 @@ func TestDefaultCompleteWithFlags(t *testing.T) {
 			expected: "--no-color\n--no-dry-run\n",
 		},
 		{
+			name: "flag-suggestion-inverse-of-short-only-bool",
+			cmd: &Command{
+				Flags: []Flag{
+					&BoolWithInverseFlag{Name: "v"},
+					&BoolWithInverseFlag{Name: "x", InversePrefix: "skip-"},
+					&BoolFlag{Name: "q"},
+				},
+				parent: &Command{Name: "cmd"},
+			},
+			argv:     []string{"cmd", "--", completionFlag},
+			env:      map[string]string{"SHELL": "bash"},
+			expected: "--no-v\n--skip-x\n",
+		},
+		{
 			name: "flag-suggestion-bool-with-inverse-custom-prefix",
 			cmd: &Command{
 				Flags: []Flag{

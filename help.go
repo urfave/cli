@@ -278,9 +278,10 @@ func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 }
 
 // completionNames returns the names to suggest for flag: its first name, or
-// after "--" its first long name, since "--v" is not a flag, and for a
-// BoolWithInverseFlag also the inverse of that name. These are the long names
-// the fish completion offers too.
+// after "--" its first long name, since a short name is written "-v". For a
+// BoolWithInverseFlag it also returns the inverse of that name, or after "--"
+// only the inverse of its first name if it has no long name. The fish
+// completion offers these long names too.
 func completionNames(flag Flag, lastArg string) []string {
 	names := flag.Names()
 	bif, isInverse := flag.(*BoolWithInverseFlag)
@@ -298,6 +299,10 @@ func completionNames(flag Flag, lastArg string) []string {
 			}
 		}
 		if name == "" {
+			// A short flag like -v can still have a long inverse, --no-v.
+			if isInverse {
+				return []string{bif.inversePrefix() + bif.Name}
+			}
 			return nil
 		}
 	}
