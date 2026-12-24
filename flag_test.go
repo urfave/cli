@@ -816,6 +816,36 @@ func TestFlagFromEmptyFileSource(t *testing.T) {
 	require.ErrorContains(t, err, `Required flag "port" not set`)
 }
 
+// A file holding only a newline is empty too for a number: it is skipped, and a
+// number slice or a map has nothing to parse from it either.
+func TestMultiValueFlagFromBlankFileSource(t *testing.T) {
+	tests := []struct {
+		name     string
+		flag     func(src ValueSourceChain) Flag
+		expected any
+	}{
+		{"int", func(src ValueSourceChain) Flag { return &IntFlag{Name: "x", Value: 1, Sources: src} }, 1},
+		{"int slice", func(src ValueSourceChain) Flag { return &IntSliceFlag{Name: "x", Value: []int{1}, Sources: src} }, []int{1}},
+		{"uint slice", func(src ValueSourceChain) Flag { return &UintSliceFlag{Name: "x", Value: []uint{1}, Sources: src} }, []uint{1}},
+		{"float slice", func(src ValueSourceChain) Flag { return &FloatSliceFlag{Name: "x", Value: []float64{1}, Sources: src} }, []float64{1}},
+		{"string map", func(src ValueSourceChain) Flag {
+			return &StringMapFlag{Name: "x", Value: map[string]string{"a": "b"}, Sources: src}
+		}, map[string]string{"a": "b"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "value")
+			require.NoError(t, os.WriteFile(path, []byte("\n"), 0o600))
+
+			cmd := &Command{Flags: []Flag{test.flag(Files(path))}}
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"run"}))
+			assert.Equal(t, test.expected, cmd.Value("x"))
+			assert.False(t, cmd.IsSet("x"))
+		})
+	}
+}
+
 // A file usually ends in a newline. It can't be part of a bool, number,
 // duration or timestamp, so it is dropped for those, while a string keeps it
 // unless StringConfig.TrimSpace is set.
