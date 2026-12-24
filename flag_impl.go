@@ -128,15 +128,13 @@ func (f *FlagBase[T, C, V]) TypeName() string {
 	}
 	// convert the typename to generic type
 	convertToGenericType := func(name string) string {
-		prefixMap := map[string]string{
-			"float": "float",
-			"int":   "int",
-			"uint":  "uint",
-		}
-		for prefix, genericType := range prefixMap {
-			if strings.HasPrefix(name, prefix) {
-				return genericType
-			}
+		switch name {
+		case "float32", "float64":
+			return "float"
+		case "int8", "int16", "int32", "int64":
+			return "int"
+		case "uint8", "uint16", "uint32", "uint64", "uintptr":
+			return "uint"
 		}
 		return strings.ToLower(name)
 	}
