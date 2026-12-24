@@ -42,6 +42,10 @@ jobs:
 
       - run: make vet
       - run: make test GFLAGS='--tags urfave_cli_no_template'
+
+      - name: Keep the coverage, which the next test run overwrites
+        run: mv coverage.txt coverage-no-template.txt
+
       - run: make test
       - run: make check-binary-size
 
@@ -52,6 +56,7 @@ jobs:
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.txt,coverage-no-template.txt
 
   # Runs the tests on every other platform and Go version.
   test:
