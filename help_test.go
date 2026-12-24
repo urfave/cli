@@ -1193,6 +1193,69 @@ func TestShowRootCommandHelp_HiddenCommand(t *testing.T) {
 		"expected output to include \"frobbly\"")
 }
 
+func TestShowCommandHelp_HiddenCommand_SubcommandsHidden(t *testing.T) {
+	cmd := &Command{
+		Name: "app",
+		Commands: []*Command{
+			{
+				Name: "visible",
+				Action: func(context.Context, *Command) error {
+					return nil
+				},
+			},
+			{
+				Name:   "secret",
+				Hidden: true,
+				Commands: []*Command{
+					{
+						Name:  "subsecret",
+						Usage: "classified operation",
+						Action: func(context.Context, *Command) error {
+							return nil
+						},
+						Commands: []*Command{
+							{
+								Name:  "deepsecret",
+								Usage: "deep classified operation",
+								Action: func(context.Context, *Command) error {
+									return nil
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	t.Run("root help omits hidden command and its subcommands", func(t *testing.T) {
+		output := &bytes.Buffer{}
+		cmd.Writer = output
+
+		err := cmd.Run(buildTestContext(t), []string{"app", "--help"})
+		require.NoError(t, err)
+
+		out := output.String()
+		assert.Contains(t, out, "visible")
+		assert.NotContains(t, out, "secret")
+		assert.NotContains(t, out, "subsecret")
+		assert.NotContains(t, out, "deepsecret")
+	})
+
+	t.Run("subcommand help on hidden command omits its subcommands", func(t *testing.T) {
+		output := &bytes.Buffer{}
+		cmd.Writer = output
+
+		err := cmd.Run(buildTestContext(t), []string{"app", "secret", "--help"})
+		require.NoError(t, err)
+
+		out := output.String()
+		assert.NotContains(t, out, "COMMANDS:")
+		assert.NotContains(t, out, "subsecret")
+		assert.NotContains(t, out, "deepsecret")
+	})
+}
+
 func TestShowRootCommandHelp_HelpPrinter(t *testing.T) {
 	doublecho := func(text string) string {
 		return text + " " + text
@@ -2704,6 +2767,82 @@ func TestCommandHelpSuggestHiddenCommand(t *testing.T) {
 
 	err := ShowCommandHelp(t.Context(), cmd, "put")
 	assert.EqualError(t, err, `No help topic for 'put'. Did you mean "pull"?`)
+}
+
+func TestCommandHelpSuggestHiddenParentSubcommand(t *testing.T) {
+	newApp := func() *Command {
+		return &Command{
+			Name:   "app",
+			Writer: io.Discard,
+			Commands: []*Command{
+				{
+					Name:    "secret",
+					Hidden:  true,
+					Suggest: true,
+					Commands: []*Command{
+						{
+							Name:    "subsecret",
+							Suggest: true,
+							Commands: []*Command{
+								{
+									Name: "deepsecret",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("hidden command help does not suggest hidden child", func(t *testing.T) {
+		cmd := newApp()
+
+		err := cmd.Run(buildTestContext(t), []string{"app", "secret", "help", "subsecrt"})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "subsecret")
+		assert.EqualError(t, err, `No help topic for 'subsecrt'. Did you mean "help"?`)
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+	})
+
+	t.Run("hidden command help with HideHelpCommand returns no suggestion", func(t *testing.T) {
+		cmd := newApp()
+		secret := cmd.Commands[0]
+		secret.HideHelpCommand = true
+
+		cmd.setupDefaults([]string{"app"})
+		cmd.setupCommandGraph()
+
+		err := ShowCommandHelp(t.Context(), secret, "subsecrt")
+		assert.EqualError(t, err, "No help topic for 'subsecrt'")
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+	})
+
+	t.Run("grandchild of hidden command is not suggested", func(t *testing.T) {
+		cmd := newApp()
+
+		err := cmd.Run(buildTestContext(t), []string{"app", "secret", "subsecret", "help", "deepsecrt"})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "deepsecret")
+		assert.EqualError(t, err, `No help topic for 'deepsecrt'. Did you mean "help"?`)
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+	})
+
+	t.Run("hidden command help still suggests built-in help", func(t *testing.T) {
+		cmd := newApp()
+
+		err := cmd.Run(buildTestContext(t), []string{"app", "secret", "help", "hlep"})
+		assert.EqualError(t, err, `No help topic for 'hlep'. Did you mean "help"?`)
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+	})
 }
 
 func TestWrapLine(t *testing.T) {

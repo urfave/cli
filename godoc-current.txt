@@ -542,7 +542,8 @@ type Command struct {
 	OnUsageError OnUsageErrorFunc `json:"-"`
 	// Execute this function when an invalid flag is accessed from the context
 	InvalidFlagAccessHandler InvalidFlagAccessFunc `json:"-"`
-	// Boolean to hide this command from help or completion
+	// Boolean to hide this command (and its descendants once parent links are
+	// initialized) from help or completion
 	Hidden bool `json:"hidden"`
 	// Deprecation message for this command. If non-empty, a warning is
 	// printed to ErrWriter when the command is invoked. Setting it does not
@@ -705,6 +706,12 @@ func (cmd *Command) FullName() string
 
 func (cmd *Command) Generic(name string) Value
     Generic looks up the value of a local GenericFlag, returns nil if not found
+
+func (cmd *Command) HasHiddenParent() bool
+    HasHiddenParent returns true if any ancestor of this command has Hidden set
+    to true. It walks parent pointers and therefore requires initialized parent
+    links (set by Run, Walk, or internal command setup). On an uninitialized
+    command tree, it returns false.
 
 func (cmd *Command) HasName(name string) bool
     HasName returns true if Command.Name matches given name
@@ -938,11 +945,16 @@ func (cmd *Command) Value(name string) any
     Value returns the value of the flag corresponding to `name`
 
 func (cmd *Command) VisibleCategories() []CommandCategory
-    VisibleCategories returns a slice of categories and commands that are
-    Hidden=false
+    VisibleCategories returns a slice of categories containing visible commands.
+    It returns nil if cmd or any ancestor is hidden, and omits commands with a
+    hidden ancestor. Checking ancestors requires initialized parent links (set
+    by Run, Walk, or internal command setup).
 
 func (cmd *Command) VisibleCommands() []*Command
-    VisibleCommands returns a slice of the Commands with Hidden=false
+    VisibleCommands returns a slice of the direct subcommands that are visible.
+    It returns nil if cmd or any ancestor is hidden, and omits commands with a
+    hidden ancestor as well as the help command. Checking ancestors requires
+    initialized parent links (set by Run, Walk, or internal command setup).
 
 func (cmd *Command) VisibleFlagCategories() []VisibleFlagCategory
     VisibleFlagCategories returns a slice containing all the visible flag
@@ -959,6 +971,21 @@ func (cmd *Command) Walk(fn func(*Command) error) error
     Walk visits cmd and every descendant. If fn returns a non-nil error,
     the walk terminates and the error is returned to the caller.
 
+    Walk initializes nil parent links on visited subcommands so ancestor-based
+    helpers such as HasHiddenParent work before Run is called. Existing non-nil
+    parent links are left unchanged.
+
+    To skip subcommands of hidden commands in the walk, check both Hidden and
+    HasHiddenParent in the callback:
+
+        cmd.Walk(func(c *cli.Command) error {
+            if c.Hidden || c.HasHiddenParent() {
+                return nil
+            }
+            // process visible commands only
+            return nil
+        })
+
 type CommandCategories interface {
 	// AddCommand adds a command to a category, creating a new category if necessary.
 	AddCommand(category string, command *Command)
@@ -970,7 +997,10 @@ type CommandCategories interface {
 type CommandCategory interface {
 	// Name returns the category name string
 	Name() string
-	// VisibleCommands returns a slice of the Commands with Hidden=false
+	// VisibleCommands returns a slice of the Commands that are visible, omitting
+	// hidden commands and commands with a hidden ancestor. Checking ancestors
+	// requires initialized parent links (set by Run, Walk, or internal command
+	// setup).
 	VisibleCommands() []*Command
 }
     CommandCategory is a category containing commands.
