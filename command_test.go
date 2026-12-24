@@ -9724,6 +9724,8 @@ func TestPersistentFlagReadPastLocalFlagOfSameName(t *testing.T) {
 	}{
 		{name: "not set", args: []string{"app", "remote", "add"}, want: "text"},
 		{name: "set", args: []string{"app", "remote", "add", "--output", "json"}, want: "json", isSet: true},
+		{name: "set before the subcommands", args: []string{"app", "--output", "json", "remote", "add"}, want: "json", isSet: true},
+		{name: "local value of the command between is not read", args: []string{"app", "remote", "--output", "foo", "add"}, want: "text"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
