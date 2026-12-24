@@ -861,3 +861,56 @@ func TestSliceBaseRejectsAMalformedSerializedValue(t *testing.T) {
 	require.Error(t, v.Set(slPfx()+`["c"`))
 	assert.Equal(t, []string{"a", "b"}, dest)
 }
+
+func TestMapValueSourceScalarIntegerBaseEdgeCases(t *testing.T) {
+		ms := NewMapSource("config", map[any]any{
+			"unsigned":   uint(10),
+			"ten-float":  float64(10),
+			"neg-float":  float64(-1),
+			"frac-float": float64(10.5),
+			"huge-float": float64(2e19),
+			"digits":     "10",
+			"nothing":    nil,
+		})
+		source := func(key string) ValueSourceChain {
+			return NewValueSourceChain(NewMapValueSource(key, ms))
+		}
+
+		// A typed unsigned value takes the unsigned rendering path.
+		unsigned := &UintFlag{Name: "unsigned", Config: IntegerConfig{Base: 2}, Sources: source("unsigned")}
+		require.NoError(t, unsigned.PostParse())
+		assert.Equal(t, uint(10), unsigned.Get())
+
+		// A float64 value for an unsigned flag is rendered as unsigned.
+		floatUnsigned := &Uint8Flag{Name: "ten-float", Config: IntegerConfig{Base: 2}, Sources: source("ten-float")}
+		require.NoError(t, floatUnsigned.PostParse())
+		assert.Equal(t, uint8(10), floatUnsigned.Get())
+
+		// A negative float64 cannot stand for an unsigned value, and a
+		// fractional or out-of-range float64 cannot stand for a signed
+		// one; all keep the text path, which rejects them.
+		negUnsigned := &UintFlag{Name: "neg-float", Config: IntegerConfig{Base: 2}, Sources: source("neg-float")}
+		assert.Error(t, negUnsigned.PostParse())
+
+		frac := &IntFlag{Name: "frac-float", Config: IntegerConfig{Base: 2}, Sources: source("frac-float")}
+		assert.Error(t, frac.PostParse())
+
+		huge := &IntFlag{Name: "huge-float", Config: IntegerConfig{Base: 2}, Sources: source("huge-float")}
+		assert.Error(t, huge.PostParse())
+
+		// A string from a map source is text the user wrote, so it is
+		// still read in the configured base like an environment value.
+		digits := &IntFlag{Name: "digits", Config: IntegerConfig{Base: 2}, Sources: source("digits")}
+		require.NoError(t, digits.PostParse())
+		assert.Equal(t, 2, digits.Get())
+
+		// Missing and nil-valued keys report no raw value.
+		if rs, ok := NewMapValueSource("absent", ms).(rawValueSource); assert.True(t, ok) {
+			_, found := rs.lookupRaw()
+			assert.False(t, found)
+		}
+		if rs, ok := NewMapValueSource("nothing", ms).(rawValueSource); assert.True(t, ok) {
+			_, found := rs.lookupRaw()
+			assert.False(t, found)
+		}
+}
