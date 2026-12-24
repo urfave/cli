@@ -80,3 +80,26 @@ jobs:
       - run: make test GFLAGS='--tags urfave_cli_no_template'
       - run: make test
       - run: make check-binary-size
+
+  # Runs the examples in docs/v3.
+  test-docs:
+    name: test-docs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Set PATH
+        run: echo "${GITHUB_WORKSPACE}/.local/bin" >>"${GITHUB_PATH}"
+
+      - run: make ensure-gfmrun
+
+      - run: make gfmrun
+        env:
+          FLAGS: --walk docs/v3/
+
+      - run: make diffcheck
