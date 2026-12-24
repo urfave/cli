@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -147,7 +148,8 @@ func (i MapBase[T, C, VC]) ToString(t map[string]T) string {
 		toString = cv.ToString
 	}
 	for _, k := range sortedKeys(t) {
-		defaultVals = append(defaultVals, k+i.multiValueConfig.mapKeyValueSeparator()+toString(t[k]))
+		// quote an empty value like the other string values
+		defaultVals = append(defaultVals, k+i.multiValueConfig.mapKeyValueSeparator()+cmp.Or(toString(t[k]), `""`))
 	}
 	return strings.Join(defaultVals, ", ")
 }
