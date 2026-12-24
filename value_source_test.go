@@ -872,9 +872,9 @@ func TestMapValueSourceScalarIntegerBaseEdgeCases(t *testing.T) {
 			"digits":     "10",
 			"nothing":    nil,
 		})
-		source := func(key string) ValueSourceChain {
-			return NewValueSourceChain(NewMapValueSource(key, ms))
-		}
+			source := func(key string) ValueSourceChain {
+				return NewValueSourceChain(NewMapValueSource(key, ms))
+			}
 
 		// A typed unsigned value takes the unsigned rendering path.
 		unsigned := &UintFlag{Name: "unsigned", Config: IntegerConfig{Base: 2}, Sources: source("unsigned")}
