@@ -1527,6 +1527,33 @@ func (f *completionOnlyFlag) Set(string, string) error { return nil }
 func (f *completionOnlyFlag) Names() []string          { return []string{f.name} }
 func (f *completionOnlyFlag) IsSet() bool              { return false }
 
+func TestCompleteAfterShortGroup(t *testing.T) {
+	var out bytes.Buffer
+	cmd := &Command{
+		Writer:                 &out,
+		UseShortOptionHandling: true,
+		Commands:               []*Command{{Name: "start"}},
+		Flags:                  []Flag{&BoolFlag{Name: "v"}, &StringFlag{Name: "o"}},
+	}
+	complete := func(word string) string {
+		out.Reset()
+		ctx := context.WithValue(buildTestContext(t), runArgsKey{}, []string{"app", word, completionFlag})
+		DefaultCompleteWithFlags(ctx, cmd)
+		return out.String()
+	}
+	assert.Equal(t, "start\n", complete("-vv"))
+	assert.Equal(t, "start\n", complete("-vo=file"))
+	assert.Empty(t, complete("-vo"))
+	assert.Empty(t, complete("-vx"))
+	assert.Empty(t, complete("--vv"))
+	assert.Empty(t, complete("-vo="))
+	assert.Empty(t, complete("-o="))
+	cmd.Flags = append(cmd.Flags, &StringFlag{Name: "vv"})
+	assert.Empty(t, complete("-vv"))
+	cmd.UseShortOptionHandling = false
+	assert.Empty(t, complete("-vo=file"))
+}
+
 func TestDefaultCompleteWithFlagsNilCommand(t *testing.T) {
 	for _, word := range []string{"sub", "--ver"} {
 		ctx := context.WithValue(buildTestContext(t), runArgsKey{}, []string{"app", word, completionFlag})
