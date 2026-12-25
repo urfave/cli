@@ -433,7 +433,9 @@ type multiValueFlag interface {
 // deferValidation reports whether f is a built-in multi-value flag whose
 // Validator should run once parsing is done. A type that embeds a built-in
 // flag gets these methods promoted to it, so flagBase is compared with f to
-// make sure such a type still has its own Set called.
+// make sure such a type still goes through its public Set. Because an embedded
+// flag that overrides Set cannot be distinguished from one that does not,
+// embedded flags are not deferred and their Validator runs on each occurrence.
 func deferValidation(f Flag) (multiValueFlag, bool) {
 	mf, ok := f.(multiValueFlag)
 	if !ok || mf.flagBase() != f || !mf.IsMultiValueFlag() {
@@ -467,19 +469,37 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 }
 
 // validateMultiValueFlags runs the Validator of each multi-value flag given
-// on the command line, once all of its values have been parsed
-func (cmd *Command) validateMultiValueFlags() error {
-	for _, f := range cmd.appliedFlags {
-		args, ok := cmd.multiValueArgs[f]
-		if !ok {
-			continue
-		}
-		if err := f.(multiValueFlag).validate(); err != nil {
-			val := fmt.Sprintf("%q", args.vals[0])
-			if len(args.vals) > 1 {
-				val = fmt.Sprintf("%q", args.vals)
+// on the command line across cmdChain, once all of its values have been parsed
+func validateMultiValueFlags(cmdChain []*Command) error {
+	argsByFlag := map[Flag]*flagArgs{}
+	for _, c := range cmdChain {
+		for f, a := range c.multiValueArgs {
+			merged := argsByFlag[f]
+			if merged == nil {
+				merged = &flagArgs{}
+				argsByFlag[f] = merged
 			}
-			return fmt.Errorf("invalid value %s for flag -%s: %v", val, args.name, err)
+			merged.name = a.name
+			merged.vals = append(merged.vals, a.vals...)
+		}
+	}
+	if len(argsByFlag) == 0 {
+		return nil
+	}
+	for _, c := range cmdChain {
+		for _, f := range c.appliedFlags {
+			args, ok := argsByFlag[f]
+			if !ok {
+				continue
+			}
+			delete(argsByFlag, f)
+			if err := f.(multiValueFlag).validate(); err != nil {
+				val := fmt.Sprintf("%q", args.vals[0])
+				if len(args.vals) > 1 {
+					val = fmt.Sprintf("%q", args.vals)
+				}
+				return fmt.Errorf("invalid value %s for flag -%s: %v", val, args.name, err)
+			}
 		}
 	}
 	return nil

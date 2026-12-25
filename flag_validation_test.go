@@ -284,3 +284,213 @@ func TestMultiValueFlagValidatorRunsOnce(t *testing.T) {
 	require.NoError(t, cmd.Run(buildTestContext(t), []string{"foo", "-l", "a", "-l", "b", "-l", "c"}))
 	require.Equal(t, [][]string{{"a", "b", "c"}}, calls)
 }
+
+func TestPersistentMultiValueFlagValidation(t *testing.T) {
+	minTwo := func(calls *[][]string) func([]string) error {
+		return func(v []string) error {
+			*calls = append(*calls, append([]string(nil), v...))
+			if len(v) < 2 {
+				return fmt.Errorf("need at least 2 values, got %q", v)
+			}
+			return nil
+		}
+	}
+	maxTwo := func(calls *[][]string) func([]string) error {
+		return func(v []string) error {
+			*calls = append(*calls, append([]string(nil), v...))
+			if len(v) > 2 {
+				return fmt.Errorf("need at most 2 values, got %q", v)
+			}
+			return nil
+		}
+	}
+
+	t.Run("slice split across root and sub", func(t *testing.T) {
+		var calls [][]string
+		var got []string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{&StringSliceFlag{Name: "l", Validator: minTwo(&calls)}},
+			Commands: []*Command{{
+				Name: "sub",
+				Action: func(_ context.Context, c *Command) error {
+					got = c.StringSlice("l")
+					return nil
+				},
+			}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "-l", "a", "sub", "-l", "b"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"a", "b"}, got)
+		require.Equal(t, [][]string{{"a", "b"}}, calls)
+	})
+
+	t.Run("map split across root and sub", func(t *testing.T) {
+		var calls []map[string]string
+		var got map[string]string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags: []Flag{&StringMapFlag{Name: "m", Validator: func(m map[string]string) error {
+				cp := make(map[string]string, len(m))
+				for k, v := range m {
+					cp[k] = v
+				}
+				calls = append(calls, cp)
+				if m["a"] == "" || m["b"] == "" {
+					return fmt.Errorf("need keys a and b, got %v", m)
+				}
+				return nil
+			}}},
+			Commands: []*Command{{
+				Name: "sub",
+				Action: func(_ context.Context, c *Command) error {
+					got = c.StringMap("m")
+					return nil
+				},
+			}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "-m", "a=1", "sub", "-m", "b=2"})
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{"a": "1", "b": "2"}, got)
+		require.Equal(t, []map[string]string{{"a": "1", "b": "2"}}, calls)
+	})
+
+	t.Run("slice split across root and sub exceeds max", func(t *testing.T) {
+		var calls [][]string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{&StringSliceFlag{Name: "list", Aliases: []string{"l"}, Validator: maxTwo(&calls)}},
+			Commands:  []*Command{{Name: "sub"}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "-l", "a", "sub", "--list", "b,c"})
+		require.ErrorContains(t, err, `invalid value ["a" "b,c"] for flag -list: need at most 2 values, got ["a" "b" "c"]`)
+		require.Equal(t, [][]string{{"a", "b", "c"}}, calls)
+	})
+
+	t.Run("persistent slice set only on root", func(t *testing.T) {
+		var calls [][]string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{&StringSliceFlag{Name: "l", Validator: minTwo(&calls)}},
+			Commands:  []*Command{{Name: "sub"}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "-l", "a", "sub"})
+		require.ErrorContains(t, err, `invalid value "a" for flag -l: need at least 2 values, got ["a"]`)
+		require.Equal(t, [][]string{{"a"}}, calls)
+	})
+
+	t.Run("persistent slice set only on sub", func(t *testing.T) {
+		var calls [][]string
+		var got []string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{&StringSliceFlag{Name: "l", Validator: minTwo(&calls)}},
+			Commands: []*Command{{
+				Name: "sub",
+				Action: func(_ context.Context, c *Command) error {
+					got = c.StringSlice("l")
+					return nil
+				},
+			}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "sub", "-l", "a", "-l", "b"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"a", "b"}, got)
+		require.Equal(t, [][]string{{"a", "b"}}, calls)
+
+		calls = nil
+		err = cmd.Run(buildTestContext(t), []string{"app", "sub", "-l", "a"})
+		require.ErrorContains(t, err, `invalid value "a" for flag -l: need at least 2 values, got ["a"]`)
+		require.Equal(t, [][]string{{"a"}}, calls)
+	})
+
+	t.Run("non-persistent slice on parent is still validated", func(t *testing.T) {
+		var calls [][]string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{&StringSliceFlag{Name: "l", Local: true, Validator: minTwo(&calls)}},
+			Commands:  []*Command{{Name: "sub"}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "-l", "a", "sub"})
+		require.ErrorContains(t, err, `invalid value "a" for flag -l: need at least 2 values, got ["a"]`)
+		require.Equal(t, [][]string{{"a"}}, calls)
+	})
+
+	t.Run("env plus CLI on root and sub", func(t *testing.T) {
+		t.Setenv("TEST_PERSISTENT_LIST", "x")
+		var calls [][]string
+		var got []string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{&StringSliceFlag{Name: "l", Sources: EnvVars("TEST_PERSISTENT_LIST"), Validator: minTwo(&calls)}},
+			Commands: []*Command{{
+				Name: "sub",
+				Action: func(_ context.Context, c *Command) error {
+					got = c.StringSlice("l")
+					return nil
+				},
+			}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "-l", "a", "sub", "-l", "b"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"a", "b"}, got)
+		require.Equal(t, [][]string{{"a", "b"}}, calls)
+
+		t.Setenv("TEST_PERSISTENT_LIST", "a,b")
+		calls = nil
+		err = cmd.Run(buildTestContext(t), []string{"app", "sub", "-l", "c"})
+		require.ErrorContains(t, err, `invalid value "c" for flag -l: need at least 2 values, got ["c"]`)
+	})
+
+	t.Run("help skips deferred validation", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"app", "-l", "a", "--help"},
+			{"app", "-l", "a", "sub", "--help"},
+			{"app", "-l", "a", "help", "sub"},
+		} {
+			var calls [][]string
+			cmd := &Command{
+				Name:      "app",
+				Writer:    io.Discard,
+				ErrWriter: io.Discard,
+				Flags:     []Flag{&StringSliceFlag{Name: "l", Validator: minTwo(&calls)}},
+				Commands:  []*Command{{Name: "sub"}},
+			}
+			err := cmd.Run(buildTestContext(t), args)
+			require.NoError(t, err, "args=%v", args)
+			require.Empty(t, calls, "args=%v", args)
+		}
+	})
+
+	t.Run("no subcommand validates once", func(t *testing.T) {
+		var calls [][]string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{&StringSliceFlag{Name: "l", Validator: minTwo(&calls)}},
+		}
+		err := cmd.Run(buildTestContext(t), []string{"app", "-l", "a"})
+		require.ErrorContains(t, err, `invalid value "a" for flag -l: need at least 2 values, got ["a"]`)
+		require.Equal(t, [][]string{{"a"}}, calls)
+
+		calls = nil
+		err = cmd.Run(buildTestContext(t), []string{"app", "-l", "a", "-l", "b"})
+		require.NoError(t, err)
+		require.Equal(t, [][]string{{"a", "b"}}, calls)
+	})
+}

@@ -169,9 +169,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		cmd.parsedArgs = args
 	} else {
 		cmd.parsedArgs, err = cmd.parseFlags(args)
-		if err == nil {
-			err = cmd.validateMultiValueFlags()
-		}
 	}
 
 	tracef("using post-parse arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
@@ -313,13 +310,36 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
-	// Walk the parent chain to check mutually exclusive flag groups
-	// defined on ancestor commands, since persistent flags are inherited.
-	// Only the command that is actually executed checks them: a subcommand
-	// parses the inherited flags that follow its name, so an ancestor that
-	// checked its group before dispatching would not see them.
-	// The help and completion commands skip this, as they skip required flags.
+	// This code path is the innermost command execution. Here we actually
+	// perform the command action.
+	//
+	// First, resolve the chain of nested commands up to the parent.
+	cmdChain := commandChain(cmd)
+
+	// Validate multi-value flags and check mutually exclusive flag groups
+	// over the command chain. Only the innermost command runs these checks,
+	// since persistent flags can receive values on both ancestor commands
+	// and the subcommand. The help and completion commands skip them, as
+	// they skip required flags.
 	if !cmd.builtInHelp && !cmd.isCompletionCommand {
+		if err := validateMultiValueFlags(cmdChain); err != nil {
+			cmd.isInError = true
+			if cmd.OnUsageError != nil {
+				err = cmd.OnUsageError(ctx, cmd, err, cmd.parent != nil)
+				err = cmd.handleExitCoder(ctx, err)
+				return ctx, err
+			}
+			fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
+			if !cmd.hideHelp() {
+				if cmd.parent == nil {
+					_ = ShowRootCommandHelp(cmd)
+				} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
+					_ = ShowSubcommandHelp(cmd)
+				}
+			}
+			return ctx, err
+		}
+
 		for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
 			for _, grp := range pCmd.MutuallyExclusiveFlags {
 				if err := grp.check(cmd); err != nil {
@@ -340,12 +360,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			}
 		}
 	}
-
-	// This code path is the innermost command execution. Here we actually
-	// perform the command action.
-	//
-	// First, resolve the chain of nested commands up to the parent.
-	cmdChain := commandChain(cmd)
 
 	printDeprecationWarnings(cmdChain)
 
