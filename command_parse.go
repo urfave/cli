@@ -104,7 +104,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 			// when the user is completing "--" itself vs. completing after "--".
 			// The default command parses these args again, so it needs the "--"
 			// too, unless they start with the name of a subcommand to run instead.
-			hasDefault := cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
+			hasDefault := cmd.hasDefaultCommand()
 			subCmdNext := false
 			if len(posArgs) == 0 && len(rargs) > 1 {
 				// resolve the name the way the dispatch in run does, which
@@ -223,7 +223,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 			}
 			// When DefaultCommand is set, pass unknown flags through as positional args
 			// so the default command can handle them (fixes #2249)
-			if cmd.DefaultCommand != "" {
+			if cmd.hasDefaultCommand() {
 				posArgs = append(posArgs, rargs...)
 				return &stringSliceArgs{posArgs}, nil
 			}
@@ -238,15 +238,18 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 		// every flag of the group has to exist before any of them is set,
 		// otherwise a group holding an unknown flag is reported by whichever
 		// of its flags happens to be examined first
-		for index, c := range flagName {
+		for _, c := range flagName {
 			if sf := cmd.lookupAppliedFlag(string(c)); sf == nil {
-				if index == 0 && cmd.DefaultCommand != "" {
-					posArgs = append(posArgs, rargs...)
-					return &stringSliceArgs{posArgs}, nil
-				}
 				// Preserve an incomplete group for the completion callback,
 				// just as an unknown single flag is preserved above.
 				if cmd.Root().shellCompletion {
+					posArgs = append(posArgs, rargs...)
+					return &stringSliceArgs{posArgs}, nil
+				}
+				// Pass a group containing a flag unknown to this command
+				// through so the default command can handle it; none of
+				// the flags in the group have been set yet.
+				if cmd.hasDefaultCommand() {
 					posArgs = append(posArgs, rargs...)
 					return &stringSliceArgs{posArgs}, nil
 				}
@@ -350,4 +353,14 @@ func (cmd *Command) startsWithAppliedFlag(arg string, firstRune rune, shortOptio
 		}
 	}
 	return false
+}
+
+// hasDefaultCommand reports whether cmd has a DefaultCommand that resolves to
+// a child command.
+func (cmd *Command) hasDefaultCommand() bool {
+	if cmd.DefaultCommand == "" {
+		return false
+	}
+	dc := cmd.Command(cmd.DefaultCommand)
+	return dc != nil && dc != cmd
 }
