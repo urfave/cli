@@ -4,7 +4,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -158,6 +160,69 @@ func (f *FlagBase[T, C, V]) TypeName() string {
 	}
 }
 
+// integerSourceText renders a typed integer value in the flag's
+// configured input base, so that parsing it back yields the value
+// itself. A number carried by a typed source (for example a map
+// source) is a value, not digits written in IntegerConfig.Base:
+// re-reading its decimal text in that base would silently change
+// it, and an out-of-range value could shrink until it fits
+// (decimal 1000 read in base 2 becomes 8). Text sources such as
+// environment variables hold digits the user wrote in that base,
+// so they keep the ordinary text path: they carry no typed value,
+// so raw is nil for them.
+//
+// The rendering uses the value's numeric value, never its String()
+// method: a named integer type whose String() returns something
+// else still stands for its number. That holds for every base,
+// including base 10, where the flattened text of such a value
+// would be its String() output and would not parse at all, while
+// other bases silently succeeded. ok is false when the flag's
+// config, the flag's kind, or the value is not of the affected
+// kind.
+func integerSourceText(raw any, config any, kind reflect.Kind) (string, bool) {
+	cfg, ok := config.(IntegerConfig)
+	if !ok || cfg.Base < 2 || cfg.Base > 36 {
+		return "", false
+	}
+	if kind < reflect.Int || kind > reflect.Uintptr {
+		return "", false
+	}
+	if raw == nil {
+		return "", false
+	}
+
+	rv := reflect.ValueOf(raw)
+	switch rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(rv.Int(), cfg.Base), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(rv.Uint(), cfg.Base), true
+	case reflect.Float32, reflect.Float64:
+		// Numbers decoded from JSON or YAML arrive as float64. Only
+		// an integral value in range stands for an integer; anything
+		// else keeps the text path, which rejects it as before.
+		fl := rv.Float()
+		// The Trunc comparison also rejects NaN (NaN != NaN), and
+		// the range checks below reject both infinities, so no
+		// separate NaN/Inf checks are needed.
+		if fl != math.Trunc(fl) {
+			return "", false
+		}
+		if kind >= reflect.Uint && kind <= reflect.Uintptr {
+			if fl < 0 || fl >= 1<<64 {
+				return "", false
+			}
+			return strconv.FormatUint(uint64(fl), cfg.Base), true
+		}
+		if fl < -(1<<63) || fl >= 1<<63 {
+			return "", false
+		}
+		return strconv.FormatInt(int64(fl), cfg.Base), true
+	}
+
+	return "", false
+}
+
 // PostParse populates the flag given the flag set and environment
 func (f *FlagBase[T, C, V]) PostParse() error {
 	tracef("postparse (flag=%[1]q)", f.Name)
@@ -186,7 +251,17 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		trimSpace := (kind >= reflect.Bool && kind <= reflect.Float64) || isTime
 
 		for _, source := range f.Sources.Chain {
-			val, found := source.Lookup()
+			// A source that carries typed values is looked up
+			// exactly once, and both the text form and the typed
+			// value come from that single lookup.
+			var val string
+			var raw any
+			var found bool
+			if rs, ok := source.(textAndRawValueSource); ok {
+				val, raw, found = rs.lookupTextAndRaw()
+			} else {
+				val, found = source.Lookup()
+			}
 			if kind != reflect.Slice && kind != reflect.Array {
 				val = scalarSourceText(val)
 			}
@@ -195,6 +270,13 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 			}
 			if !found || (val == "" && !emptyIsValue) {
 				continue
+			}
+
+			// A typed number from a source is a value, not text
+			// input, so it is rendered in the flag's input base
+			// instead of having its decimal text re-read in it.
+			if s, ok := integerSourceText(raw, f.Config, kind); ok {
+				val = s
 			}
 
 			if val == "" && kind == reflect.Bool {

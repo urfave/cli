@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -664,6 +665,53 @@ func TestMapValueSourceIntegerSliceOverflow(t *testing.T) {
 	assert.Equal(t, []int8{10, 8}, signed.Get())
 }
 
+func TestMapValueSourceScalarIntegerBase(t *testing.T) {
+	ms := NewMapSource("config", map[any]any{
+		"ten":       10,
+		"big":       1000,
+		"max":       255,
+		"ten-float": float64(10),
+	})
+	source := func(key string) ValueSourceChain {
+		return NewValueSourceChain(NewMapValueSource(key, ms))
+	}
+
+	// A typed value is not digits written in the configured base:
+	// decimal 10 stays 10 instead of being re-read as binary.
+	signed := &IntFlag{Name: "ten", Config: IntegerConfig{Base: 2}, Sources: source("ten")}
+	require.NoError(t, signed.PostParse())
+	assert.Equal(t, 10, signed.Get())
+
+	// Decimal 1000 overflows int8. Re-reading it as binary would
+	// silently turn it into 8, so it is rejected and the default
+	// is left untouched.
+	small := &Int8Flag{Name: "big", Value: 7, Config: IntegerConfig{Base: 2}, Sources: source("big")}
+	assert.Error(t, small.PostParse())
+	assert.Equal(t, int8(7), small.Get())
+
+	// Base 16: typed 255 stays 255 instead of becoming 0x255.
+	hex := &IntFlag{Name: "max", Config: IntegerConfig{Base: 16}, Sources: source("max")}
+	require.NoError(t, hex.PostParse())
+	assert.Equal(t, 255, hex.Get())
+
+	unsigned := &Uint8Flag{Name: "ten", Config: IntegerConfig{Base: 2}, Sources: source("ten")}
+	require.NoError(t, unsigned.PostParse())
+	assert.Equal(t, uint8(10), unsigned.Get())
+
+	// Numbers decoded from JSON or YAML arrive as float64 and are
+	// treated the same way.
+	fromFloat := &IntFlag{Name: "ten-float", Config: IntegerConfig{Base: 2}, Sources: source("ten-float")}
+	require.NoError(t, fromFloat.PostParse())
+	assert.Equal(t, 10, fromFloat.Get())
+
+	// Text from an environment variable is digits the user wrote,
+	// so it is still read in the configured base.
+	t.Setenv("TEN", "10")
+	fromEnv := &IntFlag{Name: "ten", Config: IntegerConfig{Base: 2}, Sources: NewValueSourceChain(EnvVar("TEN"))}
+	require.NoError(t, fromEnv.PostParse())
+	assert.Equal(t, 2, fromEnv.Get())
+}
+
 // A list from a map source must reach the flag through its own element parser,
 // not through a JSON decode that silently produces zero values, and a scalar
 // flag must never see the internal serialization prefix.
@@ -862,4 +910,227 @@ func TestSliceBaseRejectsAMalformedSerializedValue(t *testing.T) {
 	require.NoError(t, v.Set("a,b"))
 	require.Error(t, v.Set(slPfx()+`["c"`))
 	assert.Equal(t, []string{"a", "b"}, dest)
+}
+
+func TestMapValueSourceScalarIntegerBaseEdgeCases(t *testing.T) {
+	ms := NewMapSource("config", map[any]any{
+		"unsigned":   uint(10),
+		"ten-float":  float64(10),
+		"neg-float":  float64(-1),
+		"frac-float": float64(10.5),
+		"huge-float": float64(2e19),
+		"digits":     "10",
+		"nothing":    nil,
+	})
+	source := func(key string) ValueSourceChain {
+		return NewValueSourceChain(NewMapValueSource(key, ms))
+	}
+
+	// A typed unsigned value takes the unsigned rendering path.
+	unsigned := &UintFlag{Name: "unsigned", Config: IntegerConfig{Base: 2}, Sources: source("unsigned")}
+	require.NoError(t, unsigned.PostParse())
+	assert.Equal(t, uint(10), unsigned.Get())
+
+	// A float64 value for an unsigned flag is rendered as unsigned.
+	floatUnsigned := &Uint8Flag{Name: "ten-float", Config: IntegerConfig{Base: 2}, Sources: source("ten-float")}
+	require.NoError(t, floatUnsigned.PostParse())
+	assert.Equal(t, uint8(10), floatUnsigned.Get())
+
+	// A negative float64 cannot stand for an unsigned value, and a
+	// fractional or out-of-range float64 cannot stand for a signed
+	// one; all keep the text path, which rejects them.
+	negUnsigned := &UintFlag{Name: "neg-float", Config: IntegerConfig{Base: 2}, Sources: source("neg-float")}
+	assert.Error(t, negUnsigned.PostParse())
+
+	frac := &IntFlag{Name: "frac-float", Config: IntegerConfig{Base: 2}, Sources: source("frac-float")}
+	assert.Error(t, frac.PostParse())
+
+	huge := &IntFlag{Name: "huge-float", Config: IntegerConfig{Base: 2}, Sources: source("huge-float")}
+	assert.Error(t, huge.PostParse())
+
+	// A string from a map source is text the user wrote, so it is
+	// still read in the configured base like an environment value.
+	digits := &IntFlag{Name: "digits", Config: IntegerConfig{Base: 2}, Sources: source("digits")}
+	require.NoError(t, digits.PostParse())
+	assert.Equal(t, 2, digits.Get())
+
+	// Missing and nil-valued keys report no raw value.
+	if rs, ok := NewMapValueSource("absent", ms).(rawValueSource); assert.True(t, ok) {
+		_, found := rs.lookupRaw()
+		assert.False(t, found)
+	}
+	if rs, ok := NewMapValueSource("nothing", ms).(rawValueSource); assert.True(t, ok) {
+		_, found := rs.lookupRaw()
+		assert.False(t, found)
+	}
+}
+
+// stringerInt is a named integer type whose String method does not
+// return its digits, to pin how typed values of such types behave.
+type stringerInt int
+
+func (s stringerInt) String() string { return "custom" }
+
+// stringerUint is the unsigned counterpart of stringerInt.
+type stringerUint uint
+
+func (s stringerUint) String() string { return "custom" }
+
+// countingMapSource returns a different value on each Lookup, to
+// pin that a flag reads its source exactly once.
+type countingMapSource struct {
+	calls  int
+	values []any
+}
+
+func (c *countingMapSource) String() string   { return "counting map source" }
+func (c *countingMapSource) GoString() string { return "&countingMapSource{}" }
+
+func (c *countingMapSource) Lookup(string) (any, bool) {
+	v := c.values[min(c.calls, len(c.values)-1)]
+	c.calls++
+	if v == nil {
+		return nil, false
+	}
+	return v, true
+}
+
+func TestMapValueSourceScalarIntegerBaseReviewCases(t *testing.T) {
+	ms := NewMapSource("config", map[any]any{
+		"ten":      10,
+		"neg-huge": float64(-2e19),
+		"pos-huge": float64(2e19),
+		"s-int":    stringerInt(10),
+		"s-uint":   stringerUint(10),
+		"nothing":  nil,
+		"nilptr":   (*int)(nil),
+	})
+	source := func(key string) ValueSourceChain {
+		return NewValueSourceChain(NewMapValueSource(key, ms))
+	}
+
+	// A typed value stays typed behind nested value source chains:
+	// the inner chain around the map source must not drop it back
+	// to decimal text to be re-read in the configured base.
+	inner := NewValueSourceChain(NewMapValueSource("ten", ms))
+	outer := ValueSourceChain{Chain: []ValueSource{&inner}}
+	nested := &IntFlag{Name: "x", Config: IntegerConfig{Base: 2}, Sources: outer}
+	require.NoError(t, nested.PostParse())
+	assert.Equal(t, 10, nested.Get())
+
+	// A chain whose first element does not resolve falls through
+	// to the next element, typed value included.
+	fallThroughFlag := &IntFlag{
+		Name:   "x",
+		Config: IntegerConfig{Base: 2},
+		Sources: NewValueSourceChain(
+			NewMapValueSource("absent", ms),
+			NewMapValueSource("ten", ms),
+		),
+	}
+	require.NoError(t, fallThroughFlag.PostParse())
+	assert.Equal(t, 10, fallThroughFlag.Get())
+
+	// Inside a nested chain, an element that does not resolve is
+	// skipped for the next element, a plain text element resolves
+	// as text, and a chain in which nothing resolves sets nothing.
+	innerFall := NewValueSourceChain(
+		NewMapValueSource("absent", ms),
+		NewMapValueSource("ten", ms),
+	)
+	nestedFall := &IntFlag{
+		Name:    "x",
+		Config:  IntegerConfig{Base: 2},
+		Sources: ValueSourceChain{Chain: []ValueSource{&innerFall}},
+	}
+	require.NoError(t, nestedFall.PostParse())
+	assert.Equal(t, 10, nestedFall.Get())
+
+	t.Setenv("TEN", "10")
+	innerEnv := NewValueSourceChain(EnvVar("TEN"))
+	nestedEnv := &IntFlag{
+		Name:    "x",
+		Config:  IntegerConfig{Base: 2},
+		Sources: ValueSourceChain{Chain: []ValueSource{&innerEnv}},
+	}
+	require.NoError(t, nestedEnv.PostParse())
+	assert.Equal(t, 2, nestedEnv.Get())
+
+	innerAbsent := NewValueSourceChain(NewMapValueSource("absent", ms))
+	nestedAbsent := &IntFlag{
+		Name:    "x",
+		Value:   7,
+		Config:  IntegerConfig{Base: 2},
+		Sources: ValueSourceChain{Chain: []ValueSource{&innerAbsent}},
+	}
+	require.NoError(t, nestedAbsent.PostParse())
+	assert.Equal(t, 7, nestedAbsent.Get())
+
+	// The source behind a flag is looked up exactly once: a source
+	// whose value changes between lookups must be seen as its
+	// first value only.
+	counting := &countingMapSource{values: []any{int(10), "10"}}
+	once := &IntFlag{
+		Name:    "x",
+		Config:  IntegerConfig{Base: 2},
+		Sources: NewValueSourceChain(NewMapValueSource("ten", counting)),
+	}
+	require.NoError(t, once.PostParse())
+	assert.Equal(t, 10, once.Get())
+	assert.Equal(t, 1, counting.calls)
+
+	// A named integer type is its numeric value at every base,
+	// even when its String method returns something else: base 10
+	// must not fail on the String output while base 2 succeeds.
+	for _, base := range []int{2, 10} {
+		si := &IntFlag{Name: "s-int", Config: IntegerConfig{Base: base}, Sources: source("s-int")}
+		require.NoError(t, si.PostParse(), "base %d", base)
+		assert.Equal(t, 10, si.Get(), "base %d", base)
+
+		su := &UintFlag{Name: "s-uint", Config: IntegerConfig{Base: base}, Sources: source("s-uint")}
+		require.NoError(t, su.PostParse(), "base %d", base)
+		assert.Equal(t, uint(10), su.Get(), "base %d", base)
+	}
+
+	// Out-of-range float64 values are rejected on both the signed
+	// and the unsigned side, and the default is left untouched:
+	// without the range checks these would wrap into range.
+	negHuge := &IntFlag{Name: "neg-huge", Value: 7, Config: IntegerConfig{Base: 2}, Sources: source("neg-huge")}
+	assert.Error(t, negHuge.PostParse())
+	assert.Equal(t, 7, negHuge.Get())
+
+	posHugeSigned := &IntFlag{Name: "pos-huge", Value: 7, Config: IntegerConfig{Base: 2}, Sources: source("pos-huge")}
+	assert.Error(t, posHugeSigned.PostParse())
+	assert.Equal(t, 7, posHugeSigned.Get())
+
+	posHugeUnsigned := &UintFlag{Name: "pos-huge", Value: 7, Config: IntegerConfig{Base: 2}, Sources: source("pos-huge")}
+	assert.Error(t, posHugeUnsigned.PostParse())
+	assert.Equal(t, uint(7), posHugeUnsigned.Get())
+
+	// The kind guard: a typed integer only renders for an integer
+	// flag kind, never for a string or float flag kind.
+	if _, ok := integerSourceText(10, IntegerConfig{Base: 2}, reflect.String); ok {
+		t.Error("expected no rendering for a string flag kind")
+	}
+	if _, ok := integerSourceText(10, IntegerConfig{Base: 2}, reflect.Float64); ok {
+		t.Error("expected no rendering for a float flag kind")
+	}
+	if s, ok := integerSourceText(10, IntegerConfig{Base: 2}, reflect.Int); !ok || s != "1010" {
+		t.Errorf("expected 1010 for an int flag kind, got %q, %v", s, ok)
+	}
+
+	// A typed nil pointer has nothing to parse either: the flag
+	// keeps its default and reports no error.
+	nilPtr := &IntFlag{Name: "nilptr", Value: 7, Config: IntegerConfig{Base: 2}, Sources: source("nilptr")}
+	require.NoError(t, nilPtr.PostParse())
+	assert.Equal(t, 7, nilPtr.Get())
+
+	// The single-lookup path reports missing and nil-valued keys
+	// as not found.
+	for _, key := range []string{"absent", "nothing", "nilptr"} {
+		rs, ok := NewMapValueSource(key, ms).(textAndRawValueSource)
+		require.True(t, ok)
+		_, _, found := rs.lookupTextAndRaw()
+		assert.False(t, found, "key %q", key)
+	}
 }
