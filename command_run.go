@@ -514,6 +514,16 @@ func findOnUsageError(cmd *Command) OnUsageErrorFunc {
 	return nil
 }
 
+// findCommandNotFound returns the CommandNotFound of cmd, or of its nearest ancestor that sets one.
+func findCommandNotFound(cmd *Command) CommandNotFoundFunc {
+	for c := cmd; c != nil; c = c.parent {
+		if c.CommandNotFound != nil {
+			return c.CommandNotFound
+		}
+	}
+	return nil
+}
+
 func findArgValidator(cmd *Command) ArgValidatorFunc {
 	for c := cmd; c != nil; c = c.parent {
 		if c.ArgValidator != nil {
