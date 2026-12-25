@@ -586,6 +586,21 @@ func TestCommandLineage(t *testing.T) {
 	// The caller gets a new slice each time and can change it.
 	leaf.Lineage()[1] = nil
 	assert.Equal(t, []*Command{leaf, parent, root}, leaf.Lineage())
+	leaf.Path()[0] = "changed"
+	assert.Equal(t, []string{"foo", "bar", "baz"}, leaf.Path())
+}
+
+func BenchmarkCommandPath(b *testing.B) {
+	var cmd *Command
+	for _, name := range []string{"cloud", "compute", "instances", "list"} {
+		cmd = &Command{Name: name, parent: cmd}
+		b.Run(cmd.FullName(), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				cmd.Path()
+			}
+		})
+	}
 }
 
 func BenchmarkCommandLineage(b *testing.B) {
