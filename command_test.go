@@ -9741,3 +9741,66 @@ func TestCommand_CommandNameAfterPositionalArg(t *testing.T) {
 		})
 	}
 }
+
+func TestCommand_AfterSkippedWhenBeforeNotReached(t *testing.T) {
+	newCmd := func(before, after *int) *Command {
+		return &Command{
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Before: func(context.Context, *Command) (context.Context, error) {
+				*before++
+				return nil, nil
+			},
+			After: func(context.Context, *Command) error {
+				*after++
+				return nil
+			},
+			Commands: []*Command{
+				{
+					Name:  "serve",
+					Flags: []Flag{&IntFlag{Name: "port"}},
+					Action: func(context.Context, *Command) error {
+						return nil
+					},
+				},
+			},
+		}
+	}
+
+	// A subcommand usage error happens before Before runs, so the
+	// parent After must not run either.
+	var before, after int
+	err := newCmd(&before, &after).Run(buildTestContext(t), []string{"app", "serve", "--port", "abc"})
+	require.Error(t, err)
+	assert.Equal(t, 0, before)
+	assert.Equal(t, 0, after, "After ran although Before never did")
+
+	// On a successful run both hooks run.
+	before, after = 0, 0
+	err = newCmd(&before, &after).Run(buildTestContext(t), []string{"app", "serve", "--port", "80"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, before)
+	assert.Equal(t, 1, after)
+}
+
+func TestCommand_AfterWithoutBeforeStillRunsOnSubcommandError(t *testing.T) {
+	after := 0
+	cmd := &Command{
+		Writer:    io.Discard,
+		ErrWriter: io.Discard,
+		After: func(context.Context, *Command) error {
+			after++
+			return nil
+		},
+		Commands: []*Command{
+			{
+				Name:   "serve",
+				Flags:  []Flag{&IntFlag{Name: "port"}},
+				Action: func(context.Context, *Command) error { return nil },
+			},
+		},
+	}
+	err := cmd.Run(buildTestContext(t), []string{"app", "serve", "--port", "abc"})
+	require.Error(t, err)
+	assert.Equal(t, 1, after, "After-only command should still run After")
+}

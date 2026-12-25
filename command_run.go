@@ -102,6 +102,7 @@ func (cmd *Command) Run(ctx context.Context, osArgs []string) (deferErr error) {
 }
 
 func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context, deferErr error) {
+	cmd.beforeRan = false
 	tracef("running with arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
 	cmd.setupDefaults(osArgs)
 
@@ -286,6 +287,14 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	if cmd.After != nil && !cmd.Root().shellCompletion {
 		defer func() {
 			if ctx.Value(helpShownKey{}) != nil {
+				return
+			}
+			// After pairs with Before: if this command has a Before hook
+			// that was never reached (a subcommand failed to parse, or a
+			// mutually exclusive group was violated), its setup never ran
+			// and cleanup must not run either. A command with only After
+			// still always runs it.
+			if cmd.Before != nil && !cmd.beforeRan {
 				return
 			}
 			if err := cmd.After(ctx, cmd); err != nil {
@@ -528,6 +537,9 @@ func runBefore(ctx context.Context, cmdChain []*Command) (context.Context, error
 		if cmd.Before == nil {
 			continue
 		}
+		// Mark before calling: a Before that fails may have partially
+		// set up, so its After should still run.
+		cmd.beforeRan = true
 		if bctx, err := cmd.Before(ctx, cmd); err != nil {
 			return ctx, cmd.handleExitCoder(ctx, err)
 		} else if bctx != nil {
