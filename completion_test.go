@@ -527,3 +527,91 @@ func TestCompletionBefore(t *testing.T) {
 		assert.Empty(t, out)
 	})
 }
+
+// Before and ShellComplete see the values that Sources give the flags, as in a
+// normal run.
+func TestCompletionFlagSources(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		port string
+		want string
+	}{
+		{name: "root", port: "80", want: "[token] token=secret\n"},
+		{
+			name: "subcommand",
+			args: []string{"deploy"},
+			port: "80",
+			want: "[token region zones port] token=secret region=eu zones=[a b] port=80\n",
+		},
+		{
+			name: "command line takes precedence",
+			args: []string{"deploy", "--region", "us"},
+			port: "80",
+			want: "[token region zones port] token=secret region=us zones=[a b] port=80\n",
+		},
+		{
+			name: "invalid value is ignored",
+			args: []string{"deploy"},
+			port: "http",
+			want: "[token region zones] token=secret region=eu zones=[a b] port=8080\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("APP_TOKEN", "secret")
+			t.Setenv("APP_REGION", "eu")
+			t.Setenv("APP_ZONES", "a;b")
+			t.Setenv("APP_PORT", tt.port)
+
+			cmd := &Command{
+				Flags: []Flag{&StringFlag{Name: "token", Sources: EnvVars("APP_TOKEN")}},
+				Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+					if cmd.String("token") == "" {
+						return ctx, errors.New("no token")
+					}
+					return ctx, nil
+				},
+				ShellComplete: func(_ context.Context, cmd *Command) {
+					fmt.Fprintf(cmd.Writer, "%v token=%s\n", cmd.FlagNames(), cmd.String("token"))
+				},
+				Action: failAction,
+				Commands: []*Command{{
+					Name:               "deploy",
+					SliceFlagSeparator: ";",
+					Flags: []Flag{
+						&StringFlag{Name: "region", Sources: EnvVars("APP_REGION")},
+						&StringSliceFlag{Name: "zones", Sources: EnvVars("APP_ZONES")},
+						&IntFlag{Name: "port", Value: 8080, Sources: EnvVars("APP_PORT")},
+					},
+					ShellComplete: func(_ context.Context, cmd *Command) {
+						fmt.Fprintf(cmd.Writer, "%v token=%s region=%s zones=%v port=%d\n", cmd.FlagNames(),
+							cmd.String("token"), cmd.String("region"), cmd.StringSlice("zones"), cmd.Int("port"))
+					},
+					Action: failAction,
+				}},
+			}
+			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.args...))
+		})
+	}
+}
+
+// A flag listed in two commands is split with the separators of the command
+// being completed.
+func TestCompletionSharedFlagSources(t *testing.T) {
+	t.Setenv("APP_ZONES", "a;b")
+	zones := &StringSliceFlag{Name: "zones", Sources: EnvVars("APP_ZONES")}
+	cmd := &Command{Commands: []*Command{
+		{
+			Name:               "deploy",
+			SliceFlagSeparator: ";",
+			Flags:              []Flag{zones},
+			ShellComplete: func(_ context.Context, cmd *Command) {
+				fmt.Fprintln(cmd.Writer, cmd.StringSlice("zones"))
+			},
+			Action: failAction,
+		},
+		{Name: "list", Flags: []Flag{zones}},
+	}}
+	assert.Equal(t, "[a b]\n", tabComplete(t, cmd, "deploy"))
+}
