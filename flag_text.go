@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding"
+	"reflect"
 	"strings"
 )
 
@@ -22,6 +23,11 @@ type textValue struct {
 	trimSpace   bool
 }
 
+func nilTextValue(v TextMarshalUnmarshaler) bool {
+	rv := reflect.ValueOf(v)
+	return v == nil || (rv.Kind() == reflect.Pointer && rv.IsNil())
+}
+
 // Below functions are to satisfy the ValueCreator interface
 
 func (t textValue) Create(val TextMarshalUnmarshaler, p *TextMarshalUnmarshaler, c StringConfig) Value {
@@ -29,7 +35,7 @@ func (t textValue) Create(val TextMarshalUnmarshaler, p *TextMarshalUnmarshaler,
 	// a Destination pointing at an existing target is preserved (unlike the
 	// concrete flag types, T here is an interface whose nil default would
 	// otherwise clobber the destination).
-	if val != nil {
+	if !nilTextValue(val) {
 		*p = val
 	}
 	return &textValue{
@@ -39,7 +45,7 @@ func (t textValue) Create(val TextMarshalUnmarshaler, p *TextMarshalUnmarshaler,
 }
 
 func (t textValue) ToString(val TextMarshalUnmarshaler) string {
-	if val == nil {
+	if nilTextValue(val) {
 		return ""
 	}
 	text, err := val.MarshalText()
@@ -52,7 +58,7 @@ func (t textValue) ToString(val TextMarshalUnmarshaler) string {
 // Below functions are to satisfy the flag.Value interface
 
 func (t *textValue) Set(val string) error {
-	if t.destination == nil {
+	if nilTextValue(t.destination) {
 		return nil
 	}
 	if t.trimSpace {
@@ -70,14 +76,7 @@ func (t *textValue) Set(val string) error {
 func (t *textValue) Get() any { return t.destination }
 
 func (t *textValue) String() string {
-	if t.destination == nil {
-		return ""
-	}
-	text, err := t.destination.MarshalText()
-	if err != nil {
-		return ""
-	}
-	return string(text)
+	return t.ToString(t.destination)
 }
 
 // Text looks up the value of a local TextFlag, returns nil if not found
