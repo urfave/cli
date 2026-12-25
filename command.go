@@ -756,17 +756,20 @@ func (cmd *Command) Lineage() []*Command {
 		return []*Command{cmd}
 	}
 
-	depth := 1
-	for c := cmd.parent; c != nil; c = c.parent {
-		depth++
-	}
-
-	lineage := make([]*Command, 0, depth)
+	lineage := make([]*Command, 0, cmd.lineageDepth())
 	for c := cmd; c != nil; c = c.parent {
 		lineage = append(lineage, c)
 	}
 
 	return lineage
+}
+
+func (cmd *Command) lineageDepth() int {
+	depth := 1
+	for c := cmd.parent; c != nil; c = c.parent {
+		depth++
+	}
+	return depth
 }
 
 // FullName returns the full name of the command.
@@ -779,10 +782,16 @@ func (cmd *Command) FullName() string {
 // Each element is a Command.Name. Path traverses upward via parent pointers
 // similar to Lineage. FullName() is equivalent to strings.Join(cmd.Path(), " ").
 func (cmd *Command) Path() []string {
-	if cmd.parent != nil {
-		return append(cmd.parent.Path(), cmd.Name)
+	if cmd.parent == nil {
+		return []string{cmd.Name}
 	}
-	return []string{cmd.Name}
+
+	path := make([]string, cmd.lineageDepth())
+	for i := len(path) - 1; i >= 0; i-- {
+		path[i] = cmd.Name
+		cmd = cmd.parent
+	}
+	return path
 }
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the
