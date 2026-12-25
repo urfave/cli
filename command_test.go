@@ -9159,6 +9159,200 @@ func TestDefaultCommandWithShortFlagHandling(t *testing.T) {
 	assert.True(t, actionRun, "expected run action to be executed")
 }
 
+func TestDefaultCommandWithShortOptionGroup(t *testing.T) {
+	t.Run("persistent parent flag followed by default command flags", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			args        []string
+			wantVerbose bool
+			wantExtra   bool
+			wantFoo     string
+			wantErr     string
+		}{
+			{
+				name:        "parent bool then child bool",
+				args:        []string{"c", "-vx"},
+				wantVerbose: true,
+				wantExtra:   true,
+			},
+			{
+				name:        "child bool then parent bool",
+				args:        []string{"c", "-xv"},
+				wantVerbose: true,
+				wantExtra:   true,
+			},
+			{
+				name:        "parent bool then child string with separate arg",
+				args:        []string{"c", "-vf", "baz"},
+				wantVerbose: true,
+				wantFoo:     "baz",
+			},
+			{
+				name:        "parent bool then child string with equals",
+				args:        []string{"c", "-vf=baz"},
+				wantVerbose: true,
+				wantFoo:     "baz",
+			},
+			{
+				name:        "parent bool then child string missing arg",
+				args:        []string{"c", "-vf"},
+				wantVerbose: true,
+				wantErr:     "flag needs an argument: -f",
+			},
+			{
+				name:    "parent bool then unknown flag",
+				args:    []string{"c", "-vz"},
+				wantErr: "flag provided but not defined: -vz",
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				var gotVerbose, gotExtra bool
+				var gotFoo string
+				var gotVerboseCount int
+				ran := false
+
+				cmd := &Command{
+					Name:                   "c",
+					Writer:                 io.Discard,
+					ErrWriter:              io.Discard,
+					UseShortOptionHandling: true,
+					DefaultCommand:         "run",
+					Flags: []Flag{
+						&BoolFlag{Name: "verbose", Aliases: []string{"v"}, OnlyOnce: true},
+					},
+					Commands: []*Command{
+						{
+							Name: "run",
+							Flags: []Flag{
+								&BoolFlag{Name: "extra", Aliases: []string{"x"}},
+								&StringFlag{Name: "foo", Aliases: []string{"f"}},
+							},
+							Action: func(_ context.Context, c *Command) error {
+								ran = true
+								gotVerbose = c.Bool("verbose")
+								gotExtra = c.Bool("extra")
+								gotFoo = c.String("foo")
+								gotVerboseCount = c.Count("v")
+								return nil
+							},
+						},
+					},
+				}
+
+				err := cmd.Run(buildTestContext(t), tt.args)
+				if tt.wantErr != "" {
+					require.ErrorContains(t, err, tt.wantErr)
+					assert.False(t, ran)
+					assert.Equal(t, tt.wantVerbose, cmd.IsSet("verbose"))
+					return
+				}
+
+				require.NoError(t, err)
+				assert.True(t, ran)
+				assert.Equal(t, tt.wantVerbose, gotVerbose)
+				assert.Equal(t, tt.wantExtra, gotExtra)
+				assert.Equal(t, tt.wantFoo, gotFoo)
+				assert.Equal(t, 1, gotVerboseCount)
+			})
+		}
+	})
+
+	t.Run("single-dash long flag on default command sharing prefix with parent short flag", func(t *testing.T) {
+		var gotFoo bool
+		cmd := &Command{
+			Name:                   "c",
+			Writer:                 io.Discard,
+			ErrWriter:              io.Discard,
+			UseShortOptionHandling: true,
+			DefaultCommand:         "run",
+			Flags: []Flag{
+				&BoolFlag{Name: "f"},
+			},
+			Commands: []*Command{
+				{
+					Name: "run",
+					Flags: []Flag{
+						&BoolFlag{Name: "foo"},
+					},
+					Action: func(_ context.Context, c *Command) error {
+						gotFoo = c.Bool("foo")
+						return nil
+					},
+				},
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"c", "-foo"}))
+		assert.True(t, gotFoo)
+		assert.False(t, cmd.IsSet("f"))
+	})
+
+	t.Run("local parent flag shadowed by default command in short group", func(t *testing.T) {
+		var gotLocal, gotExtra bool
+		cmd := &Command{
+			Name:                   "c",
+			Writer:                 io.Discard,
+			ErrWriter:              io.Discard,
+			UseShortOptionHandling: true,
+			DefaultCommand:         "run",
+			Flags: []Flag{
+				&BoolFlag{Name: "l", Local: true},
+			},
+			Commands: []*Command{
+				{
+					Name: "run",
+					Flags: []Flag{
+						&BoolFlag{Name: "l"},
+						&BoolFlag{Name: "x"},
+					},
+					Action: func(_ context.Context, c *Command) error {
+						gotLocal = c.Bool("l")
+						gotExtra = c.Bool("x")
+						return nil
+					},
+				},
+			},
+		}
+
+		require.NoError(t, cmd.Run(buildTestContext(t), []string{"c", "-lx"}))
+		assert.True(t, gotLocal)
+		assert.True(t, gotExtra)
+		assert.False(t, cmd.IsSet("l"))
+	})
+
+	t.Run("unmatched DefaultCommand still rejects unknown flags", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"c", "--nope"},
+			{"c", "-x"},
+			{"c", "-vx"},
+		} {
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				ran := false
+				cmd := &Command{
+					Name:                   "c",
+					Writer:                 io.Discard,
+					ErrWriter:              io.Discard,
+					UseShortOptionHandling: true,
+					DefaultCommand:         "missing",
+					Flags: []Flag{
+						&BoolFlag{Name: "v"},
+					},
+					Action: func(context.Context, *Command) error {
+						ran = true
+						return nil
+					},
+				}
+
+				err := cmd.Run(buildTestContext(t), args)
+				require.ErrorContains(t, err, "flag provided but not defined:")
+				assert.False(t, ran)
+			})
+		}
+	})
+}
+
 func TestDefaultCommandWithDoubleDash(t *testing.T) {
 	// Args after "--" are not flags, also when they go to the default command
 	tests := []struct {
