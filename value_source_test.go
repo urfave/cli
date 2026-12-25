@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -862,4 +863,54 @@ func TestSliceBaseRejectsAMalformedSerializedValue(t *testing.T) {
 	require.NoError(t, v.Set("a,b"))
 	require.Error(t, v.Set(slPfx()+`["c"`))
 	assert.Equal(t, []string{"a", "b"}, dest)
+}
+
+func TestMapValueSourcePointerValues(t *testing.T) {
+	port, name, debug, ratio := 8080, "app", true, 1e6
+	tags := []string{"a,b", "c"}
+	start := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	timeout := 90 * time.Second
+	portPtr := &port
+	var noPort *int
+	var noValue any
+
+	tests := []struct {
+		name  string
+		value any
+		want  string
+		found bool
+	}{
+		{name: "int", value: &port, want: "8080", found: true},
+		{name: "string", value: &name, want: "app", found: true},
+		{name: "bool", value: &debug, want: "true", found: true},
+		{name: "float", value: &ratio, want: "1000000", found: true},
+		{name: "slice", value: &tags, want: slPfx() + `["a,b","c"]`, found: true},
+		{name: "time", value: &start, want: "2026-01-02T03:04:05Z", found: true},
+		{name: "duration", value: &timeout, want: "1m30s", found: true},
+		{name: "pointer to pointer", value: &portPtr, want: "8080", found: true},
+		{name: "String method on the pointer", value: &url.URL{Scheme: "https", Host: "example.com"}, want: "https://example.com", found: true},
+		{name: "pointer to nil pointer", value: &noPort},
+		{name: "pointer to nil interface", value: &noValue},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := NewMapValueSource("key", NewMapSource("test", map[any]any{"key": tt.value}))
+			got, found := src.Lookup()
+			require.Equal(t, tt.found, found)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestMapValueSourcePointerSetsFlag(t *testing.T) {
+	port := 8080
+	config := NewMapSource("config", map[any]any{"server": map[string]*int{"port": &port}})
+	cmd := &Command{
+		Flags:  []Flag{&IntFlag{Name: "port", Sources: NewValueSourceChain(NewMapValueSource("server.port", config))}},
+		Action: func(context.Context, *Command) error { return nil },
+	}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+	require.Equal(t, 8080, cmd.Int("port"))
 }
