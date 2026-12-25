@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -255,7 +254,16 @@ func (ms *mapSource) Lookup(name string) (any, bool) {
 		case map[string]any:
 			node, ok = m[section]
 		default:
-			return nil, false
+			// Other map types, such as map[string]int. Read just this entry
+			// without copying the section.
+			rv, key := reflect.ValueOf(node), reflect.ValueOf(section)
+			if rv.Kind() != reflect.Map || !key.CanConvert(rv.Type().Key()) {
+				return nil, false
+			}
+			entry := rv.MapIndex(key.Convert(rv.Type().Key()))
+			if ok = entry.IsValid(); ok {
+				node = entry.Interface()
+			}
 		}
 		if !ok {
 			return nil, false
@@ -294,12 +302,17 @@ func (mvs *mapValueSource) lookupTextAndRaw() (string, any, bool) {
 	if !ok || v == nil {
 		return "", nil, false
 	}
-	return mapValueText(v), v, true
+	text, ok := mapValueText(v)
+	if !ok {
+		return "", nil, false
+	}
+	return text, v, true
 }
 
 // mapValueText flattens a typed map value to the text form a flag
-// parses, as Lookup has always done
-func mapValueText(v any) string {
+// parses, as Lookup has always done; ok is false for a value that
+// has nothing to parse, such as a nil pointer
+func mapValueText(v any) (string, bool) {
 	// A slice flag parses a serialized list without splitting it, so the value
 	// keeps its own separators (a comma inside an element, or a custom
 	// SliceFlagSeparator) instead of arriving as Go's "[a b]" formatting.
@@ -307,10 +320,13 @@ func mapValueText(v any) string {
 	// a string and a slice of structs to objects, and both would carry the
 	// internal prefix into a flag that cannot strip it.
 	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return "", false
+	}
 	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		if b, err := json.Marshal(v); err == nil {
+		if b, err := marshalList(v); err == nil {
 			if _, err := serializedListElements(string(b)); err == nil {
-				return slPfx() + string(b)
+				return slPfx() + string(b), true
 			}
 		}
 	}
@@ -319,14 +335,14 @@ func mapValueText(v any) string {
 	// "1e+06", which integer flags cannot parse.
 	switch f := v.(type) {
 	case float64:
-		return strconv.FormatFloat(f, 'f', -1, 64)
+		return strconv.FormatFloat(f, 'f', -1, 64), true
 	case float32:
-		return strconv.FormatFloat(float64(f), 'f', -1, 32)
+		return strconv.FormatFloat(float64(f), 'f', -1, 32), true
 	case time.Time:
-		return f.Format(time.RFC3339Nano)
+		return f.Format(time.RFC3339Nano), true
 	}
 
-	return fmt.Sprintf("%+v", v)
+	return fmt.Sprintf("%+v", v), true
 }
 
 func (mvs *mapValueSource) String() string {
@@ -344,5 +360,5 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 		return "", false
 	}
 
-	return mapValueText(v), true
+	return mapValueText(v)
 }
