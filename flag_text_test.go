@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -165,6 +166,27 @@ func TestTextValueSetNilDestination(t *testing.T) {
 	// Set is a no-op when there is no destination to unmarshal into.
 	tv := &textValue{}
 	require.NoError(t, tv.Set("anything"))
+}
+
+func TestTextFlagNilDestinationCallbacks(t *testing.T) {
+	var calls []string
+	fl := &TextFlag{
+		Name:             "level",
+		ValidateDefaults: true,
+		Validator: func(v TextMarshalUnmarshaler) error {
+			require.Nil(t, v)
+			calls = append(calls, "validator")
+			return nil
+		},
+		Action: func(_ context.Context, _ *Command, v TextMarshalUnmarshaler) error {
+			require.Nil(t, v)
+			calls = append(calls, "action")
+			return nil
+		},
+	}
+	cmd := &Command{Flags: []Flag{fl}, Writer: io.Discard}
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--level", "DEBUG"}))
+	require.Equal(t, []string{"validator", "validator", "action"}, calls)
 }
 
 func TestTextValueString(t *testing.T) {
