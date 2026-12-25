@@ -170,6 +170,9 @@ type Command struct {
 	appliedFlags []Flag
 	// flags that have been set
 	setFlags map[Flag]struct{}
+	// command line values of each multi-value flag, which is validated
+	// once parsing is done
+	multiValueArgs map[Flag]*flagArgs
 	// The parent of this command. This value will be nil for the
 	// command at the root of the graph.
 	parent *Command
@@ -459,6 +462,35 @@ func (cmd *Command) Root() *Command {
 	return cmd.parent.Root()
 }
 
+// flagArgs holds the name a flag was last given by and its values
+type flagArgs struct {
+	name string
+	vals []string
+}
+
+// multiValueFlag is a flag that can be given more than once on the command
+// line, each time adding to its value
+type multiValueFlag interface {
+	IsMultiValueFlag() bool
+	setValue(string) error
+	validate() error
+	flagBase() Flag
+}
+
+// deferValidation reports whether f is a built-in multi-value flag whose
+// Validator should run once parsing is done. A type that embeds a built-in
+// flag gets these methods promoted to it, so flagBase is compared with f to
+// make sure such a type still goes through its public Set. Because an embedded
+// flag that overrides Set cannot be distinguished from one that does not,
+// embedded flags are not deferred and their Validator runs on each occurrence.
+func deferValidation(f Flag) (multiValueFlag, bool) {
+	mf, ok := f.(multiValueFlag)
+	if !ok || mf.flagBase() != f || !mf.IsMultiValueFlag() {
+		return nil, false
+	}
+	return mf, true
+}
+
 func (cmd *Command) set(fName string, f Flag, val string) error {
 	// A persistent flag's Sources value is replaced by this one (see
 	// FlagBase.Set), so the ancestor that read it no longer counts it as set
@@ -470,8 +502,60 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 	}
 	cmd.setFlags[f] = struct{}{}
 	cmd.setMultiValueParsingConfig(f)
+	// The Validator of a multi-value flag has to see the whole value, not
+	// the part given so far, so it runs in validateMultiValueFlags instead.
+	if mf, ok := deferValidation(f); ok {
+		args := cmd.multiValueArgs[f]
+		if args == nil {
+			args = &flagArgs{}
+			cmd.multiValueArgs[f] = args
+		}
+		args.name = fName
+		args.vals = append(args.vals, val)
+		if err := mf.setValue(val); err != nil {
+			return fmt.Errorf("invalid value %q for flag -%s: %v", val, fName, err)
+		}
+		return nil
+	}
 	if err := f.Set(fName, val); err != nil {
 		return fmt.Errorf("invalid value %q for flag -%s: %v", val, fName, err)
+	}
+	return nil
+}
+
+// validateMultiValueFlags runs the Validator of each multi-value flag given
+// on the command line across cmdChain, once all of its values have been parsed
+func validateMultiValueFlags(cmdChain []*Command) error {
+	argsByFlag := map[Flag]*flagArgs{}
+	for _, c := range cmdChain {
+		for f, a := range c.multiValueArgs {
+			merged := argsByFlag[f]
+			if merged == nil {
+				merged = &flagArgs{}
+				argsByFlag[f] = merged
+			}
+			merged.name = a.name
+			merged.vals = append(merged.vals, a.vals...)
+		}
+	}
+	if len(argsByFlag) == 0 {
+		return nil
+	}
+	for _, c := range cmdChain {
+		for _, f := range c.appliedFlags {
+			args, ok := argsByFlag[f]
+			if !ok {
+				continue
+			}
+			delete(argsByFlag, f)
+			if err := f.(multiValueFlag).validate(); err != nil {
+				val := fmt.Sprintf("%q", args.vals[0])
+				if len(args.vals) > 1 {
+					val = fmt.Sprintf("%q", args.vals)
+				}
+				return fmt.Errorf("invalid value %s for flag -%s: %v", val, args.name, err)
+			}
+		}
 	}
 	return nil
 }

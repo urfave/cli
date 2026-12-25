@@ -25,6 +25,7 @@ func flagFromError(err error) (string, error) {
 
 func (cmd *Command) initAppliedFlags() {
 	cmd.setFlags = map[Flag]struct{}{}
+	cmd.multiValueArgs = map[Flag]*flagArgs{}
 	cmd.appliedFlags = cmd.allFlags()
 
 	tracef("walking command lineage for persistent flags (cmd=%[1]q)", cmd.Name)
