@@ -9660,6 +9660,100 @@ func TestCommand_RunAgainChecksRequiredFlagsAndSources(t *testing.T) {
 	r.Equal("from-env", cmd.String("name"))
 }
 
+func TestCommand_RunFromAction(t *testing.T) {
+	// An action can run its own command, or an ancestor of it, with the
+	// context it was given. That command must not get the running command
+	// as its parent: the parent chain would loop and Run never return.
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "root from a subcommand",
+			args: []string{"app", "all"},
+			want: []string{"app all []", "app build [x]"},
+		},
+		{
+			name: "root from its own action",
+			args: []string{"app"},
+			want: []string{"app []", "app build [x]"},
+		},
+		{
+			name: "subcommand from its own action",
+			args: []string{"app", "build", "--again"},
+			want: []string{"app build []", "app build [x]"},
+		},
+		{
+			name: "command from outside the tree",
+			args: []string{"app", "plugin"},
+			want: []string{"app plugin []", "app plugin other [x]"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			record := func(cmd *Command) {
+				got = append(got, fmt.Sprintf("%s %v", cmd.FullName(), cmd.Args().Slice()))
+			}
+			other := &Command{
+				Name: "other",
+				Action: func(_ context.Context, cmd *Command) error {
+					record(cmd)
+					return nil
+				},
+			}
+			cmd := &Command{
+				Name: "app",
+				Commands: []*Command{
+					{
+						Name:  "build",
+						Flags: []Flag{&BoolFlag{Name: "again"}},
+						Action: func(ctx context.Context, cmd *Command) error {
+							record(cmd)
+							if cmd.Bool("again") {
+								return cmd.Run(ctx, []string{"build", "x"})
+							}
+							return nil
+						},
+					},
+					{
+						Name: "all",
+						Action: func(ctx context.Context, cmd *Command) error {
+							record(cmd)
+							return cmd.Root().Run(ctx, []string{"app", "build", "x"})
+						},
+					},
+					{
+						Name: "plugin",
+						Action: func(ctx context.Context, cmd *Command) error {
+							record(cmd)
+							return other.Run(ctx, []string{"other", "x"})
+						},
+					},
+				},
+				Action: func(ctx context.Context, cmd *Command) error {
+					record(cmd)
+					return cmd.Run(ctx, []string{"app", "build", "x"})
+				},
+			}
+
+			ctx := buildTestContext(t)
+			done := make(chan error, 1)
+			go func() { done <- cmd.Run(ctx, tc.args) }()
+
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Run did not return")
+			}
+		})
+	}
+}
+
 func TestCommand_CommandNameAfterPositionalArg(t *testing.T) {
 	// Only the first positional argument selects a subcommand, so a
 	// command name later on is a plain argument and the flags after it
