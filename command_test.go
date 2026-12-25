@@ -3202,6 +3202,56 @@ func TestCommand_CommandNotFound(t *testing.T) {
 	assert.Equal(t, 1, counts.Total)
 }
 
+func TestCommand_CommandNotFound_InheritsFromParent(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "subcommand",
+			args: []string{"app", "remote", "nope"},
+			want: `root handler: "nope" in "app remote"`,
+		},
+		{
+			name: "help of a subcommand",
+			args: []string{"app", "remote", "help", "nope"},
+			want: `root handler: "nope" in "app remote"`,
+		},
+		{
+			name: "nearest handler",
+			args: []string{"app", "db", "migrate", "nope"},
+			want: `db handler: "nope" in "app db migrate"`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var got string
+			handler := func(owner string) CommandNotFoundFunc {
+				return func(_ context.Context, cmd *Command, name string) {
+					got = fmt.Sprintf("%s handler: %q in %q", owner, name, cmd.FullName())
+				}
+			}
+			cmd := &Command{
+				Name:            "app",
+				CommandNotFound: handler("root"),
+				Commands: []*Command{
+					{Name: "remote", Commands: []*Command{{Name: "add"}}},
+					{
+						Name:            "db",
+						CommandNotFound: handler("db"),
+						Commands:        []*Command{{Name: "migrate", Commands: []*Command{{Name: "up"}}}},
+					},
+				},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), test.args))
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
 func TestCommand_OrderOfOperations(t *testing.T) {
 	buildCmdCounts := func() (*Command, *opCounts) {
 		counts := &opCounts{}

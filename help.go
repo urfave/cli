@@ -437,7 +437,8 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 
 	tracef("no matching command found")
 
-	if cmd.CommandNotFound == nil {
+	commandNotFound := findCommandNotFound(cmd)
+	if commandNotFound == nil {
 		errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
 
 		if cmd.suggestEnabled() {
@@ -460,7 +461,7 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 	}
 
 	tracef("running CommandNotFound func for %[1]q", commandName)
-	cmd.CommandNotFound(ctx, cmd, commandName)
+	commandNotFound(ctx, cmd, commandName)
 
 	return nil
 }
