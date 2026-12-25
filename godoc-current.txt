@@ -1715,6 +1715,10 @@ type Value interface {
     flag.Value interface
 
 type ValueCreator[T any, C any] interface {
+	// Create returns a Value that holds the T and stores what it parses in
+	// the *T. If a Validator rejects a parsed value, the flag calls Create
+	// again with the T that Get returned before. So Set must not change the
+	// elements of that T in place, and any other state of the Value is lost.
 	Create(T, *T, C) Value
 	ToString(T) string
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -64,6 +65,21 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	*i.slice = parsed
 	i.elems.hasBeenSet = true
 	return nil
+}
+
+// rollback returns a function that undoes the next Set. An append can write to
+// the spare capacity of the slice, which the caller can see through a longer one.
+func (i *SliceBase[T, C, VC]) rollback() func() {
+	before, list := *i, i.Value()
+	spare := list[len(list):cap(list)]
+	saved := slices.Clone(spare)
+	return func() {
+		copy(spare, saved)
+		*i = before
+		if i.slice != nil {
+			*i.slice = list
+		}
+	}
 }
 
 func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
