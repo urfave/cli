@@ -1059,6 +1059,89 @@ func TestCompletionRunsBeforeChain(t *testing.T) {
 	r.Equal("ready\n", out.String())
 }
 
+func TestCompletionReadsFlagSources(t *testing.T) {
+	// The Sources of the flags of the command being completed are read
+	// before Before and ShellComplete run, as they are in a normal run.
+	tests := []struct {
+		name string
+		args []string
+		port string
+		want string
+	}{
+		{
+			name: "root",
+			args: []string{"app", completionFlag},
+			port: "80",
+			want: "[token] token=secret\n",
+		},
+		{
+			name: "subcommand",
+			args: []string{"app", "deploy", completionFlag},
+			port: "80",
+			want: "[token region zones port] token=secret region=eu zones=[a b] port=80\n",
+		},
+		{
+			name: "command line takes precedence",
+			args: []string{"app", "deploy", "--region", "us", completionFlag},
+			port: "80",
+			want: "[token region zones port] token=secret region=us zones=[a b] port=80\n",
+		},
+		{
+			name: "invalid value is ignored",
+			args: []string{"app", "deploy", completionFlag},
+			port: "http",
+			want: "[token region zones] token=secret region=eu zones=[a b] port=8080\n",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("APP_TOKEN", "secret")
+			t.Setenv("APP_REGION", "eu")
+			t.Setenv("APP_ZONES", "a;b")
+			t.Setenv("APP_PORT", test.port)
+
+			out := &bytes.Buffer{}
+			cmd := &Command{
+				Name:                  "app",
+				EnableShellCompletion: true,
+				Writer:                out,
+				Flags:                 []Flag{&StringFlag{Name: "token", Sources: EnvVars("APP_TOKEN")}},
+				Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+					if cmd.String("token") == "" {
+						return ctx, errors.New("no token")
+					}
+					return ctx, nil
+				},
+				ShellComplete: func(_ context.Context, cmd *Command) {
+					fmt.Fprintf(cmd.Writer, "%v token=%s\n", cmd.FlagNames(), cmd.String("token"))
+				},
+				Commands: []*Command{
+					{
+						Name:               "deploy",
+						SliceFlagSeparator: ";",
+						Flags: []Flag{
+							&StringFlag{Name: "region", Sources: EnvVars("APP_REGION")},
+							&StringSliceFlag{Name: "zones", Sources: EnvVars("APP_ZONES")},
+							&IntFlag{Name: "port", Value: 8080, Sources: EnvVars("APP_PORT")},
+						},
+						ShellComplete: func(_ context.Context, cmd *Command) {
+							fmt.Fprintf(
+								cmd.Writer, "%v token=%s region=%s zones=%v port=%d\n",
+								cmd.FlagNames(), cmd.String("token"), cmd.String("region"), cmd.StringSlice("zones"), cmd.Int("port"),
+							)
+						},
+					},
+				},
+			}
+
+			r := require.New(t)
+			r.NoError(cmd.Run(buildTestContext(t), test.args))
+			r.Equal(test.want, out.String())
+		})
+	}
+}
+
 func TestCompletionReturnsBeforeError(t *testing.T) {
 	beforeErr := errors.New("load config")
 	completed := false
