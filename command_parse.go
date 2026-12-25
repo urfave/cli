@@ -97,7 +97,7 @@ func (p *parser) keepTerminated() {
 	cmd := p.cmd
 	// The default command parses these arguments again, so it needs the "--"
 	// too, unless they start with the name of a subcommand to run instead.
-	keepTerminator := cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
+	keepTerminator := cmd.hasDefaultCommand()
 	if len(p.args) == 0 && len(p.rest) > 1 {
 		// Resolve the name the way the dispatch does, which also reports an
 		// ambiguous prefix.
@@ -172,7 +172,8 @@ func (p *parser) parseFlag(token string) error {
 		if flags[i] = findFlag(cmd.appliedFlags, n); flags[i] != nil {
 			continue
 		}
-		if cmd.completing() || i == 0 && cmd.DefaultCommand != "" {
+		// No flag is set yet, so the default command can take the whole group.
+		if cmd.completing() || cmd.hasDefaultCommand() {
 			p.keepRest()
 			return nil
 		}
@@ -245,4 +246,9 @@ func (p *parser) matchesCommandPrefix(arg string) bool {
 	// Leave them alone, so that the dispatch in run reports the prefix.
 	child, err := p.firstCommand(arg)
 	return err != nil || (child != nil && hasPrefix(child))
+}
+
+// hasDefaultCommand reports whether DefaultCommand names a subcommand.
+func (cmd *Command) hasDefaultCommand() bool {
+	return cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
 }
