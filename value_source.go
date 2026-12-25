@@ -39,6 +39,19 @@ type rawValueSource interface {
 	lookupRaw() (any, bool)
 }
 
+// textAndRawValueSource is implemented by sources that can report a
+// value's text form and its underlying typed form from a single
+// lookup. Callers that need both must use this instead of calling
+// Lookup and lookupRaw separately: a source is not required to
+// return the same value twice, so two lookups could observe two
+// different values.
+type textAndRawValueSource interface {
+	// lookupTextAndRaw returns the text form, the underlying typed
+	// value (nil when the source carries no typed value), and
+	// whether a value was found, all from one lookup
+	lookupTextAndRaw() (string, any, bool)
+}
+
 // MapSource is a source which can be used to look up a value
 // based on a key
 // typically for use with a cli.Flag
@@ -104,6 +117,26 @@ func (vsc *ValueSourceChain) GoString() string {
 func (vsc *ValueSourceChain) Lookup() (string, bool) {
 	s, _, ok := vsc.LookupWithSource()
 	return s, ok
+}
+
+// lookupTextAndRaw resolves the chain in order, like Lookup, and
+// carries the typed value of whichever element resolved, so a typed
+// value stays typed when it sits behind one or more nested chains.
+// Each element is looked up at most once.
+func (vsc *ValueSourceChain) lookupTextAndRaw() (string, any, bool) {
+	for _, src := range vsc.Chain {
+		if rs, ok := src.(textAndRawValueSource); ok {
+			if text, raw, found := rs.lookupTextAndRaw(); found {
+				return text, raw, true
+			}
+			continue
+		}
+		if text, found := src.Lookup(); found {
+			return text, nil, true
+		}
+	}
+
+	return "", nil, false
 }
 
 func (vsc *ValueSourceChain) LookupWithSource() (string, ValueSource, bool) {
@@ -253,6 +286,49 @@ func (mvs *mapValueSource) lookupRaw() (any, bool) {
 	return v, true
 }
 
+// lookupTextAndRaw performs a single map lookup and derives both
+// the text form and the typed value from that one result
+func (mvs *mapValueSource) lookupTextAndRaw() (string, any, bool) {
+	v, ok := mvs.ms.Lookup(mvs.key)
+	// A key without a value, such as "port:" in YAML, has nothing to parse.
+	if !ok || v == nil {
+		return "", nil, false
+	}
+	return mapValueText(v), v, true
+}
+
+// mapValueText flattens a typed map value to the text form a flag
+// parses, as Lookup has always done
+func mapValueText(v any) string {
+	// A slice flag parses a serialized list without splitting it, so the value
+	// keeps its own separators (a comma inside an element, or a custom
+	// SliceFlagSeparator) instead of arriving as Go's "[a b]" formatting.
+	// Only a list of scalars has a form a flag can decode: a []byte marshals to
+	// a string and a slice of structs to objects, and both would carry the
+	// internal prefix into a flag that cannot strip it.
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+		if b, err := json.Marshal(v); err == nil {
+			if _, err := serializedListElements(string(b)); err == nil {
+				return slPfx() + string(b)
+			}
+		}
+	}
+
+	// encoding/json decodes numbers as float64; %+v would print 1000000 as
+	// "1e+06", which integer flags cannot parse.
+	switch f := v.(type) {
+	case float64:
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(f), 'f', -1, 32)
+	case time.Time:
+		return f.Format(time.RFC3339Nano)
+	}
+
+	return fmt.Sprintf("%+v", v)
+}
+
 func (mvs *mapValueSource) String() string {
 	return fmt.Sprintf("key %[1]q from %[2]s", mvs.key, mvs.ms.String())
 }
@@ -268,31 +344,5 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 		return "", false
 	}
 
-	// A slice flag parses a serialized list without splitting it, so the value
-	// keeps its own separators (a comma inside an element, or a custom
-	// SliceFlagSeparator) instead of arriving as Go's "[a b]" formatting.
-	// Only a list of scalars has a form a flag can decode: a []byte marshals to
-	// a string and a slice of structs to objects, and both would carry the
-	// internal prefix into a flag that cannot strip it.
-	rv := reflect.ValueOf(v)
-	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		if b, err := json.Marshal(v); err == nil {
-			if _, err := serializedListElements(string(b)); err == nil {
-				return slPfx() + string(b), true
-			}
-		}
-	}
-
-	// encoding/json decodes numbers as float64; %+v would print 1000000 as
-	// "1e+06", which integer flags cannot parse.
-	switch f := v.(type) {
-	case float64:
-		return strconv.FormatFloat(f, 'f', -1, 64), true
-	case float32:
-		return strconv.FormatFloat(float64(f), 'f', -1, 32), true
-	case time.Time:
-		return f.Format(time.RFC3339Nano), true
-	}
-
-	return fmt.Sprintf("%+v", v), true
+	return mapValueText(v), true
 }
