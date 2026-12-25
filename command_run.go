@@ -192,6 +192,13 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	tracef("using post-parse arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
 
 	if shouldRunCompletion(cmd) {
+		// Before and ShellComplete can read the flags, so apply their Sources
+		// first, as a normal run does below. A value that does not parse is
+		// ignored, like one on the command line, so completion still works.
+		for _, flag := range cmd.allFlags() {
+			_ = flag.PostParse()
+		}
+
 		var beforeErr error
 		if ctx, beforeErr = runBefore(ctx, commandChain(cmd)); beforeErr != nil {
 			return ctx, beforeErr
