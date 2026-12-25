@@ -111,6 +111,15 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 	return nil
 }
 
+func (i *MapBase[T, C, VC]) snapshot() func() {
+	prevSet := i.hasBeenSet
+	prevDict := maps.Clone(*i.dict)
+	return func() {
+		i.hasBeenSet = prevSet
+		*i.dict = prevDict
+	}
+}
+
 // String returns a readable representation of this value (for usage defaults)
 func (i *MapBase[T, C, VC]) String() string {
 	v := i.Value()

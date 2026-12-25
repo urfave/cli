@@ -41,6 +41,18 @@ func (f *genericValue) Set(s string) error {
 	return err
 }
 
+func (f *genericValue) snapshot() func() {
+	if f.val == nil {
+		return func() {}
+	}
+	orig := f.val.String()
+	return func() {
+		if f.val.String() != orig {
+			_ = f.val.Set(orig)
+		}
+	}
+}
+
 func (f *genericValue) Get() any {
 	if f.val != nil {
 		return f.val.Get()

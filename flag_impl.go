@@ -20,6 +20,10 @@ type boolFlag interface {
 	IsBoolFlag() bool
 }
 
+type snapshotter interface {
+	snapshot() func()
+}
+
 type multiValueParsingConfig struct {
 	// SliceFlagSeparator is used to customize the separator for SliceFlag, the default is ","
 	SliceFlagSeparator string
@@ -293,6 +297,7 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 
 	// save the text of the default before the first value changes it; on
 	// later calls GetValue returns the saved text
+	prevSavedDefault, prevHasSavedDefault := f.savedDefault, f.hasSavedDefault
 	if reflect.TypeFor[T]().Kind() == reflect.Interface {
 		f.savedDefault = f.GetValue()
 		f.hasSavedDefault = true
@@ -306,12 +311,37 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 		if f.Destination != nil {
 			saved = *f.Destination
 		}
+		var restorePrev func()
+		if f.Validator != nil {
+			if s, ok := f.value.(snapshotter); ok {
+				restorePrev = s.snapshot()
+			}
+		}
 		value := f.newValue()
 		if err := value.Set(val); err != nil {
 			if f.Destination != nil {
 				*f.Destination = saved
 			}
+			f.savedDefault, f.hasSavedDefault = prevSavedDefault, prevHasSavedDefault
 			return err
+		}
+		if f.Validator != nil {
+			prevValue := f.value
+			f.value = value
+			if err := f.Validator(f.getTypedValue()); err != nil {
+				f.value = prevValue
+				if f.Destination != nil {
+					*f.Destination = saved
+				}
+				if restorePrev != nil {
+					restorePrev()
+				}
+				if u, ok := any(&f.Config).(interface{ uncount(int) }); ok {
+					u.uncount(1)
+				}
+				f.savedDefault, f.hasSavedDefault = prevSavedDefault, prevHasSavedDefault
+				return err
+			}
 		}
 		f.value = value
 		f.fromSource = false
@@ -325,17 +355,43 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 		if f.count == 1 && f.OnlyOnce {
 			return fmt.Errorf("can't duplicate this flag")
 		}
+		var restore func()
+		var prevVal T
+		if f.Validator != nil {
+			if s, ok := f.value.(snapshotter); ok {
+				restore = s.snapshot()
+			} else {
+				prevVal = f.getTypedValue()
+			}
+		}
 		if err := f.value.Set(val); err != nil {
+			f.savedDefault, f.hasSavedDefault = prevSavedDefault, prevHasSavedDefault
 			return err
+		}
+		if f.Validator != nil {
+			if err := f.Validator(f.getTypedValue()); err != nil {
+				if restore != nil {
+					restore()
+				} else {
+					dest := f.Destination
+					if dest == nil {
+						dest = new(T)
+					}
+					f.value = f.creator.Create(prevVal, dest, f.Config)
+					if cf, ok := f.value.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
+						cf.setMultiValueParsingConfig(*f.multiValueConfig)
+					}
+				}
+				if u, ok := any(&f.Config).(interface{ uncount(int) }); ok {
+					u.uncount(1)
+				}
+				f.savedDefault, f.hasSavedDefault = prevSavedDefault, prevHasSavedDefault
+				return err
+			}
 		}
 	}
 	f.count++
 	f.hasBeenSet = true
-	if f.Validator != nil {
-		if err := f.Validator(f.getTypedValue()); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

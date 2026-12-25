@@ -67,6 +67,18 @@ func (t *textValue) Set(val string) error {
 	return err
 }
 
+func (t *textValue) snapshot() func() {
+	if t.destination == nil {
+		return func() {}
+	}
+	orig := t.String()
+	return func() {
+		if t.String() != orig {
+			_ = t.destination.UnmarshalText([]byte(orig))
+		}
+	}
+}
+
 func (t *textValue) Get() any { return t.destination }
 
 func (t *textValue) String() string {

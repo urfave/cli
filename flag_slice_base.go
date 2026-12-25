@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -121,6 +122,15 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	*i.slice = parsed
 	i.hasBeenSet = true
 	return nil
+}
+
+func (i *SliceBase[T, C, VC]) snapshot() func() {
+	prevSet := i.hasBeenSet
+	prevSlice := slices.Clone(*i.slice)
+	return func() {
+		i.hasBeenSet = prevSet
+		*i.slice = prevSlice
+	}
 }
 
 // String returns a readable representation of this value (for usage defaults)
