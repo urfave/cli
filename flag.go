@@ -215,6 +215,12 @@ type sourceFlag interface {
 	isFromSource() bool
 }
 
+// sourceError is the error of a flag whose Sources value could not be used.
+type sourceError struct {
+	flag sourceFlag
+	err  error
+}
+
 // Flag is a common interface related to parsing flags in cli.
 // For more advanced flag parsing techniques, it is recommended that
 // this interface be implemented.
