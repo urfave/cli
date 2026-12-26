@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"context"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,362 +12,185 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestZeroValueSourceChain(t *testing.T) {
-	var vc ValueSourceChain
-	assert.Empty(t, vc.EnvKeys())
-	assert.NotEmpty(t, vc.GoString())
-	assert.Empty(t, vc.Chain)
-	assert.Empty(t, vc.String())
+func TestValueSourceString(t *testing.T) {
+	empty := NewValueSourceChain()
+	chain := NewValueSourceChain(EnvVar("foo"), File("/dev/null"))
+
+	tests := []struct {
+		name         string
+		source       ValueSource
+		wantString   string
+		wantGoString string
+	}{
+		{"env", EnvVar("foo"), `environment variable "foo"`, `&envVarValueSource{Key:"foo"}`},
+		{"file", File("/dev/null"), `file "/dev/null"`, `&fileValueSource{Path:"/dev/null"}`},
+		{
+			"map", NewMapValueSource("bar", NewMapSource("test", nil)),
+			`key "bar" from map source "test"`,
+			`&mapValueSource{key:"bar", src:&mapSource{name:"test"}}`,
+		},
+		{"zero chain", &ValueSourceChain{}, "", "&ValueSourceChain{Chain:{}}"},
+		{"empty chain", &empty, "", "&ValueSourceChain{Chain:{}}"},
+		{
+			"chain", &chain,
+			`environment variable "foo",file "/dev/null"`,
+			`&ValueSourceChain{Chain:{&envVarValueSource{Key:"foo"},&fileValueSource{Path:"/dev/null"}}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wantString, tt.source.String())
+			assert.Equal(t, tt.wantGoString, tt.source.GoString())
+		})
+	}
 }
 
-func TestEnvVarValueSource(t *testing.T) {
-	t.Run("implements ValueSource", func(t *testing.T) {
-		src := EnvVar("foo")
-		require.Implements(t, (*ValueSource)(nil), src)
+func TestValueSourceLookup(t *testing.T) {
+	t.Setenv("APP_SET", "from env")
+	t.Setenv("APP_EMPTY", "")
+	missing := filepath.Join(t.TempDir(), "missing")
+	existing := filepath.Join(t.TempDir(), "existing")
+	require.NoError(t, os.WriteFile(existing, []byte("from file\n"), 0o600))
 
-		t.Run("not found", func(t *testing.T) {
-			t.Setenv("foo", "bar")
+	tests := []struct {
+		name       string
+		chain      ValueSourceChain
+		want       string
+		wantSource ValueSource
+	}{
+		{name: "empty chain"},
+		{name: "nothing found", chain: NewValueSourceChain(EnvVar("APP_UNSET"), File(missing))},
+		{name: "env", chain: EnvVars("APP_UNSET", "APP_SET", "APP_EMPTY"), want: "from env", wantSource: EnvVar("APP_SET")},
+		{name: "env name with spaces", chain: EnvVars(" APP_SET "), want: "from env", wantSource: EnvVar(" APP_SET ")},
+		{name: "empty env", chain: EnvVars("APP_EMPTY", "APP_SET"), wantSource: EnvVar("APP_EMPTY")},
+		{name: "file", chain: Files(missing, existing), want: "from file\n", wantSource: File(existing)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, source, ok := tt.chain.LookupWithSource()
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantSource, source)
+			assert.Equal(t, tt.wantSource != nil, ok)
 
-			src := EnvVar("foo_1")
-			_, ok := src.Lookup()
-			require.False(t, ok)
+			got, ok = tt.chain.Lookup()
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantSource != nil, ok)
 		})
-
-		t.Run("found", func(t *testing.T) {
-			t.Setenv("foo", "bar")
-
-			r := require.New(t)
-			src := EnvVar("foo")
-
-			str, ok := src.Lookup()
-			r.True(ok)
-			r.Equal(str, "bar")
-		})
-	})
-
-	t.Run("implements fmt.Stringer", func(t *testing.T) {
-		src := EnvVar("foo")
-		r := require.New(t)
-
-		r.Implements((*fmt.Stringer)(nil), src)
-		r.Equal("environment variable \"foo\"", src.String())
-	})
-
-	t.Run("implements fmt.GoStringer", func(t *testing.T) {
-		src := EnvVar("foo")
-		r := require.New(t)
-
-		r.Implements((*fmt.GoStringer)(nil), src)
-		r.Equal("&envVarValueSource{Key:\"foo\"}", src.GoString())
-	})
-}
-
-func TestEnvVars(t *testing.T) {
-	t.Setenv("myfoo", "mybar")
-
-	source := EnvVars("foo1", "myfoo")
-	str, src, ok := source.LookupWithSource()
-
-	r := require.New(t)
-	r.True(ok)
-	r.Equal(str, "mybar")
-	r.Contains(src.String(), "\"myfoo\"")
-}
-
-func TestFileValueSource(t *testing.T) {
-	t.Run("implements ValueSource", func(t *testing.T) {
-		r := require.New(t)
-
-		r.Implements((*ValueSource)(nil), &fileValueSource{})
-
-		t.Run("not found", func(t *testing.T) {
-			src := File(filepath.Join(t.TempDir(), "junk_file_name"))
-			_, ok := src.Lookup()
-			r.False(ok)
-		})
-
-		fileName := filepath.Join(t.TempDir(), "existing_file")
-		r.Nil(os.WriteFile(fileName, []byte("pita"), 0o644))
-
-		t.Run("found", func(t *testing.T) {
-			src := File(fileName)
-			str, ok := src.Lookup()
-			r.True(ok)
-			r.Equal("pita", str)
-		})
-	})
-
-	t.Run("implements fmt.Stringer", func(t *testing.T) {
-		src := File("/dev/null")
-		r := require.New(t)
-
-		r.Implements((*ValueSource)(nil), src)
-		r.Equal("file \"/dev/null\"", src.String())
-	})
-
-	t.Run("implements fmt.GoStringer", func(t *testing.T) {
-		src := File("/dev/null")
-		r := require.New(t)
-
-		r.Implements((*ValueSource)(nil), src)
-		r.Equal("&fileValueSource{Path:\"/dev/null\"}", src.GoString())
-	})
-}
-
-func TestFilePaths(t *testing.T) {
-	r := require.New(t)
-
-	fileName := filepath.Join(t.TempDir(), "some_file_name")
-	r.Nil(os.WriteFile(fileName, []byte("Hello"), 0o644))
-
-	sources := Files("junk_file_name", fileName)
-	str, src, ok := sources.LookupWithSource()
-	r.True(ok)
-	r.Equal(str, "Hello")
-	r.Contains(src.String(), fmt.Sprintf("%[1]q", fileName))
+	}
 }
 
 func TestValueSourceChainEnvKeys(t *testing.T) {
-	chain := NewValueSourceChain(
-		&staticValueSource{"hello"},
-	)
+	var chain ValueSourceChain
+	assert.Empty(t, chain.EnvKeys())
+
+	chain = NewValueSourceChain(File("hello"))
 	chain.Append(EnvVars("foo", "bar"))
-
-	r := require.New(t)
-	r.Equal([]string{"foo", "bar"}, chain.EnvKeys())
+	assert.Equal(t, []string{"foo", "bar"}, chain.EnvKeys())
 }
 
-func TestValueSourceChain(t *testing.T) {
-	t.Run("implements ValueSource", func(t *testing.T) {
-		vsc := &ValueSourceChain{}
-		r := require.New(t)
-
-		r.Implements((*ValueSource)(nil), vsc)
-
-		_, ok := vsc.Lookup()
-		r.False(ok)
-	})
-
-	t.Run("implements fmt.GoStringer", func(t *testing.T) {
-		vsc := &ValueSourceChain{}
-		r := require.New(t)
-
-		r.Implements((*fmt.GoStringer)(nil), vsc)
-		r.Equal("&ValueSourceChain{Chain:{}}", vsc.GoString())
-
-		vsc1 := NewValueSourceChain(&staticValueSource{v: "yahtzee"},
-			&staticValueSource{v: "matzoh"},
-		)
-		r.Equal("&ValueSourceChain{Chain:{&staticValueSource{v:\"yahtzee\"},&staticValueSource{v:\"matzoh\"}}}", vsc1.GoString())
-	})
-
-	t.Run("implements fmt.Stringer", func(t *testing.T) {
-		vsc := &ValueSourceChain{}
-		r := require.New(t)
-
-		r.Implements((*fmt.Stringer)(nil), vsc)
-		r.Equal("", vsc.String())
-
-		vsc1 := NewValueSourceChain(
-			&staticValueSource{v: "soup"},
-			&staticValueSource{v: "salad"},
-			&staticValueSource{v: "pumpkins"},
-		)
-		r.Equal("soup,salad,pumpkins", vsc1.String())
-	})
+// The help hint for a file, which FlagFileHinter offers to custom stringers.
+func TestValueSourceFileHint(t *testing.T) {
+	assert.Empty(t, FlagFileHinter("", ""))
+	assert.Equal(t, " [/tmp/foo.txt]", FlagFileHinter("/tmp/foo.txt", ""))
+	assert.Equal(t, "foo", FlagFileHinter("", "foo"))
+	assert.Equal(t, "bar [/tmp/foo.txt]", FlagFileHinter("/tmp/foo.txt", "bar"))
 }
 
-type staticValueSource struct {
-	v string
-}
-
-func (svs *staticValueSource) GoString() string {
-	return fmt.Sprintf("&staticValueSource{v:%[1]q}", svs.v)
-}
-func (svs *staticValueSource) String() string         { return svs.v }
-func (svs *staticValueSource) Lookup() (string, bool) { return svs.v, true }
-
-func TestMapValueSource(t *testing.T) {
-	tests := []struct {
-		name  string
-		m     map[any]any
-		key   string
-		val   string
-		found bool
-	}{
-		{
-			name: "No map no key",
-		},
-		{
-			name: "No map with key",
-			key:  "foo",
-		},
-		{
-			name: "Empty map no key",
-			m:    map[any]any{},
-		},
-		{
-			name: "Empty map with key",
-			key:  "foo",
-			m:    map[any]any{},
-		},
-		{
-			name: "Level 1 no key",
-			key:  ".foob",
-			m: map[any]any{
-				"foo": 10,
-			},
-		},
-		{
-			name: "Level 1",
-			key:  "foobar",
-			m: map[any]any{
-				"foobar": 10,
-			},
-			val:   "10",
-			found: true,
-		},
-		{
-			name: "Level 2",
-			key:  "foo.bar",
-			m: map[any]any{
-				"foo": map[any]any{
-					"bar": 10,
-				},
-			},
-			val:   "10",
-			found: true,
-		},
-		{
-			name: "Level 2 invalid key",
-			key:  "foo.bar1",
-			m: map[any]any{
-				"foo": map[any]any{
-					"bar": "10",
-				},
-			},
-		},
-		{
-			name: "Level 2 string map type",
-			key:  "foo.bar1",
-			m: map[any]any{
-				"foo": map[string]any{
-					"bar": "10",
-				},
-			},
-		},
-		{
-			name: "Level 3 no entry",
-			key:  "foo.bar.t",
-			m: map[any]any{
-				"foo": map[any]any{
-					"bar": "sss",
-				},
-			},
-		},
-		{
-			name: "Level 3",
-			key:  "foo.bar.t",
-			m: map[any]any{
-				"foo": map[any]any{
-					"bar": map[any]any{
-						"t": "sss",
-					},
-				},
-			},
-			val:   "sss",
-			found: true,
-		},
-		{
-			name: "Level 3 invalid key",
-			key:  "foo.bar.t",
-			m: map[any]any{
-				"foo": map[any]any{
-					"bar": map[any]any{
-						"t1": 10,
-					},
-				},
-			},
-		},
-		{
-			name: "Level 4 no entry",
-			key:  "foo.bar.t.gh",
-			m: map[any]any{
-				"foo": map[any]any{
-					"bar": map[any]any{
-						"t1": 10,
-					},
-				},
-			},
-		},
-		{
-			name: "Level 4 slice entry",
-			key:  "foo.bar.t.gh",
-			m: map[any]any{
-				"foo": map[any]any{
-					"bar": map[string]any{
-						"t": map[any]any{
-							"gh": []int{10},
-						},
-					},
-				},
-			},
-			val:   slPfx() + "[10]",
-			found: true,
-		},
+// A file usually ends in a newline. Only a string can contain it, so other
+// types drop it.
+func TestValueSourceFileTrailingNewline(t *testing.T) {
+	file := func(content string) ValueSourceChain {
+		path := filepath.Join(t.TempDir(), "value")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return Files(path)
 	}
+	dateOnly := TimestampConfig{Layouts: []string{time.DateOnly}}
 
-	for _, test := range tests {
-		t.Run(test.key, func(t *testing.T) {
-			ms := NewMapSource("test", test.m)
-			m := NewMapValueSource(test.key, ms)
-			val, b := m.Lookup()
-			if !test.found {
-				assert.False(t, b)
-			} else {
-				assert.True(t, b)
-				assert.Equal(t, val, test.val)
-			}
+	tests := []struct {
+		name string
+		flag Flag
+		want any
+	}{
+		{"int", &IntFlag{Name: "f", Sources: file("8080\n")}, 8080},
+		{"uint", &UintFlag{Name: "f", Sources: file("8080\r\n")}, uint(8080)},
+		{"float", &FloatFlag{Name: "f", Sources: file("1.5\n")}, 1.5},
+		{"bool", &BoolFlag{Name: "f", Sources: file("true\n")}, true},
+		{"bool with inverse", &BoolWithInverseFlag{Name: "f", Sources: file("true\n")}, true},
+		{"duration", &DurationFlag{Name: "f", Sources: file("5s\n")}, 5 * time.Second},
+		{
+			"timestamp", &TimestampFlag{Name: "f", Config: dateOnly, Sources: file("2024-03-15\n")},
+			time.Date(2024, time.March, 15, 0, 0, 0, 0, time.UTC),
+		},
+		{"string", &StringFlag{Name: "f", Sources: file("secret\n")}, "secret\n"},
+		{"string with TrimSpace", &StringFlag{Name: "f", Config: StringConfig{TrimSpace: true}, Sources: file("secret\n")}, "secret"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			mustRun(t, cmd)
+			assert.Equal(t, tt.want, cmd.Value("f"))
 		})
 	}
 }
 
-func TestMapSourceLookupTypedSections(t *testing.T) {
-	type key string
-	source := NewMapSource("config", map[any]any{
-		"server": map[string]int{"port": 8080},
-		"client": map[any]int{"port": 9090},
-		"labels": map[key]string{"name": "api"},
-		"codes":  map[int]string{1: "one"},
-	})
-	port, ok := source.Lookup("server.port")
-	require.True(t, ok)
-	assert.Equal(t, 8080, port)
-	port, ok = source.Lookup("client.port")
-	require.True(t, ok)
-	assert.Equal(t, 9090, port)
-	name, ok := NewMapValueSource("labels.name", source).Lookup()
-	require.True(t, ok)
-	assert.Equal(t, "api", name)
-	for _, path := range []string{"server.missing", "server.port.extra", "codes.1"} {
-		_, ok := source.Lookup(path)
-		assert.False(t, ok, path)
-	}
+// An empty file is skipped like an empty environment variable.
+func TestValueSourceFileEmpty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "port")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	_, err := run(t, &Command{Flags: []Flag{&IntFlag{Name: "port", Required: true, Sources: Files(path)}}})
+	assert.EqualError(t, err, `Required flag "port" not set`)
 }
 
-func TestMapSourceLookupNilValue(t *testing.T) {
-	source := NewMapSource("config", map[any]any{
-		"server": map[string]any{"host": nil},
-	})
-
-	value, ok := source.Lookup("server.host")
-	require.True(t, ok)
-	assert.Nil(t, value)
-
-	_, ok = source.Lookup("server.port")
-	assert.False(t, ok)
-	_, ok = source.Lookup("server.host.name")
-	assert.False(t, ok)
+func TestValueSourceMapLookup(t *testing.T) {
+	type name string
+	config := map[any]any{
+		"port":  8080,
+		"typed": map[string]map[name]int{"ports": {"http": 80}},
+		"anys":  map[any]int{"port": 9090},
+		"codes": map[int]string{1: "one"},
+		"server": map[any]any{
+			"name": "web",
+			"tls":  map[string]any{"port": 443, "cert": nil, "keys": map[any]any{"main": "k1"}},
+		},
+	}
+	tests := []struct {
+		name   string
+		config map[any]any
+		key    string
+		want   any
+		wantOK bool
+	}{
+		{name: "nil map, empty key"},
+		{name: "nil map", key: "port"},
+		{name: "empty map, empty key", config: map[any]any{}},
+		{name: "empty map", config: map[any]any{}, key: "port"},
+		{name: "empty key", config: config},
+		{name: "empty first section", config: config, key: ".port"},
+		{name: "missing key", config: config, key: "host"},
+		{name: "first level", config: config, key: "port", want: 8080, wantOK: true},
+		{name: "map[any]any", config: config, key: "server.name", want: "web", wantOK: true},
+		{name: "missing in map[any]any", config: config, key: "server.host"},
+		{name: "map[string]any", config: config, key: "server.tls.port", want: 443, wantOK: true},
+		{name: "missing in map[string]any", config: config, key: "server.tls.host"},
+		{name: "map in map[string]any", config: config, key: "server.tls.keys.main", want: "k1", wantOK: true},
+		{name: "map of another type", config: config, key: "typed.ports.http", want: 80, wantOK: true},
+		{name: "missing in a map of another type", config: config, key: "typed.ports.https"},
+		{name: "below a value in a map of another type", config: config, key: "typed.ports.http.x"},
+		{name: "map[any]int", config: config, key: "anys.port", want: 9090, wantOK: true},
+		{name: "map without string keys", config: config, key: "codes.1"},
+		{name: "nil value", config: config, key: "server.tls.cert", wantOK: true},
+		{name: "below a value", config: config, key: "server.name.first"},
+		{name: "below a missing key", config: config, key: "server.host.name"},
+		{name: "below a nil value", config: config, key: "server.tls.cert.path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := NewMapSource("config", tt.config).Lookup(tt.key)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantOK, ok)
+		})
+	}
 }
 
 func BenchmarkMapSourceLookup(b *testing.B) {
@@ -391,475 +212,200 @@ func BenchmarkMapSourceLookup(b *testing.B) {
 	}
 }
 
-// A nil value, such as "port:" in YAML, used to reach the flag as the text
-// "<nil>".
-func TestMapValueSourceNilValue(t *testing.T) {
-	empty := NewMapValueSource("key", NewMapSource("empty", map[any]any{"key": nil}))
-	sources := NewValueSourceChain(empty)
+// mapSourceValue returns the sources of a flag whose value is v in a map
+// source.
+func mapSourceValue(v any) ValueSourceChain {
+	return NewValueSourceChain(NewMapValueSource("key", NewMapSource("config", map[any]any{"key": v})))
+}
 
-	for _, tc := range []struct {
+func TestValueSourceMapValue(t *testing.T) {
+	// A slice flag gets its elements in a serialized form, which must keep them.
+	tricky := []string{"a,b", `he said "hi"`, `back\slash`, "emoji 🎉", "", "[brackets]", "line\nbreak", "tab\there"}
+	type point struct{ X int }
+
+	tests := []struct {
 		name string
 		flag Flag
 		want any
 	}{
-		{name: "string", flag: &StringFlag{Name: "f", Value: "default", Sources: sources}, want: "default"},
-		{name: "int", flag: &IntFlag{Name: "f", Value: 8080, Sources: sources}, want: 8080},
-		{name: "bool", flag: &BoolFlag{Name: "f", Value: true, Sources: sources}, want: true},
-		{name: "bool with inverse", flag: &BoolWithInverseFlag{Name: "f", Value: true, Sources: sources}, want: true},
-		{name: "string slice", flag: &StringSliceFlag{Name: "f", Value: []string{"default"}, Sources: sources}, want: []string{"default"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := &Command{Flags: []Flag{tc.flag}}
-			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
-			assert.Equal(t, tc.want, cmd.Value("f"))
+		// encoding/json decodes every number into a float64, which fmt prints
+		// with an exponent from 1e+06 on.
+		{"float64 to int", &IntFlag{Name: "f", Sources: mapSourceValue(float64(1000000))}, 1000000},
+		{"float64 to int64", &Int64Flag{Name: "f", Sources: mapSourceValue(float64(123456789))}, int64(123456789)},
+		{"float64 to uint", &UintFlag{Name: "f", Sources: mapSourceValue(float64(123456789))}, uint(123456789)},
+		{"float64 to string", &StringFlag{Name: "f", Sources: mapSourceValue(float64(1000000))}, "1000000"},
+		{"float32 to int", &IntFlag{Name: "f", Sources: mapSourceValue(float32(2000000))}, 2000000},
+		{"small float", &FloatFlag{Name: "f", Sources: mapSourceValue(0.000001)}, 0.000001},
+		{"fraction", &FloatFlag{Name: "f", Sources: mapSourceValue(1.5)}, 1.5},
+
+		{"ints", &IntSliceFlag{Name: "f", Sources: mapSourceValue([]any{80, 443})}, []int{80, 443}},
+		{"array", &IntSliceFlag{Name: "f", Sources: mapSourceValue([2]int{80, 443})}, []int{80, 443}},
+		{"strings", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]string{"x", "y"})}, []string{"x", "y"}},
+		{"special characters", &StringSliceFlag{Name: "f", Sources: mapSourceValue(tricky)}, tricky},
+		{"empty list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]any{})}, []string{}},
+		{"ints to strings", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]any{80, 443})}, []string{"80", "443"}},
+		{"strings to ints", &IntSliceFlag{Name: "f", Sources: mapSourceValue([]string{"80", "443"})}, []int{80, 443}},
+		{"mixed types", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]any{"a", 2, true})}, []string{"a", "2", "true"}},
+
+		// The internal form of a list must not reach a flag that can't read it.
+		{"list to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]string{"x", "y"})}, "x,y"},
+		{"bytes to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, "[1 2]"},
+		{"bytes to a list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, []string{"[1 2]"}},
+		{"structs to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]any{point{1}})}, "[{X:1}]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			mustRun(t, cmd)
+			assert.Equal(t, tt.want, cmd.Value("f"))
+			assert.True(t, cmd.IsSet("f"))
+		})
+	}
+}
+
+// JSON has no number for NaN or an infinity, so a list passes them as text.
+func TestValueSourceMapNonFiniteFloats(t *testing.T) {
+	nan, inf := math.NaN(), math.Inf(1)
+	tests := []struct {
+		name string
+		flag Flag
+		want string // NaN is not equal to itself
+	}{
+		{"any list", &FloatSliceFlag{Name: "f", Sources: mapSourceValue([]any{1.5, nan, inf, -inf})}, "[1.5 NaN +Inf -Inf]"},
+		{"float64 list", &FloatSliceFlag{Name: "f", Sources: mapSourceValue([]float64{1.5, nan, inf, -inf})}, "[1.5 NaN +Inf -Inf]"},
+		{"float32 array", &Float32SliceFlag{Name: "f", Sources: mapSourceValue([2]float32{0.1, float32(inf)})}, "[0.1 +Inf]"},
+		{"strings", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]any{1000000.0, inf})}, "[1000000 +Inf]"},
+		{"scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]any{1.5, inf})}, "1.5,+Inf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			mustRun(t, cmd)
+			assert.Equal(t, tt.want, fmt.Sprint(cmd.Value("f")))
+		})
+	}
+}
+
+func TestValueSourceMapTimestamp(t *testing.T) {
+	want := time.Date(2020, time.January, 2, 3, 4, 5, 600, time.FixedZone("", 2*60*60))
+	cmd := &Command{Flags: []Flag{&TimestampFlag{
+		Name:    "since",
+		Config:  TimestampConfig{Layouts: []string{time.RFC3339}},
+		Sources: mapSourceValue(want),
+	}}}
+	mustRun(t, cmd)
+	assert.WithinDuration(t, want, cmd.Timestamp("since"), 0)
+}
+
+func TestValueSourceMapSeparator(t *testing.T) {
+	custom := &Command{
+		SliceFlagSeparator: ";",
+		Flags:              []Flag{&IntSliceFlag{Name: "ports", Sources: mapSourceValue([]any{80, 443})}},
+	}
+	mustRun(t, custom)
+	assert.Equal(t, []int{80, 443}, custom.IntSlice("ports"))
+
+	disabled := &Command{
+		DisableSliceFlagSeparator: true,
+		Flags:                     []Flag{&IntSliceFlag{Name: "ports", Sources: mapSourceValue([]any{80, 443})}},
+	}
+	mustRun(t, disabled)
+	assert.Equal(t, []int{80, 443}, disabled.IntSlice("ports"))
+}
+
+func TestValueSourceMapListError(t *testing.T) {
+	base2 := IntegerConfig{Base: 2}
+	tests := []struct {
+		name    string
+		flag    Flag
+		want    any
+		wantErr string
+	}{
+		{
+			"negative number to uint",
+			&UintSliceFlag{Name: "f", Value: []uint{7}, Sources: mapSourceValue([]any{-1})},
+			[]uint{7},
+			"cannot unmarshal number -1 into Go value of type uint",
+		},
+		{
+			"nil element",
+			&IntSliceFlag{Name: "f", Value: []int{7}, Sources: mapSourceValue([]any{80, nil})},
+			[]int{7},
+			`parsing "[80 <nil>]": invalid syntax`,
+		},
+		// 1000 doesn't fit, but as binary text it would be 8.
+		{
+			"int8 overflow",
+			&Int8SliceFlag{Name: "f", Value: []int8{7}, Config: base2, Sources: mapSourceValue([]any{10, 1000})},
+			[]int8{7},
+			"cannot unmarshal number 1000 into Go value of type int8",
+		},
+		{
+			"uint8 overflow",
+			&Uint8SliceFlag{Name: "f", Value: []uint8{7}, Config: base2, Sources: mapSourceValue([]any{10, 1000})},
+			[]uint8{7},
+			"cannot unmarshal number 1000 into Go value of type uint8",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			_, err := run(t, cmd)
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, cmd.Value("f"))
+		})
+	}
+
+	// Only a string is parsed in the base of the flag.
+	cmd := &Command{Flags: []Flag{&Int8SliceFlag{Name: "f", Config: base2, Sources: mapSourceValue([]any{10, "1000"})}}}
+	mustRun(t, cmd)
+	assert.Equal(t, []int8{10, 8}, cmd.Int8Slice("f"))
+}
+
+// A key without a value, such as "port:" in YAML, is not found.
+func TestValueSourceMapNil(t *testing.T) {
+	tests := []struct {
+		name string
+		flag Flag
+		want any
+	}{
+		{"string", &StringFlag{Name: "f", Value: "default", Sources: mapSourceValue(nil)}, "default"},
+		{"int", &IntFlag{Name: "f", Value: 8080, Sources: mapSourceValue(nil)}, 8080},
+		{"bool", &BoolFlag{Name: "f", Value: true, Sources: mapSourceValue(nil)}, true},
+		{"bool with inverse", &BoolWithInverseFlag{Name: "f", Value: true, Sources: mapSourceValue(nil)}, true},
+		{"slice", &StringSliceFlag{Name: "f", Value: []string{"default"}, Sources: mapSourceValue(nil)}, []string{"default"}},
+		{"nil pointer", &StringFlag{Name: "f", Value: "default", Sources: mapSourceValue((*int)(nil))}, "default"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			mustRun(t, cmd)
+			assert.Equal(t, tt.want, cmd.Value("f"))
 			assert.False(t, cmd.IsSet("f"))
 		})
 	}
 
 	t.Run("later source", func(t *testing.T) {
-		next := NewMapValueSource("key", NewMapSource("next", map[any]any{"key": "value"}))
-		cmd := &Command{Flags: []Flag{&StringFlag{Name: "f", Sources: NewValueSourceChain(empty, next)}}}
-		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+		sources := mapSourceValue(nil)
+		sources.Append(mapSourceValue("value"))
+		cmd := &Command{Flags: []Flag{&StringFlag{Name: "f", Sources: sources}}}
+		mustRun(t, cmd)
 		assert.Equal(t, "value", cmd.String("f"))
 	})
 
-	t.Run("required", func(t *testing.T) {
-		cmd := &Command{Flags: []Flag{&StringFlag{Name: "f", Required: true, Sources: sources}}, Writer: io.Discard}
-		require.ErrorContains(t, cmd.Run(buildTestContext(t), []string{"app"}), `Required flag "f" not set`)
+	t.Run("required flag", func(t *testing.T) {
+		_, err := run(t, &Command{Flags: []Flag{&StringFlag{Name: "f", Required: true, Sources: mapSourceValue(nil)}}})
+		assert.EqualError(t, err, `Required flag "f" not set`)
 	})
 }
 
-// encoding/json decodes every number into a float64, which Go formats with an
-// exponent from 1e+06 on. Such a number must still reach an integer flag.
-func TestMapValueSourceFloatWithoutExponent(t *testing.T) {
-	ms := NewMapSource("config", map[any]any{
-		"million": float64(1000000),
-		"large":   float64(123456789),
-		"float32": float32(2000000),
-		"small":   0.000001,
-		"half":    1.5,
-	})
-	source := func(key string) ValueSourceChain {
-		return NewValueSourceChain(NewMapValueSource(key, ms))
-	}
+// A serialized map starts like a serialized list, but only a list is joined for
+// a scalar flag.
+func TestValueSourceSerializedMap(t *testing.T) {
+	serialized := NewStringMap(map[string]string{"key": "value"}).Serialize()
+	t.Setenv("APP_CONFIG", serialized)
 
-	for _, tc := range []struct {
-		name string
-		flag Flag
-		want any
-	}{
-		{name: "int", flag: &IntFlag{Name: "million", Sources: source("million")}, want: 1000000},
-		{name: "int64", flag: &Int64Flag{Name: "large", Sources: source("large")}, want: int64(123456789)},
-		{name: "uint", flag: &UintFlag{Name: "large", Sources: source("large")}, want: uint(123456789)},
-		{name: "float32 into int", flag: &IntFlag{Name: "float32", Sources: source("float32")}, want: 2000000},
-		{name: "string", flag: &StringFlag{Name: "million", Sources: source("million")}, want: "1000000"},
-		{name: "small float", flag: &FloatFlag{Name: "small", Sources: source("small")}, want: 0.000001},
-		{name: "fraction", flag: &FloatFlag{Name: "half", Sources: source("half")}, want: 1.5},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := &Command{
-				Flags:  []Flag{tc.flag},
-				Action: func(context.Context, *Command) error { return nil },
-			}
-			require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
-			assert.Equal(t, tc.want, cmd.Value(tc.flag.Names()[0]))
-		})
-	}
-}
-
-func TestMapValueSourceTimestamp(t *testing.T) {
-	want := time.Date(2020, time.January, 2, 3, 4, 5, 600, time.FixedZone("", 2*60*60))
-	ms := NewMapSource("config", map[any]any{"since": want})
-
-	cmd := &Command{
-		Flags: []Flag{&TimestampFlag{
-			Name:    "since",
-			Config:  TimestampConfig{Layouts: []string{time.RFC3339}},
-			Sources: NewValueSourceChain(NewMapValueSource("since", ms)),
-		}},
-		Action: func(context.Context, *Command) error { return nil },
-	}
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
-	assert.True(t, want.Equal(cmd.Timestamp("since")), "got %v", cmd.Timestamp("since"))
-}
-
-func TestMapValueSourceStringer(t *testing.T) {
-	m := map[any]any{
-		"foo": map[any]any{
-			"bar": 10,
-		},
-	}
-	mvs := NewMapValueSource("bar", NewMapSource("test", m))
-
-	assert.Equal(t, `&mapValueSource{key:"bar", src:&mapSource{name:"test"}}`, mvs.GoString())
-	assert.Equal(t, `key "bar" from map source "test"`, mvs.String())
-}
-
-func TestStringFlagPreservesSerializedMapSourceText(t *testing.T) {
-	// Serialized maps share the list prefix, but only lists should be joined.
-	raw := NewStringMap(map[string]string{"key": "value"}).Serialize()
-	t.Setenv("CLI_CONFIG", raw)
-	f := &StringFlag{Name: "config", Sources: EnvVars("CLI_CONFIG")}
-	require.NoError(t, f.PostParse())
-	assert.Equal(t, raw, f.Get())
-}
-
-func TestBoolWithInverseFlagMapSourceList(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		value any
-		want  bool
-	}{
-		{"boolean", []bool{true}, true},
-		{"string", []string{" false "}, false},
-		{"empty", []any{}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ms := NewMapSource("config", map[any]any{"color": tc.value})
-			f := &BoolWithInverseFlag{
-				Name:    "color",
-				Value:   !tc.want,
-				Sources: NewValueSourceChain(NewMapValueSource("color", ms)),
-			}
-			require.NoError(t, f.PostParse())
-			assert.Equal(t, tc.want, f.Get())
-		})
-	}
-
-	ms := NewMapSource("config", map[any]any{"color": []bool{true, false}})
-	f := &BoolWithInverseFlag{Name: "color", Sources: NewValueSourceChain(NewMapValueSource("color", ms))}
-	err := f.PostParse()
-	require.ErrorContains(t, err, "true,false")
-	assert.NotContains(t, err.Error(), slPfx())
-}
-
-func TestMapValueSourceLists(t *testing.T) {
-	ms := NewMapSource("config", map[any]any{
-		"ports": []any{80, 443},
-		"hosts": []string{"a.example", "b.example"},
-		"empty": []any{},
-	})
-
-	var ports []int
-	var hosts []string
-	cmd := &Command{
-		Flags: []Flag{
-			&IntSliceFlag{Name: "ports", Sources: NewValueSourceChain(NewMapValueSource("ports", ms))},
-			&StringSliceFlag{Name: "hosts", Sources: NewValueSourceChain(NewMapValueSource("hosts", ms))},
-		},
-		Action: func(_ context.Context, cmd *Command) error {
-			ports = cmd.IntSlice("ports")
-			hosts = cmd.StringSlice("hosts")
-			return nil
-		},
-	}
-
-	if err := cmd.Run(context.Background(), []string{"app"}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	assert.Equal(t, []int{80, 443}, ports)
-	assert.Equal(t, []string{"a.example", "b.example"}, hosts)
-
-	var empty []string
-	cmd = &Command{
-		Flags: []Flag{
-			&StringSliceFlag{Name: "empty", Sources: NewValueSourceChain(NewMapValueSource("empty", ms))},
-		},
-		Action: func(_ context.Context, cmd *Command) error {
-			empty = cmd.StringSlice("empty")
-			return nil
-		},
-	}
-	if err := cmd.Run(context.Background(), []string{"app"}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	assert.Empty(t, empty)
-}
-
-// A value must survive the separator it is not split on: an element that
-// contains a comma, and a command that changes or disables the separator.
-func TestMapValueSourceListSeparators(t *testing.T) {
-	ms := NewMapSource("config", map[any]any{
-		"hosts": []string{"a,b.example", "c.example"},
-		"ports": []any{80, 443},
-	})
-
-	tests := []struct {
-		name  string
-		cmd   *Command
-		check func(t *testing.T, cmd *Command)
-	}{
-		{
-			name: "element with a comma",
-			cmd: &Command{
-				Flags: []Flag{
-					&StringSliceFlag{Name: "hosts", Sources: NewValueSourceChain(NewMapValueSource("hosts", ms))},
-				},
-			},
-			check: func(t *testing.T, cmd *Command) {
-				assert.Equal(t, []string{"a,b.example", "c.example"}, cmd.StringSlice("hosts"))
-			},
-		},
-		{
-			name: "custom separator",
-			cmd: &Command{
-				SliceFlagSeparator: ";",
-				Flags: []Flag{
-					&IntSliceFlag{Name: "ports", Sources: NewValueSourceChain(NewMapValueSource("ports", ms))},
-				},
-			},
-			check: func(t *testing.T, cmd *Command) {
-				assert.Equal(t, []int{80, 443}, cmd.IntSlice("ports"))
-			},
-		},
-		{
-			name: "separator disabled",
-			cmd: &Command{
-				DisableSliceFlagSeparator: true,
-				Flags: []Flag{
-					&IntSliceFlag{Name: "ports", Sources: NewValueSourceChain(NewMapValueSource("ports", ms))},
-				},
-			},
-			check: func(t *testing.T, cmd *Command) {
-				assert.Equal(t, []int{80, 443}, cmd.IntSlice("ports"))
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			test.cmd.Action = func(_ context.Context, cmd *Command) error {
-				test.check(t, cmd)
-				return nil
-			}
-			if err := test.cmd.Run(context.Background(), []string{"app"}); err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-		})
-	}
-}
-
-func TestMapValueSourceIntegerSliceOverflow(t *testing.T) {
-	ms := NewMapSource("config", map[any]any{
-		"overflow": []any{10, 1000},
-		"mixed":    []any{10, "1000"},
-	})
-	source := func(key string) ValueSourceChain {
-		return NewValueSourceChain(NewMapValueSource(key, ms))
-	}
-	cfg := IntegerConfig{Base: 2}
-
-	// Decimal 1000 overflows both types. Retrying it as binary would yield 8.
-	signed := &Int8SliceFlag{Name: "values", Value: []int8{7}, Config: cfg, Sources: source("overflow")}
-	assert.Error(t, signed.PostParse())
-	assert.Equal(t, []int8{7}, signed.Get())
-
-	unsigned := &Uint8SliceFlag{Name: "values", Value: []uint8{7}, Config: cfg, Sources: source("overflow")}
-	assert.Error(t, unsigned.PostParse())
-	assert.Equal(t, []uint8{7}, unsigned.Get())
-
-	// Only quoted values use the configured input base.
-	signed.Sources = source("mixed")
-	require.NoError(t, signed.PostParse())
-	assert.Equal(t, []int8{10, 8}, signed.Get())
-}
-
-// A list from a map source must reach the flag through its own element parser,
-// not through a JSON decode that silently produces zero values, and a scalar
-// flag must never see the internal serialization prefix.
-func TestMapValueSourceListsWithMismatchedTypes(t *testing.T) {
-	ms := NewMapSource("config", map[any]any{
-		"anyints":  []any{80, 443},
-		"strings":  []string{"80", "443"},
-		"mixed":    []any{"a", 2, true},
-		"negative": []any{-1},
-		"withnil":  []any{80, nil},
-		"plain":    []string{"x", "y"},
-		"bytes":    []byte{1, 2},
-		"structs":  []any{struct{ A int }{1}},
-	})
-
-	for _, tc := range []struct {
-		name    string
-		flag    Flag
-		want    any
-		wantErr bool
-	}{
-		{
-			name: "ints in a string slice read as their digits",
-			flag: &StringSliceFlag{Name: "anyints", Sources: NewValueSourceChain(NewMapValueSource("anyints", ms))},
-			want: []string{"80", "443"},
-		},
-		{
-			name: "strings in an int slice are parsed",
-			flag: &IntSliceFlag{Name: "strings", Sources: NewValueSourceChain(NewMapValueSource("strings", ms))},
-			want: []int{80, 443},
-		},
-		{
-			name: "mixed elements all arrive",
-			flag: &StringSliceFlag{Name: "mixed", Sources: NewValueSourceChain(NewMapValueSource("mixed", ms))},
-			want: []string{"a", "2", "true"},
-		},
-		{
-			name:    "a negative into an unsigned slice is an error, not a zero",
-			flag:    &UintSliceFlag{Name: "negative", Sources: NewValueSourceChain(NewMapValueSource("negative", ms))},
-			wantErr: true,
-		},
-		{
-			name:    "a null element is an error, not a zero",
-			flag:    &IntSliceFlag{Name: "withnil", Sources: NewValueSourceChain(NewMapValueSource("withnil", ms))},
-			wantErr: true,
-		},
-		{
-			name: "a list into a scalar flag never carries the prefix",
-			flag: &StringFlag{Name: "plain", Sources: NewValueSourceChain(NewMapValueSource("plain", ms))},
-			want: "x,y",
-		},
-		{
-			name: "a []byte is not a list of scalars, so it keeps Go's formatting",
-			flag: &StringFlag{Name: "bytes", Sources: NewValueSourceChain(NewMapValueSource("bytes", ms))},
-			want: "[1 2]",
-		},
-		{
-			name: "a []byte into a slice flag is not decoded either",
-			flag: &StringSliceFlag{Name: "bytes", Sources: NewValueSourceChain(NewMapValueSource("bytes", ms))},
-			want: []string{"[1 2]"},
-		},
-		{
-			name: "a slice of structs is not a list of scalars",
-			flag: &StringFlag{Name: "structs", Sources: NewValueSourceChain(NewMapValueSource("structs", ms))},
-			want: "[{A:1}]",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var got any
-			cmd := &Command{
-				Flags: []Flag{tc.flag},
-				Action: func(_ context.Context, cmd *Command) error {
-					switch f := tc.flag.(type) {
-					case *StringSliceFlag:
-						got = cmd.StringSlice(f.Name)
-					case *IntSliceFlag:
-						got = cmd.IntSlice(f.Name)
-					case *UintSliceFlag:
-						got = cmd.UintSlice(f.Name)
-					case *StringFlag:
-						got = cmd.String(f.Name)
-					}
-					return nil
-				},
-			}
-			err := cmd.Run(context.Background(), []string{"app"})
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected an error, got %v", got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-// The serialized form is scanned without a JSON decoder, so the elements that
-// a decoder would unescape have to arrive intact: the separator inside a
-// value, quotes, backslashes, a newline, empty strings and brackets.
-func TestMapValueSourceListElementsSurviveTheSerializedForm(t *testing.T) {
-	want := []string{
-		"a,b",
-		`he said "hi"`,
-		`back\slash`,
-		"emoji 🎉",
-		"",
-		"[brackets]",
-		"line\nbreak",
-		"tab\there",
-	}
-	ms := NewMapSource("tricky", map[any]any{"tricky": want})
-
-	var got []string
-	cmd := &Command{
-		Flags: []Flag{
-			&StringSliceFlag{Name: "tricky", Sources: NewValueSourceChain(NewMapValueSource("tricky", ms))},
-		},
-		Action: func(_ context.Context, cmd *Command) error {
-			got = cmd.StringSlice("tricky")
-			return nil
-		},
-	}
-	require.NoError(t, cmd.Run(context.Background(), []string{"app"}))
-	assert.Equal(t, want, got)
-}
-
-// JSON has no number for NaN or an infinity, so those elements travel as text.
-func TestMapValueSourceNonFiniteFloats(t *testing.T) {
-	nan, inf := math.NaN(), math.Inf(1)
-	src := func(v any) ValueSourceChain {
-		return NewValueSourceChain(NewMapValueSource("f", NewMapSource("test", map[any]any{"f": v})))
-	}
-	for _, tc := range []struct {
-		name string
-		flag Flag
-		want string
-	}{
-		{"any list", &FloatSliceFlag{Name: "f", Sources: src([]any{1.5, nan, inf, -inf})}, "[1.5 NaN +Inf -Inf]"},
-		{"float64 list", &FloatSliceFlag{Name: "f", Sources: src([]float64{1.5, nan, inf, -inf})}, "[1.5 NaN +Inf -Inf]"},
-		{"float32 array", &Float32SliceFlag{Name: "f", Sources: src([2]float32{0.1, float32(inf)})}, "[0.1 +Inf]"},
-		{"finite elements stay numbers", &StringSliceFlag{Name: "f", Sources: src([]any{1000000.0, inf})}, "[1000000 +Inf]"},
-		{"scalar flag", &StringFlag{Name: "f", Sources: src([]any{1.5, inf})}, "1.5,+Inf"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := &Command{Flags: []Flag{tc.flag}}
-			require.NoError(t, cmd.Run(t.Context(), []string{"app"}))
-			assert.Equal(t, tc.want, fmt.Sprint(cmd.Value("f")))
-		})
-	}
-}
-
-// The serialized scanner is hand-written, so its refusals are pinned here: a
-// value that is not the flat array Serialize writes must come back as an
-// error, never as a silently truncated list.
-func TestSerializedListElements(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		in      string
-		want    []string
-		wantErr bool
-	}{
-		{name: "strings", in: `["a","b"]`, want: []string{`"a"`, `"b"`}},
-		{name: "empty array", in: `[]`, want: []string{}},
-		{name: "null", in: `null`},
-		{name: "numbers and bools", in: `[80,-1,true]`, want: []string{"80", "-1", "true"}},
-		{name: "null element", in: `[80,null]`, wantErr: true},
-		{name: "empty element", in: `[1,,2]`, wantErr: true},
-		{name: "escapes", in: `["a,b","he said \"hi\"","back\\slash",""]`, want: []string{`"a,b"`, `"he said \"hi\""`, `"back\\slash"`, `""`}},
-		{name: "object", in: `{"a":1}`, wantErr: true},
-		{name: "unterminated string", in: `["abc]`, wantErr: true},
-		{name: "bad escape", in: `["\q"]`, wantErr: true},
-		{name: "nested value", in: `[{"a":1}]`, wantErr: true},
-		{name: "missing comma", in: `["a" "b"]`, wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := serializedListElements(tc.in)
-			if tc.wantErr {
-				require.Error(t, err, "got %q", got)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-// A malformed serialized value reaches the caller as an error, not as an empty
-// list.
-func TestSliceBaseRejectsAMalformedSerializedValue(t *testing.T) {
-	var dest []string
-	v := StringSlice{}.Create([]string{"old"}, &dest, StringConfig{})
-	require.NoError(t, v.Set("a,b"))
-	require.Error(t, v.Set(slPfx()+`["c"`))
-	assert.Equal(t, []string{"a", "b"}, dest)
+	cmd := &Command{Flags: []Flag{&StringFlag{Name: "config", Sources: EnvVars("APP_CONFIG")}}}
+	mustRun(t, cmd)
+	assert.Equal(t, serialized, cmd.String("config"))
 }

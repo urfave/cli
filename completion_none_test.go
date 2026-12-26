@@ -3,62 +3,53 @@
 package cli
 
 import (
-	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestNoCompletionTag(t *testing.T) {
-	newCmd := func(out *bytes.Buffer) *Command {
-		return &Command{
-			Name:                  "app",
-			EnableShellCompletion: true,
-			Writer:                out,
-			Commands:              []*Command{{Name: "sub"}},
-			Action: func(context.Context, *Command) error {
-				t.Error("action must not run for a completion request")
-				return nil
-			},
-		}
+func TestNoCompletionCommand(t *testing.T) {
+	codes := captureExit(t)
+	cmd := &Command{
+		EnableShellCompletion:           true,
+		ConfigureShellCompletionCommand: func(*Command) { t.Error("there is no command to configure") },
 	}
 
-	t.Run("no default completion", func(t *testing.T) {
-		var out bytes.Buffer
-		cmd := newCmd(&out)
-		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", completionFlag}))
-		assert.Empty(t, out.String())
-		assert.Nil(t, cmd.ShellComplete)
-	})
+	_, err := run(t, cmd, "completion")
+	assert.EqualError(t, err, "No help topic for 'completion'")
+	assert.Equal(t, []int{3}, *codes)
+	assert.Nil(t, cmd.Command("completion"))
+}
 
-	t.Run("no completion command", func(t *testing.T) {
-		var out bytes.Buffer
-		cmd := newCmd(&out)
-		cmd.Action = nil
-		cmd.ConfigureShellCompletionCommand = func(*Command) {
-			t.Error("there is no completion command to configure")
-		}
-		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "help"}))
-		assert.Nil(t, cmd.Command(completionCommandName))
-	})
-
-	t.Run("custom ShellComplete", func(t *testing.T) {
-		var out bytes.Buffer
-		cmd := newCmd(&out)
-		cmd.ShellComplete = func(_ context.Context, cmd *Command) {
-			_, _ = cmd.Root().Writer.Write([]byte("custom\n"))
-		}
-		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", completionFlag}))
-		assert.Equal(t, "custom\n", out.String())
-	})
-
-	t.Run("explicit DefaultCompleteWithFlags", func(t *testing.T) {
-		var out bytes.Buffer
-		cmd := newCmd(&out)
-		cmd.ShellComplete = DefaultCompleteWithFlags
-		require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", completionFlag}))
-		assert.Contains(t, out.String(), "sub\n")
-	})
+// A request for completions never runs the action. Only a ShellComplete that
+// the program sets answers it.
+func TestNoCompletionRequest(t *testing.T) {
+	tests := []struct {
+		name     string
+		complete ShellCompleteFunc
+		want     string
+	}{
+		{name: "default"},
+		{
+			name:     "custom function",
+			complete: func(_ context.Context, cmd *Command) { fmt.Fprintln(cmd.Root().Writer, "custom") },
+			want:     "custom\n",
+		},
+		{name: "DefaultCompleteWithFlags", complete: DefaultCompleteWithFlags, want: "sub\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{
+				EnableShellCompletion: true,
+				HideHelp:              true,
+				ShellComplete:         tt.complete,
+				Commands:              []*Command{{Name: "sub"}},
+				Action:                func(context.Context, *Command) error { return errors.New("the action ran") },
+			}
+			assert.Equal(t, tt.want, mustRun(t, cmd, completionFlag))
+		})
+	}
 }

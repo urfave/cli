@@ -48,7 +48,8 @@ func ExampleCommand_Run_shellComplete_bash_withLongFlag() {
 				Aliases: []string{"x"},
 			},
 			&cli.StringFlag{
-				Name: "some-flag,s",
+				Name:    "some-flag",
+				Aliases: []string{"s"},
 			},
 			&cli.StringFlag{
 				Name: "similar-flag",
