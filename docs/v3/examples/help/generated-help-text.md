@@ -100,3 +100,46 @@ func main() {
 	(&cli.Command{}).Run(context.Background(), os.Args)
 }
 ```
+
+#### Formatting a repeatable flag
+
+For a repeatable flag such as a `StringSliceFlag`, the default help repeats the
+names in brackets to show that you can pass the flag more than once. For example,
+`--interface string, -i string [ --interface string, -i string ]` means you can
+pass `--interface eth0 -i eth1`.
+
+To show the names just once, use `SetStringer` on that flag. This changes its
+help text without restricting how often you can pass it or changing other flags.
+The tab separates the names from the usage text for alignment.
+
+<!-- {
+  "args": ["&#45;&#45;help"],
+  "output": "&#45;&#45;interface value, &#45;i value[[:space:]]+Select active interface to use"
+} -->
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+
+	"github.com/urfave/cli/v3"
+)
+
+func main() {
+	interfaces := &cli.StringSliceFlag{
+		Name:    "interface",
+		Aliases: []string{"i"},
+		Usage:   "Select active interface to use",
+	}
+	interfaces.SetStringer(func(f cli.Flag) string {
+		return cli.FlagNamePrefixer(f.Names(), "value") + "\t" + interfaces.Usage
+	})
+
+	cmd := &cli.Command{Flags: []cli.Flag{interfaces}}
+	if err := cmd.Run(context.Background(), os.Args); err != nil {
+		log.Fatal(err)
+	}
+}
+```
