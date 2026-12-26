@@ -800,6 +800,41 @@ func TestRunCommandNotFound(t *testing.T) {
 	})
 }
 
+func TestRunCommandNotFoundOfParent(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "subcommand", args: []string{"remote", "nope"}, want: `root handler: "nope" in "app remote"`},
+		{name: "help of a subcommand", args: []string{"remote", "help", "nope"}, want: `root handler: "nope" in "app remote"`},
+		{name: "nearest handler", args: []string{"db", "migrate", "nope"}, want: `db handler: "nope" in "app db migrate"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got string
+			handler := func(owner string) CommandNotFoundFunc {
+				return func(_ context.Context, cmd *Command, name string) {
+					got = fmt.Sprintf("%s handler: %q in %q", owner, name, cmd.FullName())
+				}
+			}
+			cmd := &Command{
+				CommandNotFound: handler("root"),
+				Commands: []*Command{
+					{Name: "remote", Commands: []*Command{{Name: "add"}}},
+					{
+						Name:            "db",
+						CommandNotFound: handler("db"),
+						Commands:        []*Command{{Name: "migrate", Commands: []*Command{{Name: "up"}}}},
+					},
+				},
+			}
+			assert.Empty(t, mustRun(t, cmd, tt.args...))
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestRunDefaultCommand(t *testing.T) {
 	tests := []struct {
 		name        string
