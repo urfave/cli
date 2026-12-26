@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -10,166 +9,134 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFishCompletion(t *testing.T) {
-	// Given
-	cmd := buildExtendedTestCommand()
-	cmd.Flags = append(cmd.Flags,
-		&StringFlag{
-			Name:      "logfile",
-			TakesFile: true,
-		},
-		&StringSliceFlag{
-			Name:      "foofile",
-			TakesFile: true,
-		})
+// fishCompletions returns the complete commands of the fish script of cmd.
+func fishCompletions(t *testing.T, cmd *Command) []string {
+	t.Helper()
 
-	// When
-	res, err := cmd.ToFishCompletion()
-
-	// Then
+	script, err := cmd.ToFishCompletion()
 	require.NoError(t, err)
-	expectFileContent(t, "testdata/expected-fish-full.fish", res)
 
-	// calling it again gives the same completions
-	res2, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-	require.Equal(t, res, res2)
+	var completions []string
+	for line := range strings.Lines(script) {
+		if strings.HasPrefix(line, "complete ") {
+			completions = append(completions, strings.TrimSuffix(line, "\n"))
+		}
+	}
+	return completions
 }
 
-func TestFishCompletionShortAndLongNames(t *testing.T) {
-	// fish reads the argument of -s as a group of one-character options, so a
-	// name that is longer than one character must be given with -l, and a
-	// one-character name must be given with -s, wherever it appears in the
-	// flag's list of names.
-	cmd := &Command{
-		Name: "greet",
-		Flags: []Flag{
-			&BoolFlag{Name: "verbose", Aliases: []string{"loud", "v"}},
-			&StringFlag{Name: "o", Aliases: []string{"output", "out"}},
-		},
+func TestFishCompletion(t *testing.T) {
+	fileFlag := func() Flag {
+		return &StringFlag{Name: "flag", Aliases: []string{"fl", "f"}, TakesFile: true}
+	}
+	anotherFlag := func() Flag {
+		return &BoolFlag{Name: "another-flag", Aliases: []string{"b"}, Usage: "another usage text"}
+	}
+	subCommandFlag := func() Flag {
+		return &BoolFlag{Name: "sub-command-flag", Aliases: []string{"s"}, Usage: "some usage text"}
 	}
 
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-
-	assert.Contains(t, res, "complete -c greet -n '__fish_greet_no_subcommand' -f -l verbose -l loud -s v")
-	assert.Contains(t, res, "complete -c greet -n '__fish_greet_no_subcommand' -f -s o -l output -l out -r")
-	assert.NotContains(t, res, " -s loud")
-	assert.NotContains(t, res, " -s output")
-	assert.NotContains(t, res, " -l o ")
-}
-
-func TestFishCompletionBackslashEscaping(t *testing.T) {
-	// Inside fish single-quoted strings the only escape sequences are \\ and
-	// \', so a backslash in a description must be emitted as \\. An unescaped
-	// backslash silently corrupts the description, and a trailing one turns the
-	// closing quote into an escaped quote, leaving the string unterminated.
-	// Ref: https://fishshell.com/docs/current/language.html
 	cmd := &Command{
 		Name: "greet",
 		Flags: []Flag{
-			&StringFlag{
-				Name:  "path",
-				Usage: `match \d+ then C:\tmp\`,
-			},
+			&StringFlag{Name: "socket", Aliases: []string{"s"}, Usage: "some 'usage' text", TakesFile: true},
+			&StringFlag{Name: "flag", Aliases: []string{"fl", "f"}},
+			anotherFlag(),
+			&BoolFlag{Name: "hidden-flag", Hidden: true},
+			&StringFlag{Name: "logfile", TakesFile: true},
+			&StringSliceFlag{Name: "foofile", TakesFile: true},
 		},
 		Commands: []*Command{
 			{
-				Name:  "win",
-				Usage: `run under C:\sys\`,
+				Name:    "config",
+				Aliases: []string{"c"},
+				Usage:   "another usage test",
+				Flags:   []Flag{fileFlag(), anotherFlag()},
+				Commands: []*Command{{
+					Name:    "sub-config",
+					Aliases: []string{"s", "ss"},
+					Usage:   "another usage test",
+					Flags:   []Flag{&StringFlag{Name: "sub-flag", Aliases: []string{"sub-fl", "s"}}, subCommandFlag()},
+				}},
+			},
+			{Name: "info", Aliases: []string{"i", "in"}, Usage: "retrieve generic information"},
+			{Name: "some-command"},
+			{Name: "hidden-command", Hidden: true, Flags: []Flag{&BoolFlag{Name: "completable"}}},
+			{
+				Name:    "usage",
+				Aliases: []string{"u"},
+				Usage:   "standard usage text",
+				Flags:   []Flag{fileFlag(), anotherFlag()},
+				Commands: []*Command{{
+					Name:    "sub-usage",
+					Aliases: []string{"su"},
+					Usage:   "standard usage text",
+					Flags:   []Flag{subCommandFlag()},
+				}},
 			},
 		},
 	}
 
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-
-	// Both the flag and the subcommand descriptions must have their backslashes
-	// doubled in the generated `-d '...'` tokens.
-	assert.Contains(t, res, `-d 'match \\d+ then C:\\tmp\\'`)
-	assert.Contains(t, res, `-d 'run under C:\\sys\\'`)
+	// Calling it again changes nothing.
+	for range 2 {
+		script, err := cmd.ToFishCompletion()
+		require.NoError(t, err)
+		assertGolden(t, "expected-fish-full.fish", script)
+	}
 }
 
-func TestFishCompletionShellComplete(t *testing.T) {
-	cmd := buildExtendedTestCommand()
-	cmd.ShellComplete = func(context.Context, *Command) {}
+func TestFishCompletionFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		flag Flag
+		want string
+	}{
+		// "-s" takes one character, and "-l" any other name.
+		{name: "short alias", flag: &BoolFlag{Name: "verbose", Aliases: []string{"loud", "v"}}, want: "-f -l verbose -l loud -s v"},
+		{name: "short name", flag: &StringFlag{Name: "o", Aliases: []string{"output", "out"}}, want: "-f -s o -l output -l out -r"},
 
-	configCmd := cmd.Command("config")
-	configCmd.ShellComplete = func(context.Context, *Command) {}
+		// "-f" stops fish from suggesting files.
+		{name: "string flag that takes a file", flag: &StringFlag{Name: "config", TakesFile: true}, want: "-l config -r"},
+		{name: "generic flag that takes a file", flag: &GenericFlag{Name: "input", Value: NewStringSlice(), TakesFile: true}, want: "-l input -r"},
+		{name: "map flag that takes a file", flag: &StringMapFlag{Name: "env-file", TakesFile: true}, want: "-l env-file -r"},
+		{name: "string flag", flag: &StringFlag{Name: "name"}, want: "-f -l name -r"},
+		{name: "bool flag has no value to be a file", flag: &BoolFlag{Name: "dry-run", TakesFile: true}, want: "-f -l dry-run"},
 
-	subConfigCmd := configCmd.Command("sub-config")
-	subConfigCmd.ShellComplete = func(context.Context, *Command) {}
-
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-
-	assert.Contains(t, res, fmt.Sprintf("complete -c greet -n '__fish_greet_no_subcommand' -xa '(greet %s 2>/dev/null)'", completionFlag))
-	assert.Contains(t, res, fmt.Sprintf("complete -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss help h' -xa '(greet config %s 2>/dev/null)'", completionFlag))
-	assert.Contains(t, res, fmt.Sprintf("complete -c greet -n '__fish_seen_subcommand_from config c; and __fish_seen_subcommand_from sub-config s ss; and not __fish_seen_subcommand_from help h' -xa '(greet config sub-config %s 2>/dev/null)'", completionFlag))
+		// A backslash before the closing quote would escape it:
+		// https://fishshell.com/docs/current/language.html
+		{name: "backslashes in the usage", flag: &StringFlag{Name: "path", Usage: `match \d+ then C:\tmp\`}, want: `-f -l path -r -d 'match \\d+ then C:\\tmp\\'`},
+		{name: "usage of several lines", flag: &StringFlag{Name: "out", Usage: "write to FILE\r\nor - for stdout"}, want: "-f -l out -r -d 'write to FILE'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Name: "greet", Flags: []Flag{tt.flag}}
+			assert.Equal(t,
+				[]string{"complete -c greet -n '__fish_greet_no_subcommand' " + tt.want},
+				fishCompletions(t, cmd))
+		})
+	}
 }
 
-func TestFishCompletionTakesFileForAllFlagTypes(t *testing.T) {
+func TestFishCompletionCommands(t *testing.T) {
 	cmd := &Command{
 		Name: "greet",
-		Flags: []Flag{
-			&StringFlag{Name: "config", TakesFile: true},
-			&GenericFlag{Name: "input", Value: &Parser{}, TakesFile: true},
-			&StringMapFlag{Name: "env-file", TakesFile: true},
-			&StringFlag{Name: "name"},
-			// a boolean takes no value, so there is no file to complete
-			&BoolFlag{Name: "dry-run", TakesFile: true},
+		Commands: []*Command{
+			{Name: "win", Usage: `run under C:\sys\`, HideHelp: true},
+			{Name: "build", Usage: "build the project\nand its dependencies", HideHelp: true},
+			{Name: "clean", Usage: "\nremove build output", HideHelp: true},
 		},
 	}
-
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-
-	assert.Contains(t, res, "'__fish_greet_no_subcommand' -l config -r")
-	assert.Contains(t, res, "'__fish_greet_no_subcommand' -l input -r")
-	assert.Contains(t, res, "'__fish_greet_no_subcommand' -l env-file -r")
-	assert.Contains(t, res, "'__fish_greet_no_subcommand' -f -l name -r")
-	assert.Contains(t, res, "'__fish_greet_no_subcommand' -f -l dry-run")
-}
-
-func TestFishCompletionNestedLocalFlag(t *testing.T) {
-	cmd := &Command{
-		Name: "app",
-		Commands: []*Command{{
-			Name:     "remote",
-			Flags:    []Flag{&BoolFlag{Name: "brief", Local: true}},
-			Commands: []*Command{{Name: "show", Aliases: []string{"s"}}},
-		}},
-	}
-
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-	assert.Contains(t, res, "complete -c app -n '__fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from show s help h' -f -l brief\n")
-	assert.Equal(t, 1, strings.Count(res, " -l brief"))
-}
-
-func TestFishCompletionSharedAlias(t *testing.T) {
-	cmd := &Command{
-		Name: "app",
-		Commands: []*Command{{
-			Name:    "history",
-			Aliases: []string{"h"}, // also an alias of the help commands below it
-			Flags:   []Flag{&IntFlag{Name: "limit", Local: true}},
-			Commands: []*Command{{
-				Name:  "show",
-				Flags: []Flag{&BoolFlag{Name: "all", Local: true}},
-			}},
-		}},
-	}
-
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-	assert.Contains(t, res, "complete -c app -n '__fish_seen_subcommand_from history h; and not __fish_seen_subcommand_from show help' -f -l limit -r\n")
-	assert.Contains(t, res, "complete -c app -n '__fish_seen_subcommand_from history h; and __fish_seen_subcommand_from show; and not __fish_seen_subcommand_from help' -f -l all\n")
+	assert.Equal(t, []string{
+		`complete -x -c greet -n '__fish_greet_no_subcommand' -a 'win' -d 'run under C:\\sys\\'`,
+		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'build' -d 'build the project'",
+		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'clean'",
+	}, fishCompletions(t, cmd))
 }
 
 func TestFishCompletionPersistentFlags(t *testing.T) {
 	cmd := &Command{
-		Name: "greet",
+		Name:     "greet",
+		HideHelp: true,
 		Flags: []Flag{
 			&BoolFlag{Name: "verbose"},
 			&StringFlag{Name: "name"},
@@ -178,49 +145,83 @@ func TestFishCompletionPersistentFlags(t *testing.T) {
 		Commands: []*Command{
 			{
 				Name: "sub",
-				// redefines the root's name, so only its own applies
+				// This flag replaces the one of the root.
 				Flags:    []Flag{&IntFlag{Name: "name", Usage: "sub name"}},
 				Commands: []*Command{{Name: "deep"}},
 			},
 			{Name: "exec", SkipFlagParsing: true},
 		},
 	}
-
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-
-	// a subcommand accepts the persistent flags of its ancestors
-	assert.Contains(t, res, "complete -c greet -n '__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep help h' -f -l verbose\n")
-	assert.Contains(t, res, "complete -c greet -n '__fish_seen_subcommand_from sub; and __fish_seen_subcommand_from deep; and not __fish_seen_subcommand_from help h' -f -l verbose\n")
-	assert.Contains(t, res, "complete -c greet -n '__fish_seen_subcommand_from sub; and __fish_seen_subcommand_from deep; and not __fish_seen_subcommand_from help h' -f -l name -r -d 'sub name'\n")
-	// but not a local flag, or the root's flag that the subcommand redefines
-	assert.NotContains(t, res, "__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep help h' -f -l dry-run")
-	assert.Equal(t, 1, strings.Count(res, "__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep help h' -f -l name"))
-	// nor a root flag after a subcommand that skips flag parsing
-	assert.NotContains(t, res, "__fish_seen_subcommand_from exec; and not __fish_seen_subcommand_from help h' -f -l verbose")
+	assert.Equal(t, []string{
+		"complete -c greet -n '__fish_greet_no_subcommand' -f -l verbose",
+		"complete -c greet -n '__fish_greet_no_subcommand' -f -l name -r",
+		"complete -c greet -n '__fish_greet_no_subcommand' -f -l dry-run",
+		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'sub'",
+		"complete -c greet -n '__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep' -f -l name -r -d 'sub name'",
+		"complete -c greet -n '__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep' -f -l verbose",
+		"complete -x -c greet -n '__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep' -a 'deep'",
+		"complete -c greet -n '__fish_seen_subcommand_from sub; and __fish_seen_subcommand_from deep' -f -l verbose",
+		"complete -c greet -n '__fish_seen_subcommand_from sub; and __fish_seen_subcommand_from deep' -f -l name -r -d 'sub name'",
+		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'exec'",
+	}, fishCompletions(t, cmd))
 }
 
-func TestFishCompletionUsesFirstLineOfUsage(t *testing.T) {
+// The flag of a command that has subcommands is not one of theirs.
+func TestFishCompletionNestedLocalFlag(t *testing.T) {
+	cmd := &Command{
+		Name:     "greet",
+		HideHelp: true,
+		Commands: []*Command{{
+			Name:     "remote",
+			Flags:    []Flag{&BoolFlag{Name: "brief", Local: true}},
+			Commands: []*Command{{Name: "show", Aliases: []string{"s"}}},
+		}},
+	}
+	assert.Equal(t, []string{
+		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'remote'",
+		"complete -c greet -n '__fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from show s' -f -l brief",
+		"complete -x -c greet -n '__fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from show s' -a 'show'",
+	}, fishCompletions(t, cmd))
+}
+
+// The alias h is also one of the help commands below history. Fish can't tell
+// which of them it selects, so the conditions exclude only the name help.
+func TestFishCompletionSharedAlias(t *testing.T) {
 	cmd := &Command{
 		Name: "greet",
-		Flags: []Flag{
-			&StringFlag{Name: "out", Usage: "write to FILE\r\nor - for stdout"},
-		},
-		Commands: []*Command{
-			{Name: "build", Usage: "build the project\nand its dependencies"},
-			{Name: "clean", Usage: "\nremove build output"},
-		},
+		Commands: []*Command{{
+			Name:    "history",
+			Aliases: []string{"h"},
+			Flags:   []Flag{&IntFlag{Name: "limit", Local: true}},
+			Commands: []*Command{{
+				Name:  "show",
+				Flags: []Flag{&BoolFlag{Name: "all", Local: true}},
+			}},
+		}},
 	}
+	got := fishCompletions(t, cmd)
+	assert.Contains(t, got, "complete -c greet -n '__fish_seen_subcommand_from history h; and not __fish_seen_subcommand_from show help' -f -l limit -r")
+	assert.Contains(t, got, "complete -c greet -n '__fish_seen_subcommand_from history h; and __fish_seen_subcommand_from show; and not __fish_seen_subcommand_from help' -f -l all")
+}
 
-	res, err := cmd.ToFishCompletion()
-	require.NoError(t, err)
-
-	// fish reads one candidate per line, so the next lines of a usage would be listed on their own
-	assert.Contains(t, res, "-l out -r -d 'write to FILE'")
-	assert.Contains(t, res, "-a 'build' -d 'build the project'")
-	assert.Contains(t, res, "-a 'clean'")
-	assert.NotContains(t, res, "-a 'clean' -d")
-	assert.NotContains(t, res, "dependencies")
-	assert.NotContains(t, res, "stdout")
-	assert.NotContains(t, res, "remove build output")
+func TestFishCompletionShellComplete(t *testing.T) {
+	complete := func(context.Context, *Command) {}
+	cmd := &Command{
+		Name:          "greet",
+		HideHelp:      true,
+		ShellComplete: complete,
+		Commands: []*Command{{
+			Name:          "config",
+			Aliases:       []string{"c"},
+			ShellComplete: complete,
+			Commands:      []*Command{{Name: "sub-config", Aliases: []string{"s", "ss"}, ShellComplete: complete}},
+		}},
+	}
+	assert.Equal(t, []string{
+		"complete -c greet -n '__fish_greet_no_subcommand' -xa '(greet --generate-shell-completion 2>/dev/null)'",
+		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'config'",
+		"complete -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss' -xa '(greet config --generate-shell-completion 2>/dev/null)'",
+		"complete -x -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss' -a 'sub-config'",
+		"complete -c greet -n '__fish_seen_subcommand_from config c; and __fish_seen_subcommand_from sub-config s ss' -xa '(greet config sub-config --generate-shell-completion 2>/dev/null)'",
+	}, fishCompletions(t, cmd))
 }
