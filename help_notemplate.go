@@ -11,9 +11,6 @@ import (
 	"text/tabwriter"
 )
 
-// templatesSupported is true unless built with the urfave_cli_no_template tag.
-const templatesSupported = false
-
 // With urfave_cli_no_template tag, templates are not used, and these are
 // only used to tell which help is requested.
 const (
