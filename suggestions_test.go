@@ -94,6 +94,23 @@ func TestSuggestFlagNilHelpFlag(t *testing.T) {
 	assert.Equal(t, "--held", SuggestFlag([]Flag{&BoolFlag{Name: "held"}}, "help", false))
 }
 
+func TestSuggestFlagHiddenHelpFlag(t *testing.T) {
+	swap(t, &HelpFlag, Flag(&BoolFlag{Name: "usage", Aliases: []string{"u"}, Hidden: true}))
+
+	assert.Empty(t, SuggestFlag(nil, "usag", false))
+	assert.Empty(t, SuggestFlag(nil, "u", false))
+
+	var errOut bytes.Buffer
+	cmd := &Command{
+		Suggest:   true,
+		ErrWriter: &errOut,
+		Flags:     []Flag{&BoolFlag{Name: "user"}},
+	}
+	_, err := run(t, cmd, "--usag")
+	assert.Error(t, err)
+	assert.Contains(t, errOut.String(), `Did you mean "--user"?`)
+}
+
 func TestSuggestFlagFromRun(t *testing.T) {
 	tests := []struct {
 		name string
