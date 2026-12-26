@@ -30,7 +30,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	isRoot := cmd.parent == nil
 	tracef("isRoot? %[1]v (cmd=%[2]q)", isRoot, cmd.Name)
 
-	if cmd.ShellComplete == nil {
+	if completionSupported && cmd.ShellComplete == nil {
 		tracef("setting default ShellComplete (cmd=%[1]q)", cmd.Name)
 		cmd.ShellComplete = DefaultCompleteWithFlags
 	}
@@ -140,7 +140,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		}
 	}
 
-	if isRoot && cmd.EnableShellCompletion || cmd.ConfigureShellCompletionCommand != nil {
+	if completionSupported && (isRoot && cmd.EnableShellCompletion || cmd.ConfigureShellCompletionCommand != nil) {
 		name := completionCommandName
 		if cmd.ShellCompletionCommandName != "" {
 			tracef(
