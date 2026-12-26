@@ -118,14 +118,11 @@ func newFlagCategoriesFromFlags(fs []Flag) FlagCategories {
 
 	if categorized {
 		for _, fl := range fs {
-			if cf, ok := fl.(CategorizableFlag); ok {
-				visible := false
-				if vf, ok := fl.(VisibleFlag); ok {
-					visible = vf.IsVisible()
-				}
-				if cf.GetCategory() == "" && visible {
-					fc.AddFlag("", fl)
-				}
+			if cf, ok := fl.(CategorizableFlag); ok && cf.GetCategory() != "" {
+				continue
+			}
+			if vf, ok := fl.(VisibleFlag); ok && vf.IsVisible() {
+				fc.AddFlag("", fl)
 			}
 		}
 	}
