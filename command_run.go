@@ -110,7 +110,10 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, fmt.Errorf("StopOnNthArg must be non-negative, got %d", *cmd.StopOnNthArg)
 	}
 
-	if v, ok := ctx.Value(commandContextKey).(*Command); ok {
+	// An action can pass its context on to run its own command or an ancestor
+	// again, as in cmd.Root().Run(ctx, args). That command keeps the parent it
+	// has, since a link to the running command would close a loop.
+	if v, ok := ctx.Value(commandContextKey).(*Command); ok && !slices.Contains(v.Lineage(), cmd) {
 		tracef("setting parent (cmd=%[1]q) command from context.Context value (cmd=%[2]q)", v.Name, cmd.Name)
 		cmd.parent = v
 	}

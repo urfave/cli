@@ -1471,6 +1471,78 @@ func TestRunAgainRequiredFlag(t *testing.T) {
 	assert.Equal(t, "from-env", cmd.String("name"))
 }
 
+// An action can run its own command, or an ancestor of it, with the context it
+// was given. The parent chain must not become a loop then.
+func TestRunFromAction(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "root from a subcommand", args: []string{"all"}, want: `app all []|app build ["x"]|`},
+		{name: "root from its own action", want: `app []|app build ["x"]|`},
+		{name: "subcommand from its own action", args: []string{"build", "--again"}, want: `app build []|app build ["x"]|`},
+		{name: "command from outside the tree", args: []string{"plugin"}, want: `app plugin []|app plugin other ["x"]|`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got strings.Builder
+			record := func(cmd *Command) { fmt.Fprintf(&got, "%s %q|", cmd.FullName(), cmd.Args().Slice()) }
+
+			other := &Command{
+				Name:   "other",
+				Action: func(_ context.Context, cmd *Command) error { record(cmd); return nil },
+			}
+			cmd := &Command{
+				Commands: []*Command{
+					{
+						Name:  "build",
+						Flags: []Flag{&BoolFlag{Name: "again"}},
+						Action: func(ctx context.Context, cmd *Command) error {
+							record(cmd)
+							if cmd.Bool("again") {
+								return cmd.Run(ctx, []string{"build", "x"})
+							}
+							return nil
+						},
+					},
+					{
+						Name: "all",
+						Action: func(ctx context.Context, cmd *Command) error {
+							record(cmd)
+							return cmd.Root().Run(ctx, []string{"app", "build", "x"})
+						},
+					},
+					{
+						Name: "plugin",
+						Action: func(ctx context.Context, cmd *Command) error {
+							record(cmd)
+							return other.Run(ctx, []string{"other", "x"})
+						},
+					},
+				},
+				Action: func(ctx context.Context, cmd *Command) error {
+					record(cmd)
+					return cmd.Run(ctx, []string{"app", "build", "x"})
+				},
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := run(t, cmd, tt.args...)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, got.String())
+			case <-time.After(5 * time.Second):
+				t.Fatal("Run did not return")
+			}
+		})
+	}
+}
+
 func TestRunWithoutProgramName(t *testing.T) {
 	for _, name := range []string{"", "app"} {
 		for _, completion := range []bool{false, true} {
