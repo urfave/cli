@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"testing"
@@ -87,6 +88,72 @@ func TestTextFlagInvalidValueKeepsPrevious(t *testing.T) {
 			assert.Equal(t, tt.want, since)
 		})
 	}
+}
+
+// A nil pointer is no default: it doesn't replace the destination, and its
+// methods are not called.
+func TestTextFlagTypedNilDefault(t *testing.T) {
+	var unset *time.Time
+	before := time.Date(2026, time.January, 2, 3, 4, 5, 6, time.UTC)
+	after := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		env  string
+		args []string
+		want time.Time
+	}{
+		{name: "default", want: before},
+		{name: "argument", args: []string{"--since", "2025-01-01T00:00:00Z"}, want: after},
+		{name: "environment", env: "2025-01-01T00:00:00Z", want: after},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("APP_SINCE", tt.env)
+			since := before
+			destination := TextMarshalUnmarshaler(&since)
+			cmd := &Command{
+				Flags:  []Flag{&TextFlag{Name: "since", Value: unset, Destination: &destination, Sources: EnvVars("APP_SINCE")}},
+				Action: noop,
+			}
+
+			mustRun(t, cmd, tt.args...)
+			assert.Same(t, &since, destination)
+			assert.Equal(t, tt.want, since)
+		})
+	}
+
+	t.Run("help", func(t *testing.T) {
+		out := mustRun(t, &Command{Flags: []Flag{&TextFlag{Name: "since", Value: unset}}}, "--help")
+		assert.Contains(t, out, "--since value")
+	})
+
+	t.Run("without a destination", func(t *testing.T) {
+		var calls []string
+		cmd := &Command{
+			Flags: []Flag{&TextFlag{
+				Name:             "since",
+				Value:            unset,
+				ValidateDefaults: true,
+				Validator: func(v TextMarshalUnmarshaler) error {
+					assert.Same(t, unset, v)
+					calls = append(calls, "validator")
+					return nil
+				},
+				Action: func(_ context.Context, _ *Command, v TextMarshalUnmarshaler) error {
+					assert.Same(t, unset, v)
+					calls = append(calls, "action")
+					return nil
+				},
+			}},
+			Action: noop,
+		}
+
+		mustRun(t, cmd, "--since", "ignored")
+		assert.Equal(t, []string{"validator", "validator", "action"}, calls)
+		assert.Same(t, unset, cmd.Text("since"))
+	})
 }
 
 type boolText struct{ slog.LevelVar }

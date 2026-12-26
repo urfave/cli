@@ -360,6 +360,56 @@ func TestGenericFlagDestination(t *testing.T) {
 	})
 }
 
+// nilStub is a Value whose methods work on a nil pointer.
+type nilStub struct{}
+
+func (*nilStub) String() string     { return "" }
+func (*nilStub) Set(s string) error { return errors.New("called with " + s) }
+func (*nilStub) Get() any           { return nil }
+
+// A nil pointer is no default, so it doesn't replace the destination.
+func TestGenericFlagTypedNilDefault(t *testing.T) {
+	var unset *genericStub
+
+	tests := []struct {
+		name string
+		env  string
+		args []string
+		want string
+	}{
+		{name: "default", want: "before"},
+		{name: "argument", args: []string{"--flag", "after"}, want: "after"},
+		{name: "environment", env: "after", want: "after"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("APP_FLAG", tt.env)
+			value := &genericStub{text: "before"}
+			destination := Value(value)
+			cmd := &Command{
+				Flags:  []Flag{&GenericFlag{Name: "flag", Value: unset, Destination: &destination, Sources: EnvVars("APP_FLAG")}},
+				Action: noop,
+			}
+
+			mustRun(t, cmd, tt.args...)
+			assert.Same(t, value, destination)
+			assert.Equal(t, tt.want, value.text)
+		})
+	}
+
+	t.Run("help", func(t *testing.T) {
+		out := mustRun(t, &Command{Flags: []Flag{&GenericFlag{Name: "flag", Value: unset}}}, "--help")
+		assert.Contains(t, out, "--flag value")
+	})
+
+	t.Run("without a destination", func(t *testing.T) {
+		var value *nilStub
+		_, err := run(t, &Command{Flags: []Flag{&GenericFlag{Name: "flag", Value: value}}}, "--flag", "a")
+		assert.EqualError(t, err, `invalid value "a" for flag -flag: called with a`)
+	})
+}
+
 func TestGenericFlagAccumulatingDestination(t *testing.T) {
 	tests := []struct {
 		name string

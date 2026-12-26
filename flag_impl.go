@@ -52,6 +52,12 @@ type ValueCreator[T any, C any] interface {
 	ToString(T) string
 }
 
+// isNil reports whether v is nil or holds a nil pointer.
+func isNil(v any) bool {
+	rv := reflect.ValueOf(v)
+	return v == nil || (rv.Kind() == reflect.Pointer && rv.IsNil())
+}
+
 // NoConfig is for flags which dont need a custom configuration
 type NoConfig struct{}
 

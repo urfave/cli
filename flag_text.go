@@ -28,8 +28,10 @@ func (t textValue) Create(val TextMarshalUnmarshaler, p *TextMarshalUnmarshaler,
 	// Only overwrite the target when a non-nil default value is given, so that
 	// a Destination pointing at an existing target is preserved (unlike the
 	// concrete flag types, T here is an interface whose nil default would
-	// otherwise clobber the destination).
-	if val != nil {
+	// otherwise clobber the destination). A nil pointer, such as an unset
+	// *time.Time, is no default either, but it is kept if there is no target,
+	// so that callbacks get it.
+	if !isNil(val) || *p == nil {
 		*p = val
 	}
 	return &textValue{
@@ -39,7 +41,7 @@ func (t textValue) Create(val TextMarshalUnmarshaler, p *TextMarshalUnmarshaler,
 }
 
 func (t textValue) ToString(val TextMarshalUnmarshaler) string {
-	if val == nil {
+	if isNil(val) {
 		return ""
 	}
 	text, err := val.MarshalText()
@@ -52,7 +54,7 @@ func (t textValue) ToString(val TextMarshalUnmarshaler) string {
 // Below functions are to satisfy the flag.Value interface
 
 func (t *textValue) Set(val string) error {
-	if t.destination == nil {
+	if isNil(t.destination) {
 		return nil
 	}
 	if t.trimSpace {
@@ -70,14 +72,7 @@ func (t *textValue) Set(val string) error {
 func (t *textValue) Get() any { return t.destination }
 
 func (t *textValue) String() string {
-	if t.destination == nil {
-		return ""
-	}
-	text, err := t.destination.MarshalText()
-	if err != nil {
-		return ""
-	}
-	return string(text)
+	return t.ToString(t.destination)
 }
 
 // Text looks up the value of a local TextFlag, returns nil if not found
