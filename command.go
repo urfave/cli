@@ -177,6 +177,8 @@ type Command struct {
 	parsedArgs Args
 	// track state of error handling
 	isInError bool
+	// number of times a run has reached the Before hooks of this command
+	beforeRuns int
 	// track state of defaults
 	didSetupDefaults bool
 	// whether in shell completion mode

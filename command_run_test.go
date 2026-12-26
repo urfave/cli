@@ -191,6 +191,120 @@ func TestRunParseErrorSkipsHooks(t *testing.T) {
 	}
 }
 
+func TestRunSubcommandErrorSkipsParentAfter(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "invalid flag value", args: []string{"sub", "--port", "abc"}},
+		{name: "unknown flag", args: []string{"sub", "--nope"}},
+		{name: "invalid flag value from env", args: []string{"env"}},
+		{name: "mutually exclusive flags", args: []string{"sub", "--json", "--yaml"}},
+		{name: "arg validator error", args: []string{"validated"}},
+		{name: "nested subcommand", args: []string{"group", "leaf", "--nope"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("APP_TEST_PORT", "abc")
+
+			var ran []string
+			before := func(context.Context, *Command) (context.Context, error) {
+				ran = append(ran, "before")
+				return nil, nil
+			}
+			after := func(context.Context, *Command) error {
+				ran = append(ran, "after")
+				return nil
+			}
+			cmd := &Command{
+				Before: before,
+				After:  after,
+				Commands: []*Command{
+					{
+						Name:  "sub",
+						Flags: []Flag{&IntFlag{Name: "port"}},
+						MutuallyExclusiveFlags: []MutuallyExclusiveFlags{{
+							Flags: [][]Flag{{&BoolFlag{Name: "json"}}, {&BoolFlag{Name: "yaml"}}},
+						}},
+						Action: noop,
+					},
+					{
+						Name:   "env",
+						Flags:  []Flag{&IntFlag{Name: "port", Sources: EnvVars("APP_TEST_PORT")}},
+						Action: noop,
+					},
+					{
+						Name:         "validated",
+						ArgValidator: func(context.Context, *Command) error { return errors.New("bad args") },
+						Action:       noop,
+					},
+					{
+						Name:     "group",
+						After:    after,
+						Commands: []*Command{{Name: "leaf", Action: noop}},
+					},
+				},
+			}
+
+			// an earlier successful run must not count for the next one
+			mustRun(t, cmd, "sub")
+			require.Equal(t, []string{"before", "after"}, ran)
+			ran = nil
+
+			_, err := run(t, cmd, tt.args...)
+			require.Error(t, err)
+			assert.Empty(t, ran)
+		})
+	}
+}
+
+func TestRunParentAfterOnceBeforeIsReached(t *testing.T) {
+	tests := []struct {
+		name      string
+		before    BeforeFunc
+		action    ActionFunc
+		wantPanic bool
+	}{
+		{
+			name:      "action panics",
+			action:    func(context.Context, *Command) error { panic("boom") },
+			wantPanic: true,
+		},
+		{
+			name:      "before panics",
+			before:    func(context.Context, *Command) (context.Context, error) { panic("boom") },
+			action:    noop,
+			wantPanic: true,
+		},
+		{
+			name: "before returns an unrelated context",
+			before: func(context.Context, *Command) (context.Context, error) {
+				return context.Background(), nil
+			},
+			action: noop,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var ran bool
+			cmd := &Command{
+				Before:   tt.before,
+				After:    func(context.Context, *Command) error { ran = true; return nil },
+				Commands: []*Command{{Name: "sub", Action: tt.action}},
+			}
+
+			if tt.wantPanic {
+				assert.PanicsWithValue(t, "boom", func() { _, _ = run(t, cmd, "sub") })
+			} else {
+				mustRun(t, cmd, "sub")
+			}
+			assert.True(t, ran)
+		})
+	}
+}
+
 func TestRunArgValidatorOfSubcommand(t *testing.T) {
 	errSub := errors.New("sub validator")
 	_, err := run(t, &Command{
