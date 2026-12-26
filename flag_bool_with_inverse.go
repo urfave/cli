@@ -167,11 +167,21 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		}
 		val = strconv.FormatBool(!v)
 	}
+	prevVal := bif.value.Get().(bool)
 	if err := bif.value.Set(val); err != nil {
 		return err
 	}
+	if bif.Validator != nil {
+		if err := bif.Validator(bif.value.Get().(bool)); err != nil {
+			if bv, ok := bif.value.(*boolValue); ok {
+				*bv.destination = prevVal
+			}
+			bif.Config.uncount(1)
+			return err
+		}
+	}
 
-	// Only a successful Set replaces the source value (see FlagBase.Set).
+	// Only a successful, valid Set replaces the source value (see FlagBase.Set).
 	if bif.fromSource {
 		bif.fromSource = false
 		bif.Config.uncount(bif.count)
@@ -180,10 +190,6 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 	bif.pset, bif.nset = positive, !positive
 	bif.count++
 	bif.hasBeenSet = true
-
-	if bif.Validator != nil {
-		return bif.Validator(bif.value.Get().(bool))
-	}
 	return nil
 }
 

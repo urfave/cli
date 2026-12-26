@@ -3,7 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -346,6 +349,400 @@ func TestFlagValidator(t *testing.T) {
 	t.Run("Set before running validates the default", func(t *testing.T) {
 		cmd := &Command{Flags: []Flag{&Int64Flag{Name: "flag", Value: -1, Validator: positive, ValidateDefaults: true}}}
 		assert.EqualError(t, cmd.Set("flag", "1"), "must be positive")
+	})
+}
+
+func TestFlagValidatorErrorPreservesState(t *testing.T) {
+	t.Run("IntFlag OnlyOnce retry", func(t *testing.T) {
+		var dest int
+		cmd := &Command{
+			Flags: []Flag{
+				&IntFlag{
+					Name:        "port",
+					Value:       8080,
+					Destination: &dest,
+					OnlyOnce:    true,
+					Validator: func(p int) error {
+						if p < 1024 {
+							return errors.New("port must be >= 1024")
+						}
+						return nil
+					},
+				},
+			},
+		}
+
+		require.ErrorContains(t, cmd.Set("port", "80"), "port must be >= 1024")
+		assert.Equal(t, 8080, cmd.Int("port"))
+		assert.Equal(t, 8080, dest)
+		assert.False(t, cmd.IsSet("port"))
+		assert.Zero(t, cmd.Count("port"))
+
+		require.NoError(t, cmd.Set("port", "9090"))
+		assert.Equal(t, 9090, cmd.Int("port"))
+		assert.Equal(t, 9090, dest)
+		assert.True(t, cmd.IsSet("port"))
+		assert.Equal(t, 1, cmd.Count("port"))
+
+		require.ErrorContains(t, cmd.Set("port", "9091"), "can't duplicate this flag")
+		assert.Equal(t, 9090, cmd.Int("port"))
+	})
+
+	t.Run("IntFlag rejected CLI override keeps source value", func(t *testing.T) {
+		t.Setenv("TEST_VALIDATOR_PORT", "8080")
+		var dest int
+		var seenPort int
+		var seenSet bool
+		var seenCount int
+		fl := &IntFlag{
+			Name:        "port",
+			Value:       3000,
+			Destination: &dest,
+			Sources:     EnvVars("TEST_VALIDATOR_PORT"),
+			Validator: func(p int) error {
+				if p < 1024 {
+					return errors.New("port must be >= 1024")
+				}
+				return nil
+			},
+		}
+		cmd := &Command{
+			Name:      "app",
+			Flags:     []Flag{fl},
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Commands: []*Command{
+				{
+					Name: "serve",
+					OnUsageError: func(_ context.Context, c *Command, err error, _ bool) error {
+						seenPort = c.Int("port")
+						seenSet = c.IsSet("port")
+						seenCount = c.Count("port")
+						return err
+					},
+				},
+			},
+		}
+
+		// Subcommand override runs after the parent's PostParse loaded the source value.
+		err := cmd.Run(t.Context(), []string{"app", "serve", "--port", "80"})
+		require.ErrorContains(t, err, "port must be >= 1024")
+		assert.Equal(t, 8080, seenPort)
+		assert.Equal(t, 8080, dest)
+		assert.True(t, seenSet)
+		assert.Equal(t, 1, seenCount)
+		assert.True(t, fl.isFromSource())
+	})
+
+	t.Run("StringSliceFlag default and subsequent retry", func(t *testing.T) {
+		cmd := &Command{
+			Flags: []Flag{
+				&StringSliceFlag{
+					Name:  "tags",
+					Value: []string{"default"},
+					Validator: func(s []string) error {
+						if slices.Contains(s, "bad") {
+							return errors.New("bad tag")
+						}
+						return nil
+					},
+				},
+			},
+		}
+
+		require.ErrorContains(t, cmd.Set("tags", "bad"), "bad tag")
+		assert.Equal(t, []string{"default"}, cmd.StringSlice("tags"))
+		assert.False(t, cmd.IsSet("tags"))
+		assert.Zero(t, cmd.Count("tags"))
+
+		require.NoError(t, cmd.Set("tags", "ok"))
+		assert.Equal(t, []string{"ok"}, cmd.StringSlice("tags"))
+		assert.True(t, cmd.IsSet("tags"))
+		assert.Equal(t, 1, cmd.Count("tags"))
+
+		require.ErrorContains(t, cmd.Set("tags", "bad"), "bad tag")
+		assert.Equal(t, []string{"ok"}, cmd.StringSlice("tags"))
+		assert.Equal(t, 1, cmd.Count("tags"))
+
+		require.NoError(t, cmd.Set("tags", "ok2"))
+		assert.Equal(t, []string{"ok", "ok2"}, cmd.StringSlice("tags"))
+		assert.Equal(t, 2, cmd.Count("tags"))
+	})
+
+	t.Run("StringSliceFlag rejected CLI override keeps source value", func(t *testing.T) {
+		t.Setenv("TEST_VALIDATOR_TAGS", "env1,env2")
+		fl := &StringSliceFlag{
+			Name:    "tags",
+			Value:   []string{"default"},
+			Sources: EnvVars("TEST_VALIDATOR_TAGS"),
+			Validator: func(s []string) error {
+				if slices.Contains(s, "bad") {
+					return errors.New("bad tag")
+				}
+				return nil
+			},
+		}
+		cmd := &Command{
+			Name:      "app",
+			Flags:     []Flag{fl},
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Commands:  []*Command{{Name: "run"}},
+		}
+
+		err := cmd.Run(t.Context(), []string{"app", "run", "--tags", "bad"})
+		require.ErrorContains(t, err, "bad tag")
+		assert.Equal(t, []string{"env1", "env2"}, cmd.StringSlice("tags"))
+		assert.Equal(t, 1, cmd.Count("tags"))
+		assert.True(t, fl.isFromSource())
+	})
+
+	t.Run("StringMapFlag default and subsequent retry", func(t *testing.T) {
+		cmd := &Command{
+			Flags: []Flag{
+				&StringMapFlag{
+					Name:  "labels",
+					Value: map[string]string{"d": "0"},
+					Validator: func(m map[string]string) error {
+						if _, bad := m["bad"]; bad {
+							return errors.New("bad key")
+						}
+						return nil
+					},
+				},
+			},
+		}
+
+		require.ErrorContains(t, cmd.Set("labels", "bad=x"), "bad key")
+		assert.Equal(t, map[string]string{"d": "0"}, cmd.StringMap("labels"))
+		assert.False(t, cmd.IsSet("labels"))
+		assert.Zero(t, cmd.Count("labels"))
+
+		require.NoError(t, cmd.Set("labels", "a=1"))
+		assert.Equal(t, map[string]string{"a": "1"}, cmd.StringMap("labels"))
+		assert.Equal(t, 1, cmd.Count("labels"))
+
+		require.ErrorContains(t, cmd.Set("labels", "a=changed,bad=y"), "bad key")
+		assert.Equal(t, map[string]string{"a": "1"}, cmd.StringMap("labels"))
+		assert.Equal(t, 1, cmd.Count("labels"))
+	})
+
+	t.Run("BoolFlag Count on rejected set and source override", func(t *testing.T) {
+		cnt := 0
+		cmd := &Command{
+			Flags: []Flag{
+				&BoolFlag{
+					Name:   "debug",
+					Value:  true,
+					Config: BoolConfig{Count: &cnt},
+					Validator: func(b bool) error {
+						if !b {
+							return errors.New("must be true")
+						}
+						return nil
+					},
+				},
+			},
+		}
+
+		require.ErrorContains(t, cmd.Set("debug", "false"), "must be true")
+		assert.True(t, cmd.Bool("debug"))
+		assert.False(t, cmd.IsSet("debug"))
+		assert.Zero(t, cmd.Count("debug"))
+		assert.Zero(t, cnt)
+
+		t.Setenv("TEST_VALIDATOR_DEBUG", "true")
+		cnt2 := 0
+		fl2 := &BoolFlag{
+			Name:    "debug",
+			Sources: EnvVars("TEST_VALIDATOR_DEBUG"),
+			Config:  BoolConfig{Count: &cnt2},
+			Validator: func(b bool) error {
+				if !b {
+					return errors.New("must be true")
+				}
+				return nil
+			},
+		}
+		cmd2 := &Command{
+			Name:      "app",
+			Flags:     []Flag{fl2},
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Commands:  []*Command{{Name: "run"}},
+		}
+		require.ErrorContains(t, cmd2.Run(t.Context(), []string{"app", "run", "--debug=false"}), "must be true")
+		assert.True(t, cmd2.Bool("debug"))
+		assert.Equal(t, 1, cmd2.Count("debug"))
+		assert.Equal(t, 1, cnt2)
+		assert.True(t, fl2.isFromSource())
+	})
+
+	t.Run("BoolWithInverseFlag OnlyOnce, polarity, and Count", func(t *testing.T) {
+		cnt := 0
+		cmd := &Command{
+			Flags: []Flag{
+				&BoolWithInverseFlag{
+					Name:     "color",
+					Value:    true,
+					OnlyOnce: true,
+					Config:   BoolConfig{Count: &cnt},
+					Validator: func(b bool) error {
+						if !b {
+							return errors.New("must be true")
+						}
+						return nil
+					},
+				},
+			},
+		}
+
+		require.ErrorContains(t, cmd.Set("no-color", "true"), "must be true")
+		assert.True(t, cmd.Bool("color"))
+		assert.False(t, cmd.IsSet("color"))
+		assert.Zero(t, cmd.Count("color"))
+		assert.Zero(t, cnt)
+
+		require.NoError(t, cmd.Set("color", "true"))
+		assert.True(t, cmd.Bool("color"))
+		assert.True(t, cmd.IsSet("color"))
+		assert.Equal(t, 1, cmd.Count("color"))
+		assert.Equal(t, 1, cnt)
+
+		t.Setenv("TEST_VALIDATOR_COLOR", "true")
+		cnt2 := 0
+		fl2 := &BoolWithInverseFlag{
+			Name:    "color",
+			Sources: EnvVars("TEST_VALIDATOR_COLOR"),
+			Config:  BoolConfig{Count: &cnt2},
+			Validator: func(b bool) error {
+				if !b {
+					return errors.New("must be true")
+				}
+				return nil
+			},
+		}
+		cmd2 := &Command{
+			Name:      "app",
+			Flags:     []Flag{fl2},
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Commands:  []*Command{{Name: "run"}},
+		}
+		require.ErrorContains(t, cmd2.Run(t.Context(), []string{"app", "run", "--no-color"}), "must be true")
+		assert.True(t, cmd2.Bool("color"))
+		assert.Equal(t, 1, cmd2.Count("color"))
+		assert.Equal(t, 1, cnt2)
+		assert.True(t, fl2.isFromSource())
+	})
+
+	t.Run("GenericFlag preserves value and saved default", func(t *testing.T) {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		workers := fs.Int("workers", 5, "")
+		gv := fs.Lookup("workers").Value.(Value)
+		fl := &GenericFlag{
+			Name:  "workers",
+			Value: gv,
+			Validator: func(v Value) error {
+				if v.Get().(int) < 1 {
+					return errors.New("workers must be >= 1")
+				}
+				return nil
+			},
+		}
+		cmd := &Command{Flags: []Flag{fl}}
+
+		require.ErrorContains(t, cmd.Set("workers", "0"), "workers must be >= 1")
+		assert.Equal(t, 5, *workers)
+		assert.Equal(t, "5", fl.GetValue())
+		assert.False(t, cmd.IsSet("workers"))
+		assert.Zero(t, cmd.Count("workers"))
+
+		require.NoError(t, cmd.Set("workers", "4"))
+		assert.Equal(t, 4, *workers)
+		assert.Equal(t, "5", fl.GetValue())
+		assert.Equal(t, 1, cmd.Count("workers"))
+	})
+
+	t.Run("TextFlag preserves value and saved default", func(t *testing.T) {
+		orig := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		val := orig
+		fl := &TextFlag{
+			Name:  "since",
+			Value: &val,
+			Validator: func(u TextMarshalUnmarshaler) error {
+				if u.(*time.Time).Before(orig) {
+					return errors.New("must not be before default")
+				}
+				return nil
+			},
+		}
+		cmd := &Command{Flags: []Flag{fl}}
+
+		require.ErrorContains(t, cmd.Set("since", "2020-01-01T00:00:00Z"), "must not be before default")
+		assert.True(t, val.Equal(orig))
+		assert.Equal(t, orig.Format(time.RFC3339), fl.GetValue())
+		assert.False(t, cmd.IsSet("since"))
+		assert.Zero(t, cmd.Count("since"))
+	})
+
+	t.Run("StringFlag rejected override restores Destination", func(t *testing.T) {
+		t.Setenv("TEST_VALIDATOR_MODE", "prod")
+		var dest string
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Commands:  []*Command{{Name: "run"}},
+			Flags: []Flag{
+				&StringFlag{
+					Name:        "mode",
+					Value:       "dev",
+					Destination: &dest,
+					Sources:     EnvVars("TEST_VALIDATOR_MODE"),
+					Validator: func(s string) error {
+						if s == "invalid" {
+							return errors.New("invalid mode")
+						}
+						return nil
+					},
+				},
+			},
+		}
+
+		require.ErrorContains(t, cmd.Run(t.Context(), []string{"app", "run", "--mode", "invalid"}), "invalid mode")
+		assert.Equal(t, "prod", dest)
+		assert.Equal(t, "prod", cmd.String("mode"))
+	})
+
+	t.Run("GenericFlag preserves value when source override rejected", func(t *testing.T) {
+		t.Setenv("TEST_VALIDATOR_GWORKERS", "8")
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		workers := fs.Int("workers", 5, "")
+		gv := fs.Lookup("workers").Value.(Value)
+		fl := &GenericFlag{
+			Name:    "workers",
+			Value:   gv,
+			Sources: EnvVars("TEST_VALIDATOR_GWORKERS"),
+			Validator: func(v Value) error {
+				if v.Get().(int) < 1 {
+					return errors.New("workers must be >= 1")
+				}
+				return nil
+			},
+		}
+		cmd := &Command{
+			Name:      "app",
+			Writer:    io.Discard,
+			ErrWriter: io.Discard,
+			Flags:     []Flag{fl},
+			Commands:  []*Command{{Name: "run"}},
+		}
+
+		require.ErrorContains(t, cmd.Run(t.Context(), []string{"app", "run", "--workers", "0"}), "workers must be >= 1")
+		assert.Equal(t, 8, *workers)
+		assert.True(t, fl.isFromSource())
+		assert.Equal(t, 1, cmd.Count("workers"))
 	})
 }
 
