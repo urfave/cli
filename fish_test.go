@@ -225,3 +225,17 @@ func TestFishCompletionShellComplete(t *testing.T) {
 		"complete -c greet -n '__fish_seen_subcommand_from config c; and __fish_seen_subcommand_from sub-config s ss' -xa '(greet config sub-config --generate-shell-completion 2>/dev/null)'",
 	}, fishCompletions(t, cmd))
 }
+
+func TestFishCompletionFlagUsagePlaceholder(t *testing.T) {
+	cmd := &Command{
+		Name:     "greet",
+		HideHelp: true,
+		Flags: []Flag{
+			&StringFlag{Name: "config", Usage: "load configuration from `FILE`"},
+		},
+	}
+
+	assert.Equal(t, []string{
+		"complete -c greet -n '__fish_greet_no_subcommand' -f -l config -r -d 'load configuration from FILE'",
+	}, fishCompletions(t, cmd))
+}

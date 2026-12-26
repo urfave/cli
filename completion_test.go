@@ -72,6 +72,10 @@ func TestCompletionSuggestsFlags(t *testing.T) {
 		{name: "usage", flag: &BoolFlag{Name: "fast", Usage: "run: fast"}, word: "--", want: "--fast:run: fast\n"},
 		{name: "usage of several lines", flag: &StringFlag{Name: "level", Usage: "sets the level\nto low or high"}, word: "--", want: "--level:sets the level\n"},
 		{name: "usage with Windows line endings", flag: &StringFlag{Name: "level", Usage: "sets the level\r\non Windows"}, word: "--", want: "--level:sets the level\n"},
+		// As in the help output, the backquotes around a placeholder are left out.
+		{name: "usage with a placeholder", flag: &StringFlag{Name: "config", Usage: "load configuration from `FILE`"}, word: "--", want: "--config:load configuration from FILE\n"},
+		{name: "usage with a placeholder of several lines", flag: &StringFlag{Name: "level", Usage: "set the `log\nlevel`"}, word: "--", want: "--level:set the log\n"},
+		{name: "usage with a single backquote", flag: &BoolFlag{Name: "tick", Usage: "print a ` every second"}, word: "--", want: "--tick:print a ` every second\n"},
 		{name: "colon in the name", flag: &BoolFlag{Name: "baz:qux"}, word: "--", want: "--baz\\:qux\n"},
 		{name: "colons in the name and usage", flag: &StringFlag{Name: "foo:bar", Usage: "sets foo:bar"}, word: "--", want: "--foo\\:bar:sets foo:bar\n"},
 		{name: "hidden bool flag", flag: &BoolFlag{Name: "secret", Hidden: true}, word: "--"},
