@@ -1028,6 +1028,53 @@ func TestCompletionMultilineUsage(t *testing.T) {
 	}
 }
 
+func TestCompletionWithCustomCommandMatcher(t *testing.T) {
+	for _, tc := range []struct {
+		name, match, want string
+	}{
+		{"declined alias", "", "tasks"},
+		{"accepted alias", "review", "review"},
+		{"redirected alias", "archive", "archive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls, before int
+			var completed, ran []string
+			complete := func(_ context.Context, cmd *Command) {
+				completed = append(completed, cmd.Name)
+			}
+			action := func(_ context.Context, cmd *Command) error {
+				ran = append(ran, cmd.Name)
+				return nil
+			}
+			cmd := &Command{
+				Name:                  "tasks",
+				EnableShellCompletion: true,
+				SuggestCommandFunc: func(_ []*Command, arg string) string {
+					calls++
+					assert.Equal(t, "rv", arg)
+					return tc.match
+				},
+				Before: func(ctx context.Context, _ *Command) (context.Context, error) {
+					before++
+					return ctx, nil
+				},
+				ShellComplete: complete,
+				Action:        action,
+				Commands: []*Command{
+					{Name: "review", Aliases: []string{"rv"}, ShellComplete: complete, Action: action},
+					{Name: "archive", ShellComplete: complete, Action: action},
+				},
+			}
+
+			require.NoError(t, cmd.Run(buildTestContext(t), []string{"tasks", "rv", completionFlag}))
+			assert.Empty(t, ran)
+			assert.Equal(t, []string{tc.want}, completed)
+			assert.Equal(t, 1, calls)
+			assert.Equal(t, 1, before)
+		})
+	}
+}
+
 func TestCompletionRunsBeforeChain(t *testing.T) {
 	type contextKey struct{}
 

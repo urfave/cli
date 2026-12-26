@@ -575,18 +575,24 @@ func shouldRunCompletion(cmd *Command) bool {
 	return true
 }
 
-func runCompletion(ctx context.Context, cmd *Command) {
+func runCompletion(ctx context.Context, cmd *Command) (context.Context, error) {
+	ctx, err := runBefore(ctx, commandChain(cmd))
+	if err != nil {
+		return ctx, err
+	}
+
 	// Nothing is suggested past a "--": after it, only positional arguments
 	// are accepted. The request is still treated as a completion so that the
 	// command action is never executed (https://github.com/urfave/cli/issues/1993).
 	if cmd.Root().shellCompletionPastDoubleDash {
 		tracef("completion requested past double dash; suggesting nothing (cmd=%[1]q)", cmd.Name)
-		return
+		return ctx, nil
 	}
 	if cmd.ShellComplete != nil {
 		tracef("running shell completion func for command %[1]q", cmd.Name)
 		cmd.ShellComplete(ctx, cmd)
 	}
+	return ctx, nil
 }
 
 func subtract(a, b int) int {
