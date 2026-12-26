@@ -250,8 +250,29 @@ func (mvs *mapValueSource) GoString() string {
 
 func (mvs *mapValueSource) Lookup() (string, bool) {
 	v, ok := mvs.ms.Lookup(mvs.key)
+	if !ok {
+		return "", false
+	}
+
+	// An optional field, such as a *int, holds the value it points to; %+v
+	// would print its address. A pointer that has a String method its value
+	// lacks, such as *url.URL, is left for %+v to print.
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return "", false
+		}
+		elem := rv.Elem().Interface()
+		if _, ok := v.(fmt.Stringer); ok {
+			if _, ok := elem.(fmt.Stringer); !ok {
+				break
+			}
+		}
+		v, rv = elem, reflect.ValueOf(elem)
+	}
+
 	// A key without a value, such as "port:" in YAML, has nothing to parse.
-	if !ok || v == nil {
+	if v == nil {
 		return "", false
 	}
 
@@ -261,10 +282,6 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// Only a list of scalars has a form a flag can decode: a []byte marshals to
 	// a string and a slice of structs to objects, and both would carry the
 	// internal prefix into a flag that cannot strip it.
-	rv := reflect.ValueOf(v)
-	if rv.Kind() == reflect.Pointer && rv.IsNil() {
-		return "", false
-	}
 	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
 		if b, err := marshalList(v); err == nil {
 			if _, err := serializedListElements(string(b)); err == nil {
