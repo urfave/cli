@@ -95,9 +95,9 @@ func (h *helpRenderer) root() {
 	if c.UsageText != "" {
 		h.WriteString(h.wrap(c.UsageText, 3))
 	} else {
-		h.WriteString(c.FullName() + " ")
+		h.WriteString(c.FullName())
 		if len(c.VisibleFlags()) > 0 {
-			h.WriteString("[global options]")
+			h.WriteString(" [global options]")
 		}
 		if len(c.VisibleCommands()) > 0 {
 			h.WriteString(" [command [command options]]")

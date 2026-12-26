@@ -423,7 +423,7 @@ NAME:
    mini
 
 USAGE:
-   mini 
+   mini
 
 AUTHOR:
    Single Author
@@ -444,7 +444,7 @@ NAME:
    au
 
 USAGE:
-   au  <source> <destination>
+   au <source> <destination>
 === fish completion
 # app fish shell completion
 

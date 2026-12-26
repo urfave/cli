@@ -70,6 +70,23 @@ func TestArgumentRequiredUsageInCommandHelp(t *testing.T) {
 	}
 }
 
+func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {
+	output := &bytes.Buffer{}
+	cmd := &Command{
+		Name:      "app",
+		Writer:    output,
+		HideHelp:  true,
+		ArgsUsage: "<file>",
+		Commands:  []*Command{{Name: "sub"}},
+		Action: func(_ context.Context, cmd *Command) error {
+			return ShowRootCommandHelp(cmd)
+		},
+	}
+
+	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app"}))
+	assert.Contains(t, output.String(), "USAGE:\n   app [command [command options]] <file>\n")
+}
+
 func Test_ShowRootCommandHelp_HideVersion(t *testing.T) {
 	output := new(bytes.Buffer)
 	cmd := &Command{Writer: output}
