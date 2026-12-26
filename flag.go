@@ -119,8 +119,9 @@ func listTokenText(tok string) string {
 	return text
 }
 
-// scalarSourceText gives scalar flags the comma-joined text of a list
-// from a map or struct source, without the internal serialization prefix.
+// scalarSourceText returns the comma-joined text of a list from a map or
+// struct source, without the internal serialization prefix. Slice flags use
+// it only in errors; other flags parse it.
 func scalarSourceText(val string) string {
 	s, ok := strings.CutPrefix(val, slPfx())
 	if !ok {
