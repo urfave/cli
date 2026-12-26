@@ -117,6 +117,27 @@ func TestSuggestFlagHiddenFlagFromRun(t *testing.T) {
 	assert.NotContains(t, out.String(), "internal-debug")
 }
 
+func TestSuggestFlagHiddenHelpFlag(t *testing.T) {
+	origHelpFlag := HelpFlag
+	t.Cleanup(func() { HelpFlag = origHelpFlag })
+	HelpFlag = &BoolFlag{Name: "usage", Aliases: []string{"u"}, Hidden: true}
+
+	assert.Empty(t, SuggestFlag(nil, "usag", false))
+	assert.Empty(t, SuggestFlag(nil, "u", false))
+
+	var errOut bytes.Buffer
+	cmd := &Command{
+		Name:      "app",
+		Suggest:   true,
+		Writer:    io.Discard,
+		ErrWriter: &errOut,
+		Flags:     []Flag{&BoolFlag{Name: "user"}},
+	}
+	err := cmd.Run(buildTestContext(t), []string{"app", "--usag"})
+	assert.Error(t, err)
+	assert.Contains(t, errOut.String(), `Did you mean "--user"?`)
+}
+
 func TestSuggestFlagFromError(t *testing.T) {
 	// Given
 	app := buildExtendedTestCommand()
