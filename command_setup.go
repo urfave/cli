@@ -17,6 +17,16 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 
 	cmd.didSetupDefaults = true
 
+	// StringArgs stores its parsed values. Give each command using AnyArguments
+	// its own copy without replacing the entry in the caller's slice.
+	for i, arg := range cmd.Arguments {
+		if a, ok := arg.(*StringArgs); ok && len(AnyArguments) > 0 && a == AnyArguments[0] {
+			local := *a
+			cmd.Arguments = slices.Clone(cmd.Arguments)
+			cmd.Arguments[i] = &local
+		}
+	}
+
 	isRoot := cmd.parent == nil
 	tracef("isRoot? %[1]v (cmd=%[2]q)", isRoot, cmd.Name)
 
