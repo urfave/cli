@@ -1270,6 +1270,24 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 	}
 }
 
+func TestRunReadArgsFromStdinPreservesInputAfterTerminator(t *testing.T) {
+	for _, payload := range []string{"short", strings.Repeat("x", 8192)} {
+		t.Run(fmt.Sprintf("%d bytes", len(payload)), func(t *testing.T) {
+			got := mustRun(t, &Command{
+				ReadArgsFromStdin: true,
+				Reader:            strings.NewReader("input.txt --\n" + payload),
+				Action: func(_ context.Context, cmd *Command) error {
+					assert.Equal(t, []string{"input.txt"}, cmd.Args().Slice())
+					_, err := io.Copy(cmd.Writer, cmd.Reader)
+					return err
+				},
+			})
+			require.Equal(t, len(payload), len(got))
+			assert.Equal(t, payload, got)
+		})
+	}
+}
+
 func TestRunReadFlagsFromStdin(t *testing.T) {
 	tests := []struct {
 		name  string
