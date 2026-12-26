@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -271,11 +272,19 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, nil
 	}
 
+	cmd.sourceErrs = nil
 	for _, flag := range cmd.allFlags() {
 		cmd.setMultiValueParsingConfig(flag)
 		isSet := flag.IsSet()
 		if err := flag.PostParse(); err != nil {
-			return ctx, err
+			// A bad Sources value is reported after the subcommands have
+			// parsed their arguments, as they may replace it.
+			sf, ok := flag.(sourceFlag)
+			if !ok || !sf.isFromSource() {
+				return ctx, err
+			}
+			cmd.sourceErrs = append(cmd.sourceErrs, sourceError{flag: sf, err: err})
+			continue
 		}
 		// add env set flags here
 		if !isSet && flag.IsSet() {
@@ -286,6 +295,10 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	if cmd.After != nil && !cmd.Root().shellCompletion {
 		defer func() {
 			if ctx.Value(helpShownKey{}) != nil {
+				return
+			}
+			// a bad Sources value ended the run before Before was called
+			if err := cmd.unreplacedSourceError(); err != nil && errors.Is(deferErr, err) {
 				return
 			}
 			if err := cmd.After(ctx, cmd); err != nil {
@@ -354,6 +367,10 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	// checked its group before dispatching would not see them.
 	// The help and completion commands skip this, as they skip required flags.
 	if !cmd.builtInHelp && !cmd.isCompletionCommand {
+		if err := cmd.unreplacedSourceError(); err != nil {
+			return ctx, err
+		}
+
 		for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
 			for _, grp := range pCmd.MutuallyExclusiveFlags {
 				if err := grp.check(cmd); err != nil {
@@ -476,6 +493,19 @@ func commandChain(cmd *Command) []*Command {
 	}
 	slices.Reverse(cmdChain)
 	return cmdChain
+}
+
+// unreplacedSourceError returns the error of the first flag, from the root down
+// to cmd, that still holds a Sources value it could not use.
+func (cmd *Command) unreplacedSourceError() error {
+	for _, c := range commandChain(cmd) {
+		for _, se := range c.sourceErrs {
+			if se.flag.isFromSource() {
+				return se.err
+			}
+		}
+	}
+	return nil
 }
 
 // printDeprecationWarnings writes a warning to the root ErrWriter for each

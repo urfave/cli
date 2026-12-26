@@ -128,6 +128,8 @@ func (bif *BoolWithInverseFlag) PostParse() error {
 		if val, source, found := bif.Sources.LookupWithSource(); found {
 			val = cmp.Or(strings.TrimSpace(scalarSourceText(val)), "false")
 			if err := bif.Set(bif.Name, val); err != nil {
+				// see FlagBase.PostParse
+				bif.fromSource = true
 				return fmt.Errorf(
 					"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
 					val, bif.Value, source, bif.Name, err,

@@ -170,6 +170,8 @@ type Command struct {
 	appliedFlags []Flag
 	// flags that have been set
 	setFlags map[Flag]struct{}
+	// errors of flags whose Sources value could not be used
+	sourceErrs []sourceError
 	// The parent of this command. This value will be nil for the
 	// command at the root of the graph.
 	parent *Command
