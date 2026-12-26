@@ -225,12 +225,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			_ = flag.PostParse()
 		}
 
-		var beforeErr error
-		if ctx, beforeErr = runBefore(ctx, commandChain(cmd)); beforeErr != nil {
-			return ctx, beforeErr
-		}
-		runCompletion(ctx, cmd)
-		return ctx, nil
+		return runCompletion(ctx, cmd)
 	}
 
 	if err != nil {
@@ -378,6 +373,13 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		// from the sub command.
 		ctx, err = subCmd.run(ctx, cmd.Args().Slice())
 		return ctx, err
+	}
+
+	// An exact name or alias can defer completion to a child that a
+	// custom matcher then rejects. If dispatch found no child, complete
+	// here before reaching the command or flag actions.
+	if cmd.Root().shellCompletion {
+		return runCompletion(ctx, cmd)
 	}
 
 	// Walk the parent chain to check mutually exclusive flag groups
