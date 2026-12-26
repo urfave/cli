@@ -70,6 +70,17 @@ func TestArgumentRequiredUsageInCommandHelp(t *testing.T) {
 	}
 }
 
+func TestDefaultPrintHelpCustom_DoesNotModifyCustomFuncs(t *testing.T) {
+	customFuncs := map[string]any{
+		"wrapAt": func() int { return 30 },
+	}
+
+	DefaultPrintHelpCustom(io.Discard, RootCommandHelpTemplate, &Command{Name: "app"}, customFuncs)
+
+	assert.Len(t, customFuncs, 1)
+	assert.NotContains(t, customFuncs, "wrap")
+}
+
 func Test_ShowRootCommandHelp_HideVersion(t *testing.T) {
 	output := new(bytes.Buffer)
 	cmd := &Command{Writer: output}

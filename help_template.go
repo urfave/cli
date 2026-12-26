@@ -121,16 +121,16 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 		"offsetCommands": offsetCommands,
 	}
 
+	maps.Copy(funcMap, customFuncs)
+
 	if wa, ok := customFuncs["wrapAt"]; ok {
 		if wrapAtFunc, ok := wa.(func() int); ok {
 			wrapAt := wrapAtFunc()
-			customFuncs["wrap"] = func(input string, offset int) string {
+			funcMap["wrap"] = func(input string, offset int) string {
 				return wrap(input, offset, wrapAt)
 			}
 		}
 	}
-
-	maps.Copy(funcMap, customFuncs)
 
 	w := tabwriter.NewWriter(out, 1, 8, 2, ' ', 0)
 	t := template.Must(template.New("help").Funcs(funcMap).Parse(templ))
