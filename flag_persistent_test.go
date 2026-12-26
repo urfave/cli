@@ -1,0 +1,338 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPersistentFlag(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		want      string
+		wantIsSet bool
+	}{
+		{name: "before the subcommand", args: []string{"--level", "a", "sub"}, want: "a", wantIsSet: true},
+		{name: "after the subcommand", args: []string{"sub", "--level", "a"}, want: "a", wantIsSet: true},
+		{name: "between two subcommands", args: []string{"sub", "--level", "a", "leaf"}, want: "a", wantIsSet: true},
+		{name: "after a nested subcommand", args: []string{"sub", "leaf", "--level", "a"}, want: "a", wantIsSet: true},
+		{
+			name:      "last one wins",
+			args:      []string{"--level", "a", "sub", "--level", "b", "leaf", "--level", "c"},
+			want:      "c",
+			wantIsSet: true,
+		},
+		{name: "not given", args: []string{"sub"}, want: "default"},
+	}
+
+	var got string
+	var isSet bool
+	action := func(_ context.Context, cmd *Command) error {
+		got, isSet = cmd.String("level"), cmd.IsSet("level")
+		return nil
+	}
+	// All cases run the same command: none may see the flag of an earlier run.
+	cmd := &Command{
+		Flags: []Flag{&StringFlag{Name: "level", Value: "default"}},
+		Commands: []*Command{{
+			Name:     "sub",
+			Action:   action,
+			Commands: []*Command{{Name: "leaf", Action: action}},
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mustRun(t, cmd, tt.args...)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantIsSet, isSet)
+		})
+	}
+}
+
+func TestPersistentFlagAccumulatesValues(t *testing.T) {
+	var ids []int64
+	ratios := []float64{0.5}
+	mustRun(t, &Command{
+		Flags: []Flag{
+			&Int64SliceFlag{Name: "id", Destination: &ids},
+			&FloatSliceFlag{Name: "ratio", Value: ratios, Destination: &ratios},
+		},
+		Commands: []*Command{{
+			Name:     "sub",
+			Commands: []*Command{{Name: "leaf", Action: noop}},
+		}},
+	}, "--id", "1", "sub", "--id", "2", "--ratio", "1.5", "leaf", "--id", "3", "--ratio", "2.5")
+
+	assert.Equal(t, []int64{1, 2, 3}, ids)
+	assert.Equal(t, []float64{1.5, 2.5}, ratios)
+}
+
+func TestPersistentFlagRedefinedBySubcommand(t *testing.T) {
+	var appLevel, subLevel int
+	mustRun(t, &Command{
+		Flags: []Flag{&IntFlag{Name: "level", Destination: &appLevel}},
+		Commands: []*Command{{
+			Name:   "sub",
+			Flags:  []Flag{&IntFlag{Name: "depth", Aliases: []string{"level"}, Destination: &subLevel}},
+			Action: noop,
+		}},
+	}, "--level", "1", "sub", "--level", "2")
+
+	assert.Equal(t, 1, appLevel)
+	assert.Equal(t, 2, subLevel)
+}
+
+func TestPersistentFlagOnlyOnce(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "each once", args: []string{"--name", "a", "--ratio", "1", "sub"}},
+		{name: "flag without OnlyOnce", args: []string{"--level", "1", "--level", "2", "sub", "--level", "3"}},
+		{
+			name:    "string",
+			args:    []string{"--name", "a", "--name", "b"},
+			wantErr: `invalid value "b" for flag -name: can't duplicate this flag`,
+		},
+		{
+			name:    "slice",
+			args:    []string{"--ratio", "1", "--ratio", "2"},
+			wantErr: `invalid value "2" for flag -ratio: can't duplicate this flag`,
+		},
+		{
+			name:    "again after the subcommand",
+			args:    []string{"--name", "a", "sub", "--name", "b"},
+			wantErr: `invalid value "b" for flag -name: can't duplicate this flag`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := run(t, &Command{
+				Flags: []Flag{
+					&StringFlag{Name: "name", OnlyOnce: true},
+					&FloatSliceFlag{Name: "ratio", OnlyOnce: true},
+					&IntFlag{Name: "level"},
+				},
+				Commands: []*Command{{Name: "sub", Action: noop}},
+			}, tt.args...)
+
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// The value on the command line replaces the one from Sources, also when a
+// subcommand parses it after the root command has read the source.
+func TestPersistentFlagReplacesSource(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		flag Flag
+		args []string
+		want any
+	}{
+		{
+			name: "slice",
+			env:  "a,b",
+			flag: &StringSliceFlag{Name: "flag", Sources: EnvVars("APP_FLAG")},
+			args: []string{"--flag", "c"},
+			want: []string{"c"},
+		},
+		{
+			name: "map",
+			env:  "a=1",
+			flag: &StringMapFlag{Name: "flag", Sources: EnvVars("APP_FLAG")},
+			args: []string{"--flag", "b=2"},
+			want: map[string]string{"b": "2"},
+		},
+		{
+			name: "only once",
+			env:  "a",
+			flag: &StringFlag{Name: "flag", Sources: EnvVars("APP_FLAG"), OnlyOnce: true},
+			args: []string{"--flag", "b"},
+			want: "b",
+		},
+		{
+			name: "bool with inverse",
+			env:  "true",
+			flag: &BoolWithInverseFlag{Name: "flag", Sources: EnvVars("APP_FLAG")},
+			args: []string{"--no-flag"},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		for _, args := range [][]string{append(tt.args, "sub"), append([]string{"sub"}, tt.args...)} {
+			t.Run(tt.name+"/"+strings.Join(args, " "), func(t *testing.T) {
+				t.Setenv("APP_FLAG", tt.env)
+
+				var got any
+				mustRun(t, &Command{
+					Flags: []Flag{tt.flag},
+					Commands: []*Command{{
+						Name: "sub",
+						Action: func(_ context.Context, cmd *Command) error {
+							got = cmd.Value("flag")
+							return nil
+						},
+					}},
+				}, args...)
+
+				assert.Equal(t, tt.want, got)
+			})
+		}
+	}
+
+	t.Run("with the separator of the subcommand", func(t *testing.T) {
+		t.Setenv("APP_TAGS", "a;b")
+
+		var tags []string
+		mustRun(t, &Command{
+			Flags:    []Flag{&StringSliceFlag{Name: "tag", Sources: EnvVars("APP_TAGS"), Destination: &tags}},
+			Commands: []*Command{{Name: "sub", SliceFlagSeparator: ";", Action: noop}},
+		}, "sub", "--tag", "c;d")
+
+		assert.Equal(t, []string{"c", "d"}, tags)
+	})
+}
+
+func TestPersistentFlagAction(t *testing.T) {
+	env := map[string]string{"APP_LEVEL": "env", "APP_COLOR": "true"}
+	tests := []struct {
+		name string
+		env  map[string]string
+		args []string
+		want []string // "command flag=value" of each call
+	}{
+		{
+			name: "runs for each command that sets the flag",
+			args: []string{"--level", "a", "--color", "sub", "--level", "b"},
+			want: []string{"app level=b", "app color=true", "sub level=b"},
+		},
+		{
+			name: "runs for the source",
+			env:  env,
+			args: []string{"sub"},
+			want: []string{"app level=env", "app color=true"},
+		},
+		{
+			name: "does not run for a replaced source",
+			env:  env,
+			args: []string{"sub", "--level", "a", "--no-color"},
+			want: []string{"sub level=a", "sub color=false"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			var got []string
+			mustRun(t, &Command{
+				Flags: []Flag{
+					&StringFlag{
+						Name:    "level",
+						Sources: EnvVars("APP_LEVEL"),
+						Action: func(_ context.Context, cmd *Command, v string) error {
+							got = append(got, cmd.Name+" level="+v)
+							return nil
+						},
+					},
+					&BoolWithInverseFlag{
+						Name:    "color",
+						Sources: EnvVars("APP_COLOR"),
+						Action: func(_ context.Context, cmd *Command, v bool) error {
+							got = append(got, fmt.Sprintf("%s color=%t", cmd.Name, v))
+							return nil
+						},
+					},
+				},
+				Commands: []*Command{{Name: "sub", Action: noop}},
+			}, tt.args...)
+
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestPersistentFlagSharedWithSubcommand(t *testing.T) {
+	t.Setenv("APP_LEVEL", "env")
+
+	level := &StringFlag{Name: "level", Sources: EnvVars("APP_LEVEL"), Required: true}
+	var inBefore, inAction string
+	sub := &Command{
+		Name:  "sub",
+		Flags: []Flag{level},
+		Action: func(_ context.Context, cmd *Command) error {
+			inAction = cmd.String("level")
+			return nil
+		},
+	}
+	root := &Command{
+		Flags: []Flag{level},
+		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+			inBefore = cmd.String("level")
+			return ctx, nil
+		},
+		Commands: []*Command{sub},
+	}
+	mustRun(t, root, "sub")
+
+	assert.Equal(t, "env", inBefore)
+	assert.Equal(t, "env", inAction)
+	assert.True(t, root.IsSet("level"))
+	assert.True(t, sub.IsSet("level"))
+}
+
+func TestLocalFlag(t *testing.T) {
+	t.Run("not accepted after a subcommand", func(t *testing.T) {
+		_, err := run(t, &Command{
+			Flags:    []Flag{&IntFlag{Name: "level", Local: true}},
+			Commands: []*Command{{Name: "sub", Action: noop}},
+		}, "sub", "--level", "1")
+		require.EqualError(t, err, "flag provided but not defined: -level")
+	})
+
+	t.Run("same name on a command and its subcommand", func(t *testing.T) {
+		var appLevel, subLevel int
+		mustRun(t, &Command{
+			Flags: []Flag{&IntFlag{Name: "level", Local: true, Destination: &appLevel}},
+			Commands: []*Command{{
+				Name:   "sub",
+				Flags:  []Flag{&IntFlag{Name: "level", Local: true, Destination: &subLevel}},
+				Action: noop,
+			}},
+		}, "--level", "1", "sub", "--level", "2")
+
+		assert.Equal(t, 1, appLevel)
+		assert.Equal(t, 2, subLevel)
+	})
+
+	// https://github.com/urfave/cli/issues/2281
+	t.Run("slice accumulates values", func(t *testing.T) {
+		var paths []string
+		mustRun(t, &Command{
+			Commands: []*Command{{
+				Name:   "sub",
+				Flags:  []Flag{&StringSliceFlag{Name: "path", Aliases: []string{"p"}, Local: true, Destination: &paths}},
+				Action: noop,
+			}},
+		}, "sub", "-p", "/a", "-p", "/b", "-p", "/c")
+
+		assert.Equal(t, []string{"/a", "/b", "/c"}, paths)
+	})
+}

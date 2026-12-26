@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -10,26 +11,64 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// reflectMethodSymbols builds examples/example-cli with the given tags,
-// and returns the number of reachable symbols using reflect.Method or
-// reflect.MethodByName with a non-constant argument. If there are any,
-// the linker's dead code elimination of exported methods is disabled.
-func reflectMethodSymbols(t *testing.T, tags string) int {
+// linkerDeps starts a build of examples/example-cli with the given tags. The
+// returned function waits for the build and returns the symbols in the binary
+// and what they depend on, as the linker reports them.
+func linkerDeps(t *testing.T, tags string) func() string {
 	t.Helper()
+
+	var deps bytes.Buffer
 	out := filepath.Join(t.TempDir(), "example-cli")
-	cmd := exec.Command("go", "build", "-tags", tags, "-ldflags=-dumpdep", "-o", out, "./examples/example-cli")
-	deps, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(deps))
-	return strings.Count(string(deps), "<ReflectMethod>")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags", tags, "-ldflags=-dumpdep", "-o", out, "./examples/example-cli")
+	cmd.Stdout = &deps
+	cmd.Stderr = &deps
+	require.NoError(t, cmd.Start())
+
+	return func() string {
+		t.Helper()
+
+		require.NoError(t, cmd.Wait(), deps.String())
+		return deps.String()
+	}
 }
 
-// Using text/template (or anything else calling reflect.Method or
-// reflect.MethodByName with a non-constant argument) disables linker's
-// dead code elimination of exported methods. Make sure this does not
-// happen with urfave_cli_no_template tag.
-func TestNoTemplateTagDCE(t *testing.T) {
-	// Sanity check: without the tag, DCE is disabled by text/template.
-	assert.NotZero(t, reflectMethodSymbols(t, ""))
+func TestBuildTagsDCE(t *testing.T) {
+	// The builds run at the same time.
+	noTags := linkerDeps(t, "")
+	noTemplate := linkerDeps(t, "urfave_cli_no_template")
+	noCompletion := linkerDeps(t, "urfave_cli_no_completion")
 
-	assert.Zero(t, reflectMethodSymbols(t, "urfave_cli_no_template"))
+	tests := []struct {
+		name    string
+		deps    func() string
+		symbols []string // in the build without tags, but not in this one
+	}{
+		{
+			// Using text/template (or anything else calling reflect.Method or
+			// reflect.MethodByName with a non-constant argument) disables the
+			// linker's dead code elimination of exported methods.
+			name:    "urfave_cli_no_template",
+			deps:    noTemplate,
+			symbols: []string{"<ReflectMethod>"},
+		},
+		{
+			name: "urfave_cli_no_completion",
+			deps: noCompletion,
+			symbols: []string{
+				"github.com/urfave/cli/v3.DefaultCompleteWithFlags",
+				"github.com/urfave/cli/v3.buildCompletionCommand",
+			},
+		},
+	}
+
+	withoutTags := noTags()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			deps := tt.deps()
+			for _, symbol := range tt.symbols {
+				assert.True(t, strings.Contains(withoutTags, symbol), "%s is not in the build without tags", symbol)
+				assert.False(t, strings.Contains(deps, symbol), "%s is in the build with the tag", symbol)
+			}
+		})
+	}
 }

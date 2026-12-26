@@ -2,26 +2,17 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func TestSuggestFlagUnrelatedRunes(t *testing.T) {
-	flags := []Flag{&BoolFlag{Name: "é"}}
-	assert.Empty(t, suggestFlag(flags, "ê", true))
-	assert.Equal(t, "-é", suggestFlag(flags, "é", true))
-}
-
-func TestJaroWinkler(t *testing.T) {
-	// Given
-	for _, testCase := range []struct {
-		a, b     string
-		expected float64
+func TestSuggestJaroWinkler(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want float64
 	}{
 		{"", "", 1},
 		{"a", "", 0},
@@ -31,293 +22,243 @@ func TestJaroWinkler(t *testing.T) {
 		{"aa", "aa", 1},
 		{"aa", "bb", 0},
 		{"aaa", "aaa", 1},
-		{"aa", "ab", 0.6666666666666666},
-		{"aa", "ba", 0.6666666666666666},
-		{"ba", "aa", 0.6666666666666666},
-		{"ab", "aa", 0.6666666666666666},
+		{"aa", "ab", 2.0 / 3},
+		{"aa", "ba", 2.0 / 3},
+		{"ba", "aa", 2.0 / 3},
+		{"ab", "aa", 2.0 / 3},
+		// These letters share their first byte.
 		{"é", "ê", 0},
-		{"éabc", "êabc", 0.8333333333333334},
-	} {
-		// When
-		res := jaroWinkler(testCase.a, testCase.b)
-
-		// Then
-		assert.Equal(t, testCase.expected, res)
+		{"éabc", "êabc", 5.0 / 6},
+		// Transposed letters, and a boost for the common prefix.
+		{"martha", "marhta", 17.0/18 + 0.3*(1-17.0/18)},
+		{"dwayne", "duane", 37.0/45 + 0.1*(1-37.0/45)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.a+" "+tt.b, func(t *testing.T) {
+			// The last bits depend on the CPU.
+			assert.InDelta(t, tt.want, jaroWinkler(tt.a, tt.b), 1e-12)
+		})
 	}
 }
 
 func TestSuggestFlag(t *testing.T) {
-	// Given
-	app := buildExtendedTestCommand()
-	app.Flags = append(app.Flags, &BoolFlag{Name: "é"})
-
-	for _, testCase := range []struct {
-		provided, expected string
-	}{
-		{"", ""},
-		{"a", "--another-flag"},
-		{"hlp", "--help"},
-		{"k", ""},
-		{"s", "-s"},
-		{"éé", "-é"},
-	} {
-		// When
-		res := suggestFlag(app.Flags, testCase.provided, false)
-
-		// Then
-		assert.Equal(t, testCase.expected, res)
-	}
-}
-
-func TestSuggestFlagHideHelp(t *testing.T) {
-	// Given
-	app := buildExtendedTestCommand()
-
-	// When
-	res := suggestFlag(app.Flags, "hlp", true)
-
-	// Then
-	assert.Equal(t, "--fl", res)
-}
-
-func TestSuggestFlagHiddenFlag(t *testing.T) {
-	// Given
 	flags := []Flag{
-		&BoolFlag{Name: "internal-debug", Hidden: true},
-		&BoolFlag{Name: "verbose"},
+		&StringFlag{Name: "socket", Aliases: []string{"s"}},
+		&StringFlag{Name: "flag", Aliases: []string{"fl", "f"}},
+		&BoolFlag{Name: "another-flag", Aliases: []string{"b"}},
+		&BoolFlag{Name: "hidden-flag", Hidden: true},
+		&BoolFlag{Name: "é"},
+		&stubFlag{name: "stub"},
 	}
+	held := &BoolFlag{Name: "held"}
+	hidden := &BoolFlag{Name: "other", Hidden: true}
 
-	// When
-	res := suggestFlag(flags, "internal-debu", true)
-
-	// Then
-	assert.Equal(t, "--verbose", res)
-}
-
-func TestSuggestFlagHiddenFlagFromRun(t *testing.T) {
-	// Given
-	var out bytes.Buffer
-	cmd := &Command{
-		Name:      "app",
-		Suggest:   true,
-		Writer:    &out,
-		ErrWriter: &out,
-		Flags: []Flag{
-			&BoolFlag{Name: "internal-debug", Hidden: true},
-			&BoolFlag{Name: "verbose"},
-		},
-		Action: func(context.Context, *Command) error { return nil },
-	}
-
-	// When
-	err := cmd.Run(buildTestContext(t), []string{"app", "--internal-debu"})
-
-	// Then
-	assert.Error(t, err)
-	assert.NotContains(t, out.String(), "internal-debug")
-}
-
-func TestSuggestFlagFromError(t *testing.T) {
-	// Given
-	app := buildExtendedTestCommand()
-
-	for _, testCase := range []struct {
-		command, provided, expected string
+	tests := []struct {
+		name     string
+		flags    []Flag
+		provided string
+		hideHelp bool
+		want     string
 	}{
-		{"", "hel", "--help"},
-		{"", "soccer", "--socket"},
-		{"config", "anot", "--another-flag"},
-	} {
-		// When
-		res, _ := app.suggestFlagFromError(
-			errors.New(providedButNotDefinedErrMsg+testCase.provided),
-			testCase.command,
-		)
+		{name: "nothing provided", flags: flags},
+		{name: "name", flags: flags, provided: "a", want: "--another-flag"},
+		{name: "short name", flags: flags, provided: "s", want: "-s"},
+		{name: "short name of two bytes", flags: flags, provided: "éé", want: "-é"},
+		{name: "letter with the same first byte", flags: flags, provided: "ê", hideHelp: true},
+		{name: "nothing similar", flags: flags, provided: "k"},
+		{name: "flag without visibility", flags: flags, provided: "stubb", want: "--stub"},
+		{name: "hidden flag", flags: flags, provided: "hidden-fla", hideHelp: true, want: "--another-flag"},
+		{name: "help", flags: flags, provided: "hlp", want: "--help"},
+		{name: "help hidden", flags: flags, provided: "hlp", hideHelp: true, want: "--fl"},
 
-		// Then
-		assert.Equal(t, fmt.Sprintf(SuggestDidYouMeanTemplate+"\n\n", testCase.expected), res)
+		// "held" and "help" are as similar to "hel". Help comes after the
+		// first flag, even if that flag is hidden.
+		{name: "tie with the first flag", flags: []Flag{held, hidden}, provided: "hel", want: "--held"},
+		{name: "tie with the second flag", flags: []Flag{hidden, held}, provided: "hel", want: "--help"},
+
+		{name: "nil flags", provided: "hlp", want: "--help"},
+		{name: "empty flags", flags: []Flag{}, provided: "hlp", want: "--help"},
+		{name: "nil flags, help hidden", provided: "hlp", hideHelp: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, SuggestFlag(tt.flags, tt.provided, tt.hideHelp))
+		})
 	}
 }
 
-func TestSuggestFlagFromErrorAppliedFlags(t *testing.T) {
-	for _, testCase := range []struct {
-		name, provided, expected, unexpected string
+func TestSuggestFlagNilHelpFlag(t *testing.T) {
+	swap(t, &HelpFlag, nil)
+
+	assert.Empty(t, SuggestFlag(nil, "help", false))
+	assert.Equal(t, "--held", SuggestFlag([]Flag{&BoolFlag{Name: "held"}}, "help", false))
+}
+
+func TestSuggestFlagFromRun(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
 	}{
-		{name: "persistent flag of parent", provided: "--confg", expected: "--config"},
-		{name: "mutually exclusive flag", provided: "--jsn", expected: "--json"},
-		{name: "local flag of parent", provided: "--local-onli", unexpected: "--local-only"},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			// Given
+		{name: "own flag", args: []string{"--confg"}, want: "--config"},
+		{name: "help", args: []string{"--hel"}, want: "--help"},
+		{name: "persistent flag of the parent", args: []string{"build", "--confg"}, want: "--config"},
+		{name: "mutually exclusive flag", args: []string{"build", "--jsn"}, want: "--json"},
+		// The closest flag is not one to suggest, so it is some other flag.
+		{name: "hidden flag", args: []string{"--internal-debu"}, want: "--help"},
+		{name: "local flag of the parent", args: []string{"build", "--local-onli"}, want: "--json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			var errOut bytes.Buffer
 			cmd := &Command{
-				Name:      "app",
-				Writer:    io.Discard,
+				Suggest:   true,
 				ErrWriter: &errOut,
 				Flags: []Flag{
 					&StringFlag{Name: "config"},
 					&StringFlag{Name: "local-only", Local: true},
+					&BoolFlag{Name: "internal-debug", Hidden: true},
 				},
 				Commands: []*Command{
 					{
-						Name:    "build",
-						Suggest: true,
+						Name: "build",
 						MutuallyExclusiveFlags: []MutuallyExclusiveFlags{
 							{Flags: [][]Flag{{&BoolFlag{Name: "json"}}, {&BoolFlag{Name: "yaml"}}}},
 						},
-						Action: func(context.Context, *Command) error { return nil },
 					},
 				},
 			}
 
-			// When
-			err := cmd.Run(buildTestContext(t), []string{"app", "build", testCase.provided})
-
-			// Then
+			_, err := run(t, cmd, tt.args...)
 			assert.Error(t, err)
-			if testCase.expected != "" {
-				assert.Contains(t, errOut.String(), fmt.Sprintf(SuggestDidYouMeanTemplate, testCase.expected))
-			}
-			if testCase.unexpected != "" {
-				assert.NotContains(t, errOut.String(), fmt.Sprintf(SuggestDidYouMeanTemplate, testCase.unexpected))
-			}
+			assert.Equal(t, fmt.Sprintf("Incorrect Usage: %v\n\nDid you mean %q?\n\n", err, tt.want), errOut.String())
 		})
 	}
 }
 
-func TestSuggestInheritedBySubcommands(t *testing.T) {
-	run := func(t *testing.T, suggest bool, args ...string) (string, error) {
-		var errOut bytes.Buffer
-		cmd := &Command{
-			Name:      "app",
-			Suggest:   suggest,
-			Writer:    io.Discard,
-			ErrWriter: &errOut,
-			Commands: []*Command{{
-				Name: "remote",
-				Commands: []*Command{{
-					Name:   "add",
-					Flags:  []Flag{&BoolFlag{Name: "fetch"}},
-					Action: func(context.Context, *Command) error { return nil },
-				}},
-			}},
-		}
-		err := cmd.Run(buildTestContext(t), append([]string{"app"}, args...))
-		return errOut.String(), err
+func TestSuggestInSubcommand(t *testing.T) {
+	tests := []struct {
+		name       string
+		suggest    bool
+		args       []string
+		wantErr    string
+		wantErrOut string
+	}{
+		{
+			name:       "flag",
+			suggest:    true,
+			args:       []string{"remote", "add", "--fetc"},
+			wantErr:    "flag provided but not defined: -fetc",
+			wantErrOut: "Incorrect Usage: flag provided but not defined: -fetc\n\nDid you mean \"--fetch\"?\n\n",
+		},
+		{
+			name:    "command",
+			suggest: true,
+			args:    []string{"remote", "ad"},
+			wantErr: `No help topic for 'ad'. Did you mean "add"?`,
+		},
+		{
+			name:       "flag, not enabled",
+			args:       []string{"remote", "add", "--fetc"},
+			wantErr:    "flag provided but not defined: -fetc",
+			wantErrOut: "Incorrect Usage: flag provided but not defined: -fetc\n\n",
+		},
+		{
+			name:    "command, not enabled",
+			args:    []string{"remote", "ad"},
+			wantErr: "No help topic for 'ad'",
+		},
 	}
-
-	t.Run("flag", func(t *testing.T) {
-		out, err := run(t, true, "remote", "add", "--fetc")
-		assert.Error(t, err)
-		assert.Contains(t, out, `Did you mean "--fetch"?`)
-	})
-	t.Run("command", func(t *testing.T) {
-		_, err := run(t, true, "remote", "ad")
-		assert.EqualError(t, err, `No help topic for 'ad'. Did you mean "add"?`)
-	})
-	t.Run("disabled", func(t *testing.T) {
-		out, err := run(t, false, "remote", "add", "--fetc")
-		assert.Error(t, err)
-		assert.NotContains(t, out, "Did you mean")
-
-		_, err = run(t, false, "remote", "ad")
-		assert.EqualError(t, err, "No help topic for 'ad'")
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			captureExit(t)
+			var errOut bytes.Buffer
+			_, err := run(t, &Command{
+				Suggest:   tt.suggest,
+				ErrWriter: &errOut,
+				Commands: []*Command{{
+					Name:     "remote",
+					Commands: []*Command{{Name: "add", Flags: []Flag{&BoolFlag{Name: "fetch"}}}},
+				}},
+			}, tt.args...)
+			assert.EqualError(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantErrOut, errOut.String())
+		})
+	}
 }
 
-func TestSuggestFlagFromErrorWrongError(t *testing.T) {
-	// Given
-	app := buildExtendedTestCommand()
+func TestSuggestFlagFromError(t *testing.T) {
+	cmd := &Command{
+		Flags: []Flag{&StringFlag{Name: "socket"}},
+		Commands: []*Command{
+			{Name: "config", Flags: []Flag{&BoolFlag{Name: "another-flag"}}},
+		},
+	}
+	undefined := func(name string) error { return errors.New(providedButNotDefinedErrMsg + name) }
 
-	// When
-	_, err := app.suggestFlagFromError(errors.New("invalid"), "")
-
-	// Then
-	assert.Error(t, err)
-}
-
-func TestSuggestFlagFromErrorWrongCommand(t *testing.T) {
-	// Given
-	app := buildExtendedTestCommand()
-
-	// When
-	_, err := app.suggestFlagFromError(
-		errors.New(providedButNotDefinedErrMsg+"flag"),
-		"invalid",
-	)
-
-	// Then
-	assert.Error(t, err)
-}
-
-func TestSuggestFlagFromErrorNoSuggestion(t *testing.T) {
-	// Given
-	app := buildExtendedTestCommand()
-
-	// When
-	_, err := app.suggestFlagFromError(
-		errors.New(providedButNotDefinedErrMsg+""),
-		"",
-	)
-
-	// Then
-	assert.Error(t, err)
+	tests := []struct {
+		name    string
+		err     error
+		command string
+		want    string
+		wantErr string
+	}{
+		{name: "command", err: undefined("soccer"), want: "Did you mean \"--socket\"?\n\n"},
+		{name: "subcommand", err: undefined("anot"), command: "config", want: "Did you mean \"--another-flag\"?\n\n"},
+		{name: "unknown subcommand", err: undefined("flag"), command: "nope", wantErr: "flag provided but not defined: -flag"},
+		{name: "nothing similar", err: undefined(""), wantErr: "flag provided but not defined: -"},
+		{name: "other error", err: errors.New("invalid"), wantErr: "invalid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := cmd.suggestFlagFromError(tt.err, tt.command)
+			assert.Equal(t, tt.want, got)
+			if tt.wantErr != "" {
+				assert.EqualError(t, err, tt.wantErr)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
 }
 
 func TestSuggestCommand(t *testing.T) {
-	// Given
-	app := buildExtendedTestCommand()
-
-	for _, testCase := range []struct {
-		provided, expected string
-	}{
+	commands := []*Command{
+		{Name: "config", Aliases: []string{"c"}},
+		{Name: "info", Aliases: []string{"i", "in"}},
+		{Name: "some-command"},
+		{Name: "hidden-command", Hidden: true},
+		{Name: "usage", Aliases: []string{"u"}},
+	}
+	tests := []struct{ provided, want string }{
 		{"", ""},
 		{"conf", "config"},
-		{"i", "i"},
-		{"information", "info"},
-		{"inf", "info"},
 		{"con", "config"},
+		{"i", "i"},
+		{"inf", "info"},
+		{"information", "info"},
 		{"not-existing", "info"},
-	} {
-		// When
-		res := suggestCommand(app.Commands, testCase.provided)
-
-		// Then
-		assert.Equal(t, testCase.expected, res)
 	}
-}
-
-func TestSuggestCommandWithoutHelpCommand(t *testing.T) {
-	// The help command is not suggested by itself: it is in the list of
-	// commands unless it is hidden.
-	commands := []*Command{{Name: "hello"}}
-
-	assert.Equal(t, "hello", suggestCommand(commands, "hel"))
-	assert.Equal(t, "hello", suggestCommand(commands, "h"))
-}
-
-func TestPrefixMatchCommandsWithHiddenHelpCommand(t *testing.T) {
-	for _, arg := range []string{"h", "he", "hel", "hell"} {
-		t.Run(arg, func(t *testing.T) {
-			ran := false
-			cmd := &Command{
-				Name:                "app",
-				PrefixMatchCommands: true,
-				HideHelpCommand:     true,
-				Writer:              io.Discard,
-				Commands: []*Command{
-					{
-						Name: "hello",
-						Action: func(context.Context, *Command) error {
-							ran = true
-							return nil
-						},
-					},
-				},
-			}
-
-			assert.NoError(t, cmd.Run(buildTestContext(t), []string{"app", arg}))
-			assert.True(t, ran, "expected the hello command to run")
+	for _, tt := range tests {
+		t.Run(tt.provided, func(t *testing.T) {
+			assert.Equal(t, tt.want, SuggestCommand(commands, tt.provided))
 		})
+	}
+
+	t.Run("help is not added", func(t *testing.T) {
+		commands := []*Command{{Name: "hello"}}
+		assert.Equal(t, "hello", SuggestCommand(commands, "hel"))
+		assert.Equal(t, "hello", SuggestCommand(commands, "h"))
+	})
+}
+
+func BenchmarkSuggestFlagWithHelp(b *testing.B) {
+	flags := make([]Flag, 100)
+	for i := range flags {
+		flags[i] = &BoolFlag{Name: fmt.Sprintf("option-%d", i)}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		SuggestFlag(flags, "opton-42", false)
 	}
 }
