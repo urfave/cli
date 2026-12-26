@@ -132,7 +132,7 @@ func (i *SliceBase[T, C, VC]) String() string {
 	if cv, ok := i.value.(interface{ ToString(T) string }); ok {
 		toString = cv.ToString
 	}
-	for _, s := range *i.slice {
+	for _, s := range i.Value() {
 		// keep an empty element visible in the list
 		defaultVals = append(defaultVals, cmp.Or(toString(s), `""`))
 	}
@@ -155,7 +155,7 @@ func (i *SliceBase[T, C, VC]) Value() []T {
 
 // Get returns the slice of values set by this flag
 func (i *SliceBase[T, C, VC]) Get() any {
-	return *i.slice
+	return i.Value()
 }
 
 func (i SliceBase[T, C, VC]) ToString(t []T) string {
