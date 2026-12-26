@@ -119,13 +119,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	}
 
 	if cmd.parent == nil {
-		if cmd.ReadArgsFromStdin {
-			if args, err := cmd.parseArgsFromStdin(); err != nil {
-				return ctx, err
-			} else {
-				osArgs = append(osArgs, args...)
-			}
-		}
 		// handle the completion flag separately from the flagset since
 		// completion could be attempted after a flag, but before its value was put
 		// on the command line. this causes the flagset to interpret the completion
@@ -143,6 +136,16 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 		tracef("setting cmd.shellCompletion=%[1]v from checkShellCompleteFlag (cmd=%[2]q)", cmd.shellCompletion && cmd.EnableShellCompletion, cmd.Name)
 		cmd.shellCompletion = cmd.EnableShellCompletion && cmd.shellCompletion
+
+		// A completion request is about the words on the command line. Its
+		// stdin is the user's terminal, so reading it would block the shell.
+		if cmd.ReadArgsFromStdin && !cmd.shellCompletion {
+			args, err := cmd.parseArgsFromStdin()
+			if err != nil {
+				return ctx, err
+			}
+			osArgs = append(osArgs, args...)
+		}
 	}
 
 	tracef("using post-checkShellCompleteFlag arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
