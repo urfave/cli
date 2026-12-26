@@ -283,9 +283,15 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		}
 	}
 
+	var subCmd *Command
 	if cmd.After != nil && !cmd.Root().shellCompletion {
+		beforeRuns := cmd.beforeRuns
 		defer func() {
 			if ctx.Value(helpShownKey{}) != nil {
+				return
+			}
+			// the subcommand returned before any Before hook could run
+			if subCmd != nil && cmd.beforeRuns == beforeRuns {
 				return
 			}
 			if err := cmd.After(ctx, cmd); err != nil {
@@ -300,7 +306,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		}()
 	}
 
-	var subCmd *Command
 	if cmd.parsedArgs.Present() {
 		tracef("checking positional args %[1]q (cmd=%[2]q)", cmd.parsedArgs, cmd.Name)
 
@@ -393,6 +398,9 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	}
 
 	// Run Before actions in order.
+	for _, c := range cmdChain {
+		c.beforeRuns++
+	}
 	if ctx, err = runBefore(ctx, cmdChain); err != nil {
 		deferErr = err
 		return ctx, deferErr
