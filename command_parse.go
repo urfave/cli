@@ -35,8 +35,11 @@ func (cmd *Command) initAppliedFlags() {
 			pCmd.Name, cmd.Name,
 		)
 
+		// cmd or a nearer ancestor can share a flag with pCmd. Apply it once,
+		// so that its action runs once.
+		nearer := cmd.appliedFlags
 		for _, fl := range pCmd.allFlags() {
-			if !cmd.inherits(fl) {
+			if !cmd.inherits(fl) || hasFlag(nearer, fl) {
 				tracef("not applying flag=%[1]q pCmd=%[2]q (cmd=%[3]q)", fl.Names(), pCmd.Name, cmd.Name)
 				continue
 			}

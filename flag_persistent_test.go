@@ -298,6 +298,37 @@ func TestPersistentFlagSharedWithSubcommand(t *testing.T) {
 	assert.True(t, sub.IsSet("level"))
 }
 
+func TestPersistentFlagSharedByAncestors(t *testing.T) {
+	var calls []string
+	level := &StringFlag{
+		Name: "level",
+		Action: func(_ context.Context, cmd *Command, value string) error {
+			calls = append(calls, cmd.Name+"="+value)
+			return nil
+		},
+	}
+	leaf := &Command{Name: "leaf", Action: noop}
+	sub := &Command{Name: "sub", Flags: []Flag{level}, Commands: []*Command{leaf}}
+	root := &Command{Flags: []Flag{level}, Commands: []*Command{sub}}
+
+	mustRun(t, root, "sub", "leaf", "--level", "debug")
+
+	assert.Equal(t, []string{"leaf=debug"}, calls)
+	assert.Equal(t, 1, leaf.NumFlags())
+	assert.Equal(t, []Flag{level}, leaf.VisiblePersistentFlags())
+	assert.Empty(t, sub.VisiblePersistentFlags(), "sub already lists level in its own flags")
+}
+
+func TestPersistentFlagSharedWithoutNames(t *testing.T) {
+	t.Setenv("APP_LEVEL", "debug")
+	level := &namelessFlag{StringFlag{Sources: EnvVars("APP_LEVEL")}}
+	sub := &Command{Name: "sub", Flags: []Flag{level}, Action: noop}
+	mustRun(t, &Command{Flags: []Flag{level}, Commands: []*Command{sub}}, "sub")
+
+	assert.Equal(t, 1, sub.NumFlags())
+	assert.Empty(t, sub.VisiblePersistentFlags())
+}
+
 func TestPersistentFlagReadPastLocalFlagOfSameName(t *testing.T) {
 	tests := []struct {
 		name      string

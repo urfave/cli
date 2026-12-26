@@ -405,11 +405,12 @@ func (cmd *Command) VisiblePersistentFlags() []Flag {
 		return nil
 	}
 	var flags []Flag
+	own := cmd.allFlags()
 	lineage := cmd.Lineage()
 	for i := len(lineage) - 1; i > 0; i-- {
 		for _, fl := range lineage[i].allFlags() {
 			pfl, ok := fl.(LocalFlag)
-			if !ok || pfl.IsLocal() {
+			if !ok || pfl.IsLocal() || hasFlag(own, fl) || hasFlag(flags, fl) {
 				continue
 			}
 			applies := true
