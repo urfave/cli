@@ -60,8 +60,9 @@ outer:
 					linenum++
 				}
 				if token.Len() > 0 {
-					// end the processing here
 					if token.String() == "--" && !quoted {
+						// ReadRune may have buffered input past the terminator.
+						cmd.Reader = breader
 						break outer
 					}
 					args = append(args, token.String())

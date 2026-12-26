@@ -7097,6 +7097,28 @@ func BenchmarkReadArgsFromStdin(b *testing.B) {
 	}
 }
 
+func TestCommandReadArgsFromStdinPreservesInputAfterTerminator(t *testing.T) {
+	for _, payload := range []string{"short", strings.Repeat("x", 8192)} {
+		t.Run(fmt.Sprintf("%d bytes", len(payload)), func(t *testing.T) {
+			var got []byte
+			cmd := &Command{
+				Name:              "app",
+				Reader:            strings.NewReader("input.txt --\n" + payload),
+				ReadArgsFromStdin: true,
+				Action: func(_ context.Context, cmd *Command) error {
+					assert.Equal(t, []string{"input.txt"}, cmd.Args().Slice())
+					var err error
+					got, err = io.ReadAll(cmd.Reader)
+					return err
+				},
+			}
+			require.NoError(t, cmd.Run(t.Context(), []string{"app"}))
+			require.Equal(t, len(payload), len(got))
+			assert.Equal(t, payload, string(got))
+		})
+	}
+}
+
 func TestCommandReadArgsFromStdinReadError(t *testing.T) {
 	readErr := errors.New("stdin read failed")
 	for _, input := range []string{"", "file.txt", "file.txt\n"} {
