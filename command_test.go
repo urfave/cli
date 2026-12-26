@@ -9245,7 +9245,25 @@ func TestCommand_Path(t *testing.T) {
 
 	assert.Equal(t, []string{"foo"}, cmd.Path())
 	assert.Equal(t, []string{"foo", "bar"}, subCmd.Path())
+	path := subSubCmd.Path()
+	require.Equal(t, []string{"foo", "bar", "baz"}, path)
+
+	path[0] = "changed"
 	assert.Equal(t, []string{"foo", "bar", "baz"}, subSubCmd.Path())
+	assert.Equal(t, "foo bar baz", subSubCmd.FullName())
+}
+
+func BenchmarkCommandPath(b *testing.B) {
+	var cmd *Command
+	for _, name := range []string{"cloud", "compute", "instances", "list"} {
+		cmd = &Command{Name: name, parent: cmd}
+		b.Run(cmd.FullName(), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				cmd.Path()
+			}
+		})
+	}
 }
 
 func TestCommand_Walk(t *testing.T) {
