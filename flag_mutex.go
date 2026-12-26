@@ -63,7 +63,10 @@ func (grp MutuallyExclusiveFlags) findSetFlag(startIdx int) (string, int, bool) 
 
 		for _, flg := range flags {
 			if flg.IsSet() {
-				return flg.Names()[0], i, true
+				if names := flg.Names(); len(names) > 0 {
+					return names[0], i, true
+				}
+				return "", i, true
 			}
 		}
 	}

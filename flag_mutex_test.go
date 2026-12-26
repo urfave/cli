@@ -215,3 +215,35 @@ func TestMutuallyExclusiveFlagsStringer(t *testing.T) {
 	file.SetStringer(nil)
 	assert.Equal(t, FlagStringer(file), file.String())
 }
+
+type unnamedSetFlag struct {
+	*BoolFlag
+}
+
+func (unnamedSetFlag) Names() []string { return nil }
+func (unnamedSetFlag) IsSet() bool     { return true }
+
+func TestMutuallyExclusiveFlagsUnnamedFlag(t *testing.T) {
+	grp := MutuallyExclusiveFlags{
+		Flags: [][]Flag{
+			{unnamedSetFlag{BoolFlag: &BoolFlag{}}},
+		},
+	}
+	name, idx, ok := grp.findSetFlag(0)
+	if !ok || idx != 0 || name != "" {
+		t.Fatalf("expected (\"\", 0, true), got (%q, %d, %v)", name, idx, ok)
+	}
+	if err := grp.check(nil); err != nil {
+		t.Fatalf("expected nil error for single unnamed flag, got %v", err)
+	}
+
+	conflict := MutuallyExclusiveFlags{
+		Flags: [][]Flag{
+			{unnamedSetFlag{BoolFlag: &BoolFlag{}}},
+			{unnamedSetFlag{BoolFlag: &BoolFlag{}}},
+		},
+	}
+	if err := conflict.check(nil); err == nil {
+		t.Fatal("expected error when two mutually exclusive unnamed flags are set")
+	}
+}
