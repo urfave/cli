@@ -1,5 +1,7 @@
 package cli
 
+import "reflect"
+
 type GenericFlag = FlagBase[Value, NoConfig, genericValue]
 
 // -- Value Value
@@ -7,21 +9,28 @@ type genericValue struct {
 	val Value
 }
 
+func genericTarget(v Value) Value {
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return nil
+	}
+	return v
+}
+
 // Below functions are to satisfy the ValueCreator interface
 
 func (f genericValue) Create(val Value, p *Value, c NoConfig) Value {
 	// Preserve an existing destination when no default was provided: unlike
 	// concrete values, the nil interface cannot be used to parse input.
-	if val != nil {
+	if val = genericTarget(val); val != nil {
 		*p = val
 	}
 	return &genericValue{
-		val: *p,
+		val: genericTarget(*p),
 	}
 }
 
 func (f genericValue) ToString(b Value) string {
-	f.val = b
+	f.val = genericTarget(b)
 	return f.String()
 }
 

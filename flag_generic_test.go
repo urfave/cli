@@ -39,6 +39,18 @@ func (v *genericPayloadValue) Get() any {
 
 var _ Value = (*genericPayloadValue)(nil)
 
+func TestGenericFlagTypedNilDefault(t *testing.T) {
+	var defaultValue *genericPayloadValue
+	target := &genericPayloadValue{text: "before"}
+	var destination Value = target
+	fl := &GenericFlag{Name: "value", Value: defaultValue, Destination: &destination}
+
+	require.Empty(t, fl.GetValue())
+	require.NoError(t, fl.Set("value", "after"))
+	require.Same(t, target, destination)
+	require.Equal(t, "after", target.text)
+}
+
 func TestGenericFlagTypedCallbacks(t *testing.T) {
 	for _, tc := range []struct {
 		name string
