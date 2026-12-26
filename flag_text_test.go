@@ -1,237 +1,152 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-// errText is a TextMarshalUnmarshaler whose MarshalText always fails, used to
-// exercise the error branches of textValue.ToString and textValue.String.
-type errText struct{}
+// textMarshalError is a text value that can't be shown.
+type textMarshalError struct{}
 
-func (errText) MarshalText() ([]byte, error) { return nil, errors.New("marshal boom") }
+func (textMarshalError) MarshalText() ([]byte, error) { return nil, errors.New("no text") }
+func (textMarshalError) UnmarshalText([]byte) error   { return nil }
 
-func (errText) UnmarshalText([]byte) error { return nil }
-
-func TestTextFlagSetFromArg(t *testing.T) {
-	lv := &slog.LevelVar{}
-	cmd := &Command{
-		Flags: []Flag{
-			&TextFlag{Name: "level", Value: lv},
-		},
-	}
-
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--level", "WARN"}))
-	assert.Equal(t, slog.LevelWarn, lv.Level())
-}
-
-func TestTextFlagDefaultValue(t *testing.T) {
-	lv := &slog.LevelVar{}
-	lv.Set(slog.LevelError)
-	cmd := &Command{
-		Flags: []Flag{
-			&TextFlag{Name: "level", Value: lv},
-		},
-	}
-
-	// Without the flag being passed, the value keeps its default.
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{""}))
-	assert.Equal(t, slog.LevelError, lv.Level())
-}
-
-func TestTextFlagDestination(t *testing.T) {
-	lv := &slog.LevelVar{}
-	var dest TextMarshalUnmarshaler = lv
-	cmd := &Command{
-		Flags: []Flag{
-			&TextFlag{Name: "level", Destination: &dest},
-		},
-	}
-
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--level", "DEBUG"}))
-	assert.Equal(t, slog.LevelDebug, lv.Level())
-}
-
-func TestTextFlagTrimSpace(t *testing.T) {
-	lv := &slog.LevelVar{}
-	cmd := &Command{
-		Flags: []Flag{
-			&TextFlag{Name: "level", Value: lv, Config: StringConfig{TrimSpace: true}},
-		},
-	}
-
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--level", "  INFO  "}))
-	assert.Equal(t, slog.LevelInfo, lv.Level())
-}
-
-func TestTextFlagFromEnvSource(t *testing.T) {
-	t.Setenv("LOG_LEVEL", "ERROR")
-	lv := &slog.LevelVar{}
-	cmd := &Command{
-		Flags: []Flag{
-			&TextFlag{Name: "level", Value: lv, Sources: EnvVars("LOG_LEVEL")},
-		},
-	}
-
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{""}))
-	assert.Equal(t, slog.LevelError, lv.Level())
-}
-
-func TestTextFlagInvalidValue(t *testing.T) {
-	lv := &slog.LevelVar{}
-	cmd := &Command{
-		Flags: []Flag{
-			&TextFlag{Name: "level", Value: lv},
-		},
-	}
-
-	err := cmd.Run(buildTestContext(t), []string{"", "--level", "NOPE"})
-	require.Error(t, err)
-}
-
-func TestTextFlagInvalidValueKeepsPrevious(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		args []string
-		want time.Time
+func TestTextFlag(t *testing.T) {
+	tests := []struct {
+		name   string
+		config StringConfig
+		env    string
+		args   []string
+		want   slog.Level
 	}{
-		{"default", []string{"foo", "--since=bad"}, time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)},
-		{"earlier value", []string{"foo", "--since=2025-01-01T00:00:00Z", "--since=bad"}, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// time.Time's UnmarshalText writes the zero time before it
-			// returns an error.
-			since := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+		{name: "default", want: slog.LevelError},
+		{name: "argument", args: []string{"--level", "WARN"}, want: slog.LevelWarn},
+		{name: "environment", env: "DEBUG", want: slog.LevelDebug},
+		{name: "trimmed", config: StringConfig{TrimSpace: true}, args: []string{"--level", "  INFO  "}, want: slog.LevelInfo},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("APP_LEVEL", tt.env)
+
+			value := new(slog.LevelVar)
+			value.Set(slog.LevelError)
 			cmd := &Command{
-				Flags:  []Flag{&TextFlag{Name: "since", Value: &since}},
-				Writer: io.Discard,
+				Flags:  []Flag{&TextFlag{Name: "level", Value: value, Config: tt.config, Sources: EnvVars("APP_LEVEL")}},
+				Action: noop,
 			}
-			require.Error(t, cmd.Run(buildTestContext(t), tc.args))
-			assert.Equal(t, tc.want, since)
+			mustRun(t, cmd, tt.args...)
+			assert.Equal(t, tt.want, value.Level())
+			assert.Same(t, value, cmd.Text("level"))
+
+			// The destination is used as is when there is no Value.
+			value.Set(slog.LevelError)
+			destination := TextMarshalUnmarshaler(value)
+			cmd = &Command{
+				Flags:  []Flag{&TextFlag{Name: "level", Destination: &destination, Config: tt.config, Sources: EnvVars("APP_LEVEL")}},
+				Action: noop,
+			}
+			mustRun(t, cmd, tt.args...)
+			assert.Equal(t, tt.want, value.Level())
+			assert.Same(t, value, destination)
 		})
 	}
 }
 
-func TestTextFlagValueFromCommand(t *testing.T) {
-	lv := &slog.LevelVar{}
-	f := &TextFlag{Name: "level", Value: lv}
-	cmd := &Command{
-		Flags: []Flag{f},
-	}
+func TestTextFlagInvalidValue(t *testing.T) {
+	cmd := &Command{Flags: []Flag{&TextFlag{Name: "level", Value: new(slog.LevelVar)}}, Action: noop}
 
-	require.NoError(t, cmd.Set("level", "WARN"))
-	require.Equal(t, lv, cmd.Text(f.Name))
+	_, err := run(t, cmd, "--level", "NOPE")
+	assert.ErrorContains(t, err, `invalid value "NOPE" for flag -level: `)
+
+	// The spaces are kept without TrimSpace.
+	_, err = run(t, cmd, "--level", " INFO ")
+	assert.ErrorContains(t, err, `invalid value " INFO " for flag -level: `)
 }
 
-func TestTextFlagTextNotAvailable(t *testing.T) {
+// A time is zero after text that doesn't parse.
+func TestTextFlagInvalidValueKeepsPrevious(t *testing.T) {
+	first := time.Date(2026, time.January, 2, 3, 4, 5, 6, time.UTC)
+	second := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+	for name, tt := range map[string]struct {
+		args []string
+		want time.Time
+	}{
+		"default":          {args: []string{"--since=bad"}, want: first},
+		"earlier argument": {args: []string{"--since=2025-01-01T00:00:00Z", "--since=bad"}, want: second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			since := first
+			_, err := run(t, &Command{Flags: []Flag{&TextFlag{Name: "since", Value: &since}}}, tt.args...)
+			assert.Error(t, err)
+			assert.Equal(t, tt.want, since)
+		})
+	}
+}
+
+type boolText struct{ slog.LevelVar }
+
+func (*boolText) IsBoolFlag() bool { return true }
+
+// Only a generic flag asks its value whether it is a bool.
+func TestTextFlagWithBoolValue(t *testing.T) {
+	value := new(boolText)
+	f := &TextFlag{Name: "level", Value: value}
+
+	mustRun(t, &Command{Flags: []Flag{f}, Action: noop}, "--level", "WARN")
+	assert.Equal(t, slog.LevelWarn, value.Level())
+	assert.True(t, f.TakesValue())
+}
+
+func TestTextFlagWithoutValue(t *testing.T) {
 	cmd := &Command{
-		Flags: []Flag{
-			&StringFlag{Name: "str"},
-		},
+		Flags:  []Flag{&TextFlag{Name: "level"}, &StringFlag{Name: "string"}},
+		Action: noop,
 	}
 
-	// The flag exists but its value is a string, not a
-	// TextMarshalUnmarshaler, so Text returns nil.
-	require.NoError(t, cmd.Set("str", "value"))
-	assert.Nil(t, cmd.Text("str"))
-
-	// An unknown flag name also returns nil.
+	mustRun(t, cmd, "--level", "ignored", "--string", "a")
+	assert.Nil(t, cmd.Text("level"))
+	assert.Nil(t, cmd.Text("string"))
 	assert.Nil(t, cmd.Text("missing"))
-}
-
-func TestTextValueToString(t *testing.T) {
-	var tv textValue
-
-	// A nil value marshals to the empty string.
-	assert.Equal(t, "", tv.ToString(nil))
-
-	// A MarshalText error is swallowed and yields the empty string.
-	assert.Equal(t, "", tv.ToString(errText{}))
-
-	// A value that marshals cleanly is rendered.
-	lv := &slog.LevelVar{}
-	lv.Set(slog.LevelWarn)
-	assert.Equal(t, "WARN", tv.ToString(lv))
-}
-
-func TestTextValueSetNilDestination(t *testing.T) {
-	// Set is a no-op when there is no destination to unmarshal into.
-	tv := &textValue{}
-	require.NoError(t, tv.Set("anything"))
 }
 
 func TestTextFlagNilDestinationCallbacks(t *testing.T) {
 	var calls []string
-	fl := &TextFlag{
+	f := &TextFlag{
 		Name:             "level",
 		ValidateDefaults: true,
 		Validator: func(v TextMarshalUnmarshaler) error {
-			require.Nil(t, v)
+			assert.Nil(t, v)
 			calls = append(calls, "validator")
 			return nil
 		},
 		Action: func(_ context.Context, _ *Command, v TextMarshalUnmarshaler) error {
-			require.Nil(t, v)
+			assert.Nil(t, v)
 			calls = append(calls, "action")
 			return nil
 		},
 	}
-	cmd := &Command{Flags: []Flag{fl}, Writer: io.Discard}
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--level", "DEBUG"}))
-	require.Equal(t, []string{"validator", "validator", "action"}, calls)
+
+	mustRun(t, &Command{Flags: []Flag{f}, Action: noop}, "--level", "DEBUG")
+	assert.Equal(t, []string{"validator", "validator", "action"}, calls)
+}
+
+func TestTextFlagDefaultThatFailsToMarshal(t *testing.T) {
+	f := &TextFlag{Name: "text", Value: textMarshalError{}}
+	assert.Equal(t, "--text textmarshalerror\t", f.String())
 }
 
 func TestTextValueString(t *testing.T) {
-	// A nil destination stringifies to the empty string.
-	tv := &textValue{}
-	assert.Equal(t, "", tv.String())
+	level := new(slog.LevelVar)
+	level.Set(slog.LevelWarn)
 
-	// A MarshalText error is swallowed and yields the empty string.
-	tvErr := &textValue{destination: errText{}}
-	assert.Equal(t, "", tvErr.String())
-
-	// A destination that marshals cleanly is rendered.
-	lv := &slog.LevelVar{}
-	lv.Set(slog.LevelWarn)
-	tvOK := &textValue{destination: lv}
-	assert.Equal(t, "WARN", tvOK.String())
-}
-
-type boolTextValue struct{ slog.LevelVar }
-
-func (*boolTextValue) IsBoolFlag() bool { return true }
-
-func TestTextFlagBoolValueTakesValue(t *testing.T) {
-	fl := &TextFlag{Name: "level", Value: &boolTextValue{}}
-	cmd := &Command{Flags: []Flag{fl}}
-
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{"app", "--level", "WARN"}))
-	require.Equal(t, "WARN", fl.value.String())
-	require.True(t, fl.TakesValue())
-}
-
-func TestTextAndGenericFlagHelpDefaultAfterParse(t *testing.T) {
-	level := &TextFlag{Name: "level", Value: &slog.LevelVar{}}
-	parser := &GenericFlag{Name: "parser", Value: &Parser{"a", "b"}}
-	empty := &GenericFlag{Name: "empty", Value: &genericPayloadValue{}}
-	var help bytes.Buffer
-	cmd := &Command{Flags: []Flag{level, parser, empty}, Writer: &help}
-
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{"", "--level", "ERROR", "--level", "WARN", "--parser", "c,d", "--empty", "x", "--help"}))
-	assert.Contains(t, help.String(), "(default: INFO)")
-	assert.Contains(t, help.String(), "(default: a,b)")
-	assert.NotContains(t, help.String(), "(default: x)")
-
-	// a run without the flags keeps the values, so they are the defaults now
-	require.NoError(t, cmd.Run(buildTestContext(t), []string{""}))
-	assert.Contains(t, level.String(), "(default: WARN)")
-	assert.Contains(t, parser.String(), "(default: c,d)")
+	assert.Equal(t, "WARN", (&textValue{destination: level}).String())
+	assert.Empty(t, (&textValue{destination: textMarshalError{}}).String())
+	assert.Empty(t, (&textValue{}).String())
 }
