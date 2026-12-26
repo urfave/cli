@@ -177,6 +177,10 @@ type Command struct {
 	parsedArgs Args
 	// track state of error handling
 	isInError bool
+	// whether Before was attempted in the current run; After is skipped
+	// when a Before hook exists but was never reached (e.g. a subcommand
+	// usage error), so cleanup does not run on uninitialized state
+	beforeRan bool
 	// track state of defaults
 	didSetupDefaults bool
 	// whether in shell completion mode
