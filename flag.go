@@ -136,6 +136,13 @@ func scalarSourceText(val string) string {
 	return strings.Join(elems, defaultSliceFlagSeparator)
 }
 
+const (
+	completionCommandName = "completion"
+
+	// This flag is supposed to only be used by the completion script itself to generate completions on the fly.
+	completionFlag = "--generate-shell-completion"
+)
+
 // GenerateShellCompletionFlag enables shell completion
 var GenerateShellCompletionFlag Flag = &BoolFlag{
 	Name:   "generate-shell-completion",

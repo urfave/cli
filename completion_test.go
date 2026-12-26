@@ -1,15 +1,11 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,1255 +13,512 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCompletionHelp(t *testing.T) {
+// tabComplete enables shell completion for cmd and returns what it suggests
+// when a completion script asks it to complete args.
+func tabComplete(t *testing.T, cmd *Command, args ...string) string {
+	t.Helper()
+
+	cmd.EnableShellCompletion = true
+	if !completionSupported {
+		// The commands have no default for ShellComplete.
+		require.NoError(t, cmd.Walk(func(c *Command) error {
+			if c.ShellComplete == nil {
+				c.ShellComplete = DefaultCompleteWithFlags
+			}
+			return nil
+		}))
+	}
+	return mustRun(t, cmd, slices.Concat(args, []string{completionFlag})...)
+}
+
+// failAction is the Action of a command that must only complete.
+func failAction(context.Context, *Command) error { return errors.New("the action ran") }
+
+func TestCompletionSuggestsCommands(t *testing.T) {
 	tests := []struct {
 		name string
-		args []string
+		cmd  *Command
+		want string
 	}{
-		{
-			name: "short help flag",
-			args: []string{"foo", completionCommandName, "-h"},
-		},
-		{
-			name: "long help flag",
-			args: []string{"foo", completionCommandName, "--help"},
-		},
-		{
-			name: "completion bash short help flag",
-			args: []string{"foo", completionCommandName, "bash", "-h"},
-		},
-		{
-			name: "completion bash long help flag",
-			args: []string{"foo", completionCommandName, "bash", "--help"},
-		},
+		{name: "no usage", cmd: &Command{Name: "run"}, want: "run\n"},
+		{name: "usage", cmd: &Command{Name: "run", Usage: "run: fast"}, want: "run:run: fast\n"},
+		{name: "hidden", cmd: &Command{Name: "run", Hidden: true}},
+		// The scripts read one suggestion per line.
+		{name: "usage of several lines", cmd: &Command{Name: "run", Usage: "runs it\n\nand stops"}, want: "run:runs it\n"},
+		{name: "usage with Windows line endings", cmd: &Command{Name: "run", Usage: "runs it\r\non Windows"}, want: "run:runs it\n"},
+		// The scripts split a suggestion at the first colon without a backslash.
+		{name: "colon in the name", cmd: &Command{Name: "db:migrate"}, want: "db\\:migrate\n"},
+		{name: "colons in the name and usage", cmd: &Command{Name: "a:b:c", Usage: "run: fast"}, want: "a\\:b\\:c:run: fast\n"},
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			out := &bytes.Buffer{}
-
-			cmd := &Command{
-				EnableShellCompletion: true,
-				Writer:                out,
-				Flags: []Flag{
-					&StringFlag{
-						Name:     "required-flag",
-						Required: true,
-					},
-				},
-			}
-
-			r := require.New(t)
-
-			r.NoError(cmd.Run(buildTestContext(t), test.args))
-			r.Contains(out.String(), "USAGE")
-			r.NotContains(out.String(), "GLOBAL OPTIONS")
-		})
-	}
-}
-
-func TestCompletionDisable(t *testing.T) {
-	cmd := &Command{}
-
-	err := cmd.Run(buildTestContext(t), []string{"foo", completionCommandName})
-	assert.Error(t, err, "Expected error for no help topic for completion")
-}
-
-func TestCompletionEnable(t *testing.T) {
-	out := &bytes.Buffer{}
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-		Writer:                out,
-		Flags: []Flag{
-			&StringFlag{
-				Name:     "goo",
-				Required: true,
-			},
-		},
-	}
-
-	r := require.New(t)
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", completionCommandName}))
-	r.Contains(out.String(), "USAGE")
-}
-
-func TestCompletionEnableDiffCommandName(t *testing.T) {
-	out := &bytes.Buffer{}
-
-	cmd := &Command{
-		EnableShellCompletion:      true,
-		ShellCompletionCommandName: "junky",
-		Writer:                     out,
-	}
-
-	r := require.New(t)
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "junky"}))
-	r.Contains(out.String(), "USAGE")
-	// the setup instructions must use the renamed command
-	r.Contains(out.String(), "source <(foo junky bash)")
-	r.Contains(out.String(), "foo junky fish > ~/.config/fish/completions/foo.fish")
-	r.NotContains(out.String(), "foo completion")
-}
-
-func TestCompletionConfigureCommandEnablesCompletion(t *testing.T) {
-	out := &bytes.Buffer{}
-
-	cmd := &Command{
-		Writer: out,
-		// EnableShellCompletion is not needed with ConfigureShellCompletionCommand
-		ConfigureShellCompletionCommand: func(cmd *Command) {
-			cmd.Hidden = false
-		},
-		Commands: []*Command{
-			{
-				Name:  "hello",
-				Usage: "say hello",
-				Action: func(context.Context, *Command) error {
-					return errors.New("action must not run")
-				},
-			},
-		},
-	}
-
-	r := require.New(t)
-	// the script printed by the completion command asks for completions
-	// with the completion flag, so the program has to answer it
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", completionFlag}))
-	r.Contains(out.String(), "hello:say hello")
-
-	out.Reset()
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "hello", completionFlag}))
-}
-
-func TestCompletionShell(t *testing.T) {
-	for k := range shellCompletions {
-		out := &bytes.Buffer{}
-
-		t.Run(k, func(t *testing.T) {
-			cmd := &Command{
-				EnableShellCompletion: true,
-				Writer:                out,
-			}
-
-			r := require.New(t)
-
-			r.NoError(cmd.Run(buildTestContext(t), []string{"foo", completionCommandName, k}))
-			r.NotEmpty(out.String(), "Expected non-empty completion output for shell %q", k)
-		})
-	}
-}
-
-func TestCompletionSubcommandOrder(t *testing.T) {
-	// The completion subcommands must appear in a deterministic order so that
-	// help output (and docs generated from it) does not change between runs.
-	// Previously they were built by iterating a map, whose order Go randomizes.
-	want := []string{"bash", "zsh", "fish", "pwsh"}
-
-	// Build several times to guard against intra-process variation.
-	for range 10 {
-		cmd := buildCompletionCommand("foo", completionCommandName)
-
-		got := make([]string, 0, len(cmd.Commands))
-		for _, sub := range cmd.Commands {
-			got = append(got, sub.Name)
-		}
-
-		assert.Equal(t, want, got)
-	}
-
-	// Every shell in shellCompletions must be represented in the ordered list.
-	assert.Len(t, completionShells, len(shellCompletions))
-	for shell := range shellCompletions {
-		assert.Contains(t, completionShells, shell)
-	}
-}
-
-func TestCompletionBashNoShebang(t *testing.T) {
-	// Regression test for https://github.com/urfave/cli/issues/2259
-	// Bash completion scripts are sourced, not executed, so they must not
-	// start with a `#!` shebang (flagged by Debian lintian as
-	// `bash-completion-with-hashbang`).
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-	}
-
-	r := require.New(t)
-
-	bashRender := shellCompletions["bash"]
-	r.NotNil(bashRender, "bash completion renderer should exist")
-
-	output, err := bashRender(cmd, "myapp")
-	r.NoError(err)
-	r.NotEmpty(output, "bash completion output should not be empty")
-	r.False(strings.HasPrefix(output, "#!"), "bash completion should not start with a shebang")
-}
-
-func TestCompletionBashAppendsSpace(t *testing.T) {
-	// Regression test for https://github.com/urfave/cli/issues/2332
-	// Do not register bash completions with `-o nospace`: after a command or
-	// subcommand completion, Bash should append a space so the next word can be
-	// completed without manually typing one.
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-	}
-
-	r := require.New(t)
-
-	bashRender := shellCompletions["bash"]
-	r.NotNil(bashRender, "bash completion renderer should exist")
-
-	output, err := bashRender(cmd, "myapp")
-	r.NoError(err)
-	r.NotContains(output, "-o nospace", "bash completion should append spaces after completed words")
-	r.Contains(output, "complete -o bashdefault -o default -F __myapp_bash_autocomplete myapp")
-}
-
-func TestCompletionBashGreedyColonParsing(t *testing.T) {
-	// Regression test for https://github.com/urfave/cli/issues/2335
-	// The bash completion template uses fmt.Sprintf, so
-	// literal "%" in the template must be escaped as "%%". The token
-	// extraction must use the greedy ${line%%:*} (double %%) to split on
-	// the *first* colon. A single % would use ${line%:*} which splits on
-	// the *last* colon, breaking descriptions that contain colons
-	// (e.g. "export:Export configs such as: compose-config").
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-	}
-
-	r := require.New(t)
-
-	bashRender := shellCompletions["bash"]
-	r.NotNil(bashRender, "bash completion renderer should exist")
-
-	output, err := bashRender(cmd, "myapp")
-	r.NoError(err)
-
-	// After fmt.Sprintf, the rendered script must contain ${line%%:*}
-	// (greedy match) not ${line%:*} (non-greedy match).
-	r.Contains(output, `${line%%:*}`, "token extraction should use greedy %% to match first colon")
-	r.NotContains(output, `${line%:*}`, "token extraction must not use non-greedy single % (splits on last colon)")
-}
-
-func TestCompletionFishFormat(t *testing.T) {
-	// Regression test for https://github.com/urfave/cli/issues/2285
-	// Fish completion was broken due to incorrect format specifiers
-
-	cmd := &Command{
-		Name:                  "myapp",
-		EnableShellCompletion: true,
-	}
-
-	r := require.New(t)
-
-	// Test the fish shell completion renderer directly
-	fishRender := shellCompletions["fish"]
-	r.NotNil(fishRender, "fish completion renderer should exist")
-
-	output, err := fishRender(cmd, "myapp")
-	r.NoError(err)
-
-	// Verify the function name is correctly formatted
-	r.Contains(output, "function __myapp_perform_completion", "function name should contain app name")
-
-	// Verify no format errors (like %! or (string=) which indicate broken fmt.Sprintf)
-	r.NotContains(output, "%!", "output should not contain format errors")
-	r.NotContains(output, "(string=", "output should not contain invalid fish syntax")
-
-	// Verify the complete commands reference the app correctly
-	r.Contains(output, "complete -c myapp", "complete command should reference app name")
-	r.Contains(output, "(__myapp_perform_completion)", "completion function should be registered")
-}
-
-func TestCompletionFishOmitsPositionalTokenFromDynamicCompletion(t *testing.T) {
-	cmd := &Command{
-		Name:                  "myapp",
-		EnableShellCompletion: true,
-	}
-
-	r := require.New(t)
-
-	fishRender := shellCompletions["fish"]
-	r.NotNil(fishRender, "fish completion renderer should exist")
-
-	output, err := fishRender(cmd, "myapp")
-	r.NoError(err)
-
-	r.Contains(output, `if string match -q -- "-*" $lastArg`)
-	r.Contains(output, "set results ($args[1] $args[2..-1] $lastArg --generate-shell-completion 2> /dev/null)")
-	r.Contains(output, "set results ($args[1] $args[2..-1] --generate-shell-completion 2> /dev/null)")
-}
-
-func TestCompletionFishKeepsSuggestionsStartingWithAppName(t *testing.T) {
-	cmd := &Command{
-		Name:                  "app",
-		EnableShellCompletion: true,
-	}
-
-	r := require.New(t)
-
-	output, err := shellCompletions["fish"](cmd, "app")
-	r.NoError(err)
-
-	// A subcommand like "apply" for an app named "app" has to reach fish too
-	r.NotContains(output, `string match -q -- "app*"`)
-	r.Contains(output, `set -l parts (string split -m 1 ":" -- "$line")`)
-}
-
-func TestCompletionBashOmitsPositionalTokenFromDynamicCompletion(t *testing.T) {
-	cmd := &Command{
-		Name:                  "myapp",
-		EnableShellCompletion: true,
-	}
-
-	r := require.New(t)
-
-	bashRender := shellCompletions["bash"]
-	r.NotNil(bashRender, "bash completion renderer should exist")
-
-	output, err := bashRender(cmd, "myapp")
-	r.NoError(err)
-
-	r.Contains(output, `if [[ "${current_word}" == "-"* ]]; then`)
-	r.Contains(output, `printf '%s %s --generate-shell-completion' "${words_before_cursor[*]}" "${current_word}"`)
-	r.Contains(output, `printf '%s --generate-shell-completion' "${words_before_cursor[*]}"`)
-}
-
-func TestCompletionBashDoesNotExpandCandidates(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("bash completion is not tested on Windows")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash not found")
-	}
-
-	r := require.New(t)
-
-	script, err := shellCompletions["bash"](&Command{}, "app")
-	r.NoError(err)
-
-	// The fake app prints a candidate that runs touch if bash expands it.
-	cmd := exec.Command(bash, "-c", `
-app() { echo build; echo '$(touch${IFS}expanded)'; }
-# Stub for bash-completion's _comp_initialize.
-_comp_initialize() { cur=${COMP_WORDS[COMP_CWORD]}; words=("${COMP_WORDS[@]}"); cword=$COMP_CWORD; }
-eval "$1"
-# COMP_TYPE 9 is the first TAB, 63 the second (the listing).
-COMP_WORDS=(app '') COMP_CWORD=1
-for COMP_TYPE in 9 63; do
-	__app_bash_autocomplete
-	printf '%s\n' "${COMPREPLY[@]}"
-done
-`, "bash", script)
-	cmd.Dir = t.TempDir()
-
-	out, err := cmd.Output()
-	r.NoError(err)
-	r.Equal(strings.Repeat("build\n$(touch${IFS}expanded)\n", 2), string(out))
-	r.NoFileExists(filepath.Join(cmd.Dir, "expanded"))
-}
-
-func TestCompletionBashWithoutBashCompletion(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("bash completion is not tested on Windows")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash not found")
-	}
-
-	r := require.New(t)
-
-	script, err := shellCompletions["bash"](&Command{}, "app")
-	r.NoError(err)
-
-	// A plain bash has none of bash-completion's helpers, so the script must
-	// not depend on them to produce completions.
-	cmd := exec.Command(bash, "--noprofile", "--norc", "-c", `
-unset -f _init_completion _comp_initialize _get_comp_words_by_ref 2>/dev/null || true
-app() { printf -- '--verbose:verbose mode\nport:port\nhelp:show help\n'; }
-eval "$1"
-COMP_WORDS=(app '--verb') COMP_CWORD=1
-__app_bash_autocomplete
-printf '%s\n' "${COMPREPLY[@]}"
-# With the default COMP_WORDBREAKS, bash splits --format=po at '='.
-COMP_WORDS=(app '--format' 'po') COMP_CWORD=2
-__app_bash_autocomplete
-printf '%s\n' "${COMPREPLY[@]}"
-# A custom COMP_WORDBREAKS can keep '=' inside the word.
-COMP_WORDS=(app '--format=po') COMP_CWORD=1
-__app_bash_autocomplete
-printf '%s\n' "${COMPREPLY[@]}"
-`, "bash", script)
-
-	out, err := cmd.CombinedOutput()
-	r.NoError(err)
-	r.NotContains(string(out), "command not found")
-	r.Equal("--verbose\nport\nport\n", string(out))
-}
-
-func TestCompletionBashJoinsWordsSplitByBash(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("bash completion is not tested on Windows")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash not found")
-	}
-
-	script, err := shellCompletions["bash"](&Command{}, "app")
-	require.NoError(t, err)
-
-	// words is COMP_WORDS as bash fills it: '=', ':' and '@' are in COMP_WORDBREAKS,
-	// so they are words of their own even where the line has no space.
-	tests := []struct{ line, words, args string }{
-		{"app --config=app.yml server ", "app --config = app.yml server ''", "<--config=app.yml><server>"},
-		{"app --config localhost:80 server ", "app --config localhost : 80 server ''", "<--config><localhost:80><server>"},
-		{"app --url=http://me@lo:80 server ", "app --url = http : //me @ lo : 80 server ''", "<--url=http://me@lo:80><server>"},
-		{"app db:migrate ", "app db : migrate ''", "<db:migrate>"},
-		{"app x=:y ", "app x =: y ''", "<x=:y>"},
-		{`app --config="a b" `, `app --config = '"a b"' ''`, "<--config=a b>"},
-		{"app --config= app.yml ", "app --config = app.yml ''", "<--config=><app.yml>"},
-		{"app a = b : c @ d ", "app a = b : c @ d ''", "<a><=><b><:><c><@><d>"},
-		{"app  --config=app.yml  server ", "app --config = app.yml server ''", "<--config=app.yml><server>"},
-		// An alias wrapper may rewrite COMP_WORDS but not COMP_LINE.
-		{"server ", "app server ''", "<server>"},
-	}
-
 	for _, tt := range tests {
-		t.Run(tt.line, func(t *testing.T) {
-			r := require.New(t)
-
-			// The fake app reports the arguments it was asked to complete.
-			cmd := exec.Command(bash, "--noprofile", "--norc", "-c", `
-app() { printf '<%s>' "$@" >&3; }
-exec 3>&1
-eval "$1"
-COMP_LINE=$2
-eval "COMP_WORDS=($3)"
-COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
-__app_bash_autocomplete
-`, "bash", script, tt.line, tt.words)
-
-			out, err := cmd.CombinedOutput()
-			r.NoError(err, string(out))
-			r.Equal(tt.args+"<--generate-shell-completion>", string(out))
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{HideHelp: true, Commands: []*Command{tt.cmd}}
+			assert.Equal(t, tt.want, tabComplete(t, cmd))
 		})
 	}
 }
 
-func TestCompletionPowershell(t *testing.T) {
-	goTool, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("go not found")
-	}
-	var shells []string
-	for _, name := range []string{"pwsh", "powershell"} {
-		if path, err := exec.LookPath(name); err == nil {
-			shells = append(shells, path)
-		}
-	}
-	if len(shells) == 0 {
-		t.Skip("PowerShell not found")
-	}
-
-	r := require.New(t)
-	dir := t.TempDir()
-
-	script, err := shellCompletions["pwsh"](&Command{}, "myapp")
-	r.NoError(err)
-	scriptPath := filepath.Join(dir, "myapp.ps1")
-	r.NoError(os.WriteFile(scriptPath, []byte(script), 0o644))
-
-	binDir := filepath.Join(dir, "bin")
-	exe := "myapp"
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	out, err := exec.Command(goTool, "build", "-o", filepath.Join(binDir, exe), "./testdata/pwsh-completion-app").CombinedOutput()
-	r.NoError(err, string(out))
-
-	tests := []struct{ line, completions string }{
-		{"myapp st", "status"},
-		{"myapp sync", "sync"},
-		{"myapp sync ", "args="},
-		{"myapp --n", "--name,--number"},
-		{"myapp db", "db:migrate"},
-		{"myapp sync 'my file' ", "args=my file"},
-		{`myapp sync "$(Set-Content ran x)" `, "args=$(Set-Content ran x)"},
-	}
-	var driver strings.Builder
-	driver.WriteString(". $args[0]\n")
-	for _, tt := range tests {
-		fmt.Fprintf(&driver, "(TabExpansion2 -inputScript '%[1]s' -cursorColumn '%[1]s'.Length).CompletionMatches.CompletionText -join ','\n",
-			strings.ReplaceAll(tt.line, "'", "''"))
-	}
-	driverPath := filepath.Join(dir, "driver.ps1")
-	r.NoError(os.WriteFile(driverPath, []byte(driver.String()), 0o644))
-
-	for _, shell := range shells {
-		t.Run(filepath.Base(shell), func(t *testing.T) {
-			r := require.New(t)
-			workDir := t.TempDir()
-			cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", driverPath, scriptPath)
-			cmd.Dir = workDir
-			cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			out, err := cmd.CombinedOutput()
-			r.NoError(err, string(out))
-
-			got := strings.Split(strings.TrimRight(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
-			r.Len(got, len(tests), string(out))
-			for i, tt := range tests {
-				assert.Equal(t, tt.completions, got[i], "completing %q", tt.line)
-			}
-			// Completing must not run code typed on the command line.
-			r.NoFileExists(filepath.Join(workDir, "ran"))
-		})
-	}
-}
-
-func TestCompletionSubcommand(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		contains    string
-		msg         string
-		msgArgs     []any
-		notContains bool
-		// wantNoAction asserts that the command action must not run, even
-		// though shell completion is requested (https://github.com/urfave/cli/issues/1993).
-		wantNoAction bool
-	}{
-		{
-			name:     "subcommand general completion",
-			args:     []string{"foo", "bar", completionFlag},
-			contains: "xyz",
-			msg:      "Expected output to contain shell name %[1]q",
-			msgArgs: []any{
-				"xyz",
-			},
-		},
-		{
-			name:     "subcommand flag completion",
-			args:     []string{"foo", "bar", "-", completionFlag},
-			contains: "l1",
-			msg:      "Expected output to contain shell name %[1]q",
-			msgArgs: []any{
-				"l1",
-			},
-		},
-		{
-			name:     "subcommand double dash shows long flags",
-			args:     []string{"foo", "bar", "--", completionFlag},
-			contains: "--l1",
-			msg:      "Expected output to contain flag %[1]q",
-			msgArgs: []any{
-				"--l1",
-			},
-		},
-		{
-			name:     "sub sub command general completion",
-			args:     []string{"foo", "bar", "xyz", completionFlag},
-			contains: "-g",
-			msg:      "Expected output to contain flag %[1]q",
-			msgArgs: []any{
-				"-g",
-			},
-			notContains: true,
-		},
-		{
-			name:     "sub sub command flag completion",
-			args:     []string{"foo", "bar", "xyz", "-", completionFlag},
-			contains: "-g",
-			msg:      "Expected output to contain flag %[1]q",
-			msgArgs: []any{
-				"-g",
-			},
-		},
-		{
-			name:     "sub sub command double dash shows flags",
-			args:     []string{"foo", "bar", "xyz", "--", completionFlag},
-			contains: "--help",
-			msg:      "Expected output to contain flag %[1]q",
-			msgArgs: []any{
-				"--help",
-			},
-		},
-		{
-			name:     "sub sub command no completion extra args",
-			args:     []string{"foo", "bar", "xyz", "--", "sargs", completionFlag},
-			contains: "-g",
-			msg:      "Expected output to contain flag %[1]q",
-			msgArgs: []any{
-				"-g",
-			},
-			notContains:  true,
-			wantNoAction: true,
-		},
-		{
-			name:     "subcommand partial double dash flag completion",
-			args:     []string{"foo", "bar", "--l", completionFlag},
-			contains: "--l1",
-			msg:      "Expected output to contain flag %[1]q",
-			msgArgs: []any{
-				"--l1",
-			},
-		},
-		{
-			name:     "sub sub command partial double dash flag completion",
-			args:     []string{"foo", "bar", "xyz", "--he", completionFlag},
-			contains: "--help",
-			msg:      "Expected output to contain flag %[1]q",
-			msgArgs: []any{
-				"--help",
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			out := &bytes.Buffer{}
-			actionRan := false
-
-			cmd := &Command{
-				EnableShellCompletion: true,
-				Writer:                out,
-				Commands: []*Command{
-					{
-						Name: "bar",
-						Flags: []Flag{
-							&StringFlag{
-								Name: "l1",
-							},
-						},
-						Action: func(ctx context.Context, c *Command) error {
-							actionRan = true
-							return nil
-						},
-						Commands: []*Command{
-							{
-								Name: "xyz",
-								Flags: []Flag{
-									&StringFlag{
-										Name: "g",
-										Aliases: []string{
-											"t",
-										},
-									},
-								},
-								Action: func(ctx context.Context, c *Command) error {
-									actionRan = true
-									return nil
-								},
-							},
-						},
-					},
-				},
-			}
-
-			r := require.New(t)
-
-			r.NoError(cmd.Run(buildTestContext(t), test.args))
-			if test.notContains {
-				r.NotContainsf(out.String(), test.contains, test.msg, test.msgArgs...)
-			} else {
-				r.Containsf(out.String(), test.contains, test.msg, test.msgArgs...)
-			}
-			if test.wantNoAction {
-				r.False(actionRan, "command action must not run for a completion request")
-			}
-		})
-	}
-}
-
-func TestCompletionAfterCompleteRootFlag(t *testing.T) {
-	// The root command completes the arguments passed to Run, which still
-	// hold the flags. Flag suggestions are printed for the last argument,
-	// and a flag that needs nothing more also lists the subcommands. The
-	// shell keeps only the suggestions that match the word being typed.
-
+func TestCompletionSuggestsFlags(t *testing.T) {
 	tests := []struct {
 		name string
-		arg  string
-		want []string
+		flag Flag
+		word string
+		want string
 	}{
-		{name: "bool flag", arg: "--verbose", want: []string{"sub"}},
-		{name: "inverse bool flag", arg: "--no-color", want: []string{"sub"}},
-		{name: "value after equals", arg: "--format=json", want: []string{"sub"}},
-		{name: "flag waiting for a value", arg: "--format", want: []string{}},
-		{name: "start of a longer flag", arg: "--debug", want: []string{"--debug-level", "sub"}},
-		{name: "partial flag", arg: "--verb", want: []string{"--verbose"}},
-		{name: "short alias", arg: "-v", want: []string{"sub"}},
-	}
+		{name: "two dashes", flag: &StringFlag{Name: "config"}, word: "--", want: "--config\n"},
+		{name: "start of the name", flag: &StringFlag{Name: "config"}, word: "--co", want: "--config\n"},
+		{name: "start of the name after one dash", flag: &StringFlag{Name: "config"}, word: "-co", want: "--config\n"},
+		{name: "start of another name", flag: &StringFlag{Name: "config"}, word: "--n"},
+		{name: "usage", flag: &BoolFlag{Name: "fast", Usage: "run: fast"}, word: "--", want: "--fast:run: fast\n"},
+		{name: "usage of several lines", flag: &StringFlag{Name: "level", Usage: "sets the level\nto low or high"}, word: "--", want: "--level:sets the level\n"},
+		{name: "usage with Windows line endings", flag: &StringFlag{Name: "level", Usage: "sets the level\r\non Windows"}, word: "--", want: "--level:sets the level\n"},
+		// As in the help output, the backquotes around a placeholder are left out.
+		{name: "usage with a placeholder", flag: &StringFlag{Name: "config", Usage: "load configuration from `FILE`"}, word: "--", want: "--config:load configuration from FILE\n"},
+		{name: "usage with a placeholder of several lines", flag: &StringFlag{Name: "level", Usage: "set the `log\nlevel`"}, word: "--", want: "--level:set the log\n"},
+		{name: "usage with a single backquote", flag: &BoolFlag{Name: "tick", Usage: "print a ` every second"}, word: "--", want: "--tick:print a ` every second\n"},
+		{name: "colon in the name", flag: &BoolFlag{Name: "baz:qux"}, word: "--", want: "--baz\\:qux\n"},
+		{name: "colons in the name and usage", flag: &StringFlag{Name: "foo:bar", Usage: "sets foo:bar"}, word: "--", want: "--foo\\:bar:sets foo:bar\n"},
+		{name: "hidden bool flag", flag: &BoolFlag{Name: "secret", Hidden: true}, word: "--"},
+		{name: "hidden string flag", flag: &StringFlag{Name: "secret", Hidden: true}, word: "--"},
+		{name: "hidden inverse flag", flag: &BoolWithInverseFlag{Name: "secret", Hidden: true}, word: "--"},
+		{name: "custom flag without a visibility", flag: &stubFlag{name: "custom"}, word: "--cus", want: "--custom\n"},
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			out := &bytes.Buffer{}
+		// "-c" is a flag of its own, and not the start of "--config".
+		{name: "short alias", flag: &StringFlag{Name: "config", Aliases: []string{"c"}}, word: "-c"},
+		{name: "short alias after two dashes", flag: &StringFlag{Name: "config", Aliases: []string{"c"}}, word: "--c", want: "--config\n"},
+		{name: "letter that is no short alias", flag: &StringFlag{Name: "config"}, word: "-c", want: "--config\n"},
+
+		// Only the first name is suggested, but "--v" is not a flag.
+		{name: "several long names", flag: &BoolFlag{Name: "verbose", Aliases: []string{"loud", "v"}}, word: "--", want: "--verbose\n"},
+		{name: "short name after one dash", flag: &BoolFlag{Name: "v", Aliases: []string{"verbose"}}, word: "-", want: "-v\n"},
+		{name: "short name after two dashes", flag: &BoolFlag{Name: "v", Aliases: []string{"verbose"}}, word: "--", want: "--verbose\n"},
+		{name: "only a short name after two dashes", flag: &BoolFlag{Name: "x"}, word: "--"},
+		// A name in the form of cli v1 ends at the comma.
+		{name: "name with a comma", flag: &StringFlag{Name: "some-flag,s"}, word: "--s", want: "--some-flag\n"},
+
+		{name: "inverse flag", flag: &BoolWithInverseFlag{Name: "color"}, word: "--", want: "--color\n--no-color\n"},
+		{name: "inverse of a flag", flag: &BoolWithInverseFlag{Name: "color"}, word: "--no", want: "--no-color\n"},
+		{name: "inverse of a short flag", flag: &BoolWithInverseFlag{Name: "d", Aliases: []string{"dry-run"}}, word: "--no", want: "--no-dry-run\n"},
+		{name: "inverse of a flag with only a short name", flag: &BoolWithInverseFlag{Name: "d"}, word: "--", want: "--no-d\n"},
+		{name: "custom inverse of a flag with only a short name", flag: &BoolWithInverseFlag{Name: "d", InversePrefix: "skip-"}, word: "--", want: "--skip-d\n"},
+		{name: "inverse flag with a custom prefix", flag: &BoolWithInverseFlag{Name: "keep", InversePrefix: "dont-"}, word: "--", want: "--keep\n--dont-keep\n"},
+		{name: "default prefix of a flag with a custom one", flag: &BoolWithInverseFlag{Name: "keep", InversePrefix: "dont-"}, word: "--no"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{HideHelp: true, Flags: []Flag{tt.flag}}
+			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.word))
+		})
+	}
+}
+
+func TestCompletionMutuallyExclusiveFlags(t *testing.T) {
+	cmd := &Command{
+		MutuallyExclusiveFlags: []MutuallyExclusiveFlags{{
+			Flags: [][]Flag{{&BoolFlag{Name: "alpha"}}, {&BoolFlag{Name: "also"}}},
+		}},
+	}
+	assert.Equal(t, "--alpha\n--also\n", tabComplete(t, cmd, "--al"))
+}
+
+func TestCompletionAfterFlag(t *testing.T) {
+	// The scripts send the same request for "--debug<TAB>" and "--debug <TAB>"
+	// and keep what matches the word being typed. So a flag that needs nothing
+	// more gets the longer flags and the subcommands.
+	tests := []struct {
+		name string
+		word string
+		want string
+	}{
+		{name: "bool flag", word: "--verbose", want: "sub\n"},
+		{name: "short alias of a bool flag", word: "-v", want: "sub\n"},
+		{name: "inverse of a bool flag", word: "--no-color", want: "sub\n"},
+		{name: "value after an equals sign", word: "--format=json", want: "sub\n"},
+		{name: "flag without its value", word: "--format"},
+		// Bash sends the equals sign while the value is still being typed.
+		{name: "equals sign without a value", word: "--format="},
+		{name: "short alias of a flag without its value", word: "-f"},
+		{name: "flag that starts a longer one", word: "--debug", want: "--debug-level\nsub\n"},
+		{name: "start of a flag", word: "--verb", want: "--verbose\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			cmd := &Command{
-				EnableShellCompletion: true,
-				HideHelp:              true,
-				Writer:                out,
+				HideHelp: true,
 				Flags: []Flag{
 					&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
 					&BoolWithInverseFlag{Name: "color"},
-					&StringFlag{Name: "format"},
+					&StringFlag{Name: "format", Aliases: []string{"f"}},
 					&BoolFlag{Name: "debug"},
 					&StringFlag{Name: "debug-level"},
 				},
-				Commands: []*Command{
-					{Name: "sub"},
-				},
+				Commands: []*Command{{Name: "sub"}},
 			}
-
-			r := require.New(t)
-			r.NoError(cmd.Run(buildTestContext(t), []string{"foo", test.arg, completionFlag}))
-			r.Equal(test.want, strings.Fields(out.String()))
+			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.word))
 		})
 	}
 }
 
-func TestCompletionAfterDoubleDashNeverRunsAction(t *testing.T) {
-	// Regression test for https://github.com/urfave/cli/issues/1993:
-	// pressing tab on a command line that holds a "--" must never execute
-	// the command action, and nothing is suggested past the "--" because
-	// only positional arguments are accepted after it.
+func TestCompletionAfterShortFlag(t *testing.T) {
+	// "-c" is a flag of its own, and "--config" must not be offered as its value.
+	// A hidden flag that takes no value is ignored.
+	tests := []struct {
+		name string
+		flag Flag
+		want string
+	}{
+		{name: "bool flag", flag: &BoolFlag{Name: "c"}},
+		{name: "flag without its value", flag: &StringFlag{Name: "c"}},
+		{name: "hidden bool flag", flag: &BoolFlag{Name: "c", Hidden: true}, want: "--config\n"},
+		{name: "hidden flag without its value", flag: &StringFlag{Name: "c", Hidden: true}},
+		{name: "custom flag without a visibility", flag: &stubFlag{name: "c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{HideHelp: true, Flags: []Flag{tt.flag, &StringFlag{Name: "config"}}}
+			assert.Equal(t, tt.want, tabComplete(t, cmd, "-c"))
+		})
+	}
+}
+
+func TestCompletionAfterShortFlagGroup(t *testing.T) {
+	newCommand := func(flags ...Flag) *Command {
+		return &Command{
+			UseShortOptionHandling: true,
+			HideHelp:               true,
+			Flags:                  append([]Flag{&BoolFlag{Name: "v"}, &StringFlag{Name: "o"}}, flags...),
+			Commands:               []*Command{{Name: "sub"}},
+		}
+	}
+	for word, want := range map[string]string{
+		"-vv":      "sub\n",
+		"-vo=file": "sub\n",
+		"-vo":      "",
+		"-vo=":     "",
+		"-o=":      "",
+		"-vx":      "",
+		"--vv":     "",
+	} {
+		t.Run(word, func(t *testing.T) {
+			assert.Equal(t, want, tabComplete(t, newCommand(), word))
+		})
+	}
+
+	t.Run("name of a flag", func(t *testing.T) {
+		assert.Empty(t, tabComplete(t, newCommand(&StringFlag{Name: "vv"}), "-vv"))
+	})
+
+	t.Run("without UseShortOptionHandling", func(t *testing.T) {
+		cmd := newCommand()
+		cmd.UseShortOptionHandling = false
+		assert.Empty(t, tabComplete(t, cmd, "-vo=file"))
+	})
+}
+
+func TestCompletionSubcommand(t *testing.T) {
+	const helpCommand = "help:Shows a list of commands or help for one command\n"
+	const helpFlag = "--help:show help\n"
 
 	tests := []struct {
 		name string
 		args []string
+		want string
 	}{
-		{
-			name: "root command past double dash",
-			args: []string{"foo", "--", "somearg", completionFlag},
-		},
-		{
-			name: "root command past double dash multiple words",
-			args: []string{"foo", "--", "bar", "baz", completionFlag},
-		},
-		{
-			name: "subcommand past double dash",
-			args: []string{"foo", "sub", "--", "somearg", completionFlag},
-		},
+		{name: "subcommand", args: []string{"remote"}, want: "add\n" + helpCommand},
+		{name: "argument", args: []string{"remote", "something"}, want: "add\n" + helpCommand},
+		{name: "one dash", args: []string{"remote", "-"}, want: "--url\n" + helpFlag + "--config\n"},
+		{name: "two dashes", args: []string{"remote", "--"}, want: "--url\n" + helpFlag + "--config\n"},
+		{name: "two dashes after an unknown flag", args: []string{"remote", "--x", "--"}, want: "--url\n" + helpFlag + "--config\n"},
+		{name: "start of a flag", args: []string{"remote", "--u"}, want: "--url\n"},
+		{name: "nested subcommand", args: []string{"remote", "add"}, want: helpCommand},
+		{name: "one dash after a nested subcommand", args: []string{"remote", "add", "-"}, want: "-g\n" + helpFlag + "--config\n--url\n"},
+		{name: "two dashes after a nested subcommand", args: []string{"remote", "add", "--"}, want: helpFlag + "--config\n--url\n"},
+		{name: "start of the help flag", args: []string{"remote", "add", "--he"}, want: helpFlag},
+		{name: "short flag of the root", args: []string{"remote", "-c"}},
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			out := &bytes.Buffer{}
-			actionRan := false
-
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			cmd := &Command{
-				EnableShellCompletion: true,
-				Writer:                out,
-				Action: func(ctx context.Context, c *Command) error {
-					actionRan = true
-					return nil
-				},
-				Commands: []*Command{
-					{
-						Name: "sub",
-						Action: func(ctx context.Context, c *Command) error {
-							actionRan = true
-							return nil
-						},
-					},
-				},
+				Flags: []Flag{&StringFlag{Name: "config", Aliases: []string{"c"}}},
+				Commands: []*Command{{
+					Name:   "remote",
+					Flags:  []Flag{&StringFlag{Name: "url"}},
+					Action: failAction,
+					Commands: []*Command{{
+						Name:   "add",
+						Flags:  []Flag{&StringFlag{Name: "g", Aliases: []string{"t"}}},
+						Action: failAction,
+					}},
+				}},
 			}
-
-			r := require.New(t)
-			r.NoError(cmd.Run(buildTestContext(t), test.args))
-			r.Empty(out.String(), "no suggestions expected past a --")
-			r.False(actionRan, "command action must not run for a completion request")
+			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.args...))
 		})
 	}
 }
 
-func TestCompletionAfterDoubleDashDoesNotLeakToNextRun(t *testing.T) {
-	// A Command answering several completion requests must answer each one
-	// on its own terms: a request past a "--" must not make the next
-	// request behave as though it were past one too.
-	out := &bytes.Buffer{}
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-		Writer:                out,
-		Flags: []Flag{
-			&BoolFlag{
-				Name: "verbose",
+func TestCompletionInheritedFlags(t *testing.T) {
+	newCommand := func(name string, subcommands ...*Command) *Command {
+		return &Command{
+			Name: name,
+			Flags: []Flag{
+				&StringFlag{Name: "param-" + name + "-one"},
+				&StringFlag{Name: "param-" + name + "-two"},
+				&StringFlag{Name: "param-" + name + "-hidden", Hidden: true},
+				&BoolFlag{Name: "other-" + name},
 			},
-		},
-		Commands: []*Command{
-			{
-				Name: "sub",
-			},
-		},
+			Action:   failAction,
+			Commands: subcommands,
+		}
 	}
 
-	r := require.New(t)
+	tests := []struct {
+		name string
+		path []string
+		want string
+	}{
+		{name: "root", want: "--param-app-one\n--param-app-two\n"},
+		{name: "subcommand", path: []string{"sub"}, want: "--param-sub-one\n--param-sub-two\n--param-app-one\n--param-app-two\n"},
+		{
+			name: "nested subcommand",
+			path: []string{"sub", "nested"},
+			want: "--param-nested-one\n--param-nested-two\n--param-app-one\n--param-app-two\n--param-sub-one\n--param-sub-two\n",
+		},
+	}
+	for _, tt := range tests {
+		// Arguments before the flag do not change what is suggested.
+		for _, positional := range [][]string{nil, {"first"}, {"first", "second"}} {
+			t.Run(fmt.Sprintf("%s with %d arguments", tt.name, len(positional)), func(t *testing.T) {
+				cmd := newCommand("app", newCommand("sub", newCommand("nested")))
+				assert.Equal(t, tt.want, tabComplete(t, cmd, slices.Concat(tt.path, positional, []string{"--pa"})...))
+			})
+		}
+	}
 
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "--", "somearg", completionFlag}))
-	r.Empty(out.String())
+	t.Run("flag that the subcommand has too", func(t *testing.T) {
+		shared := &BoolFlag{Name: "verbose"}
+		cmd := &Command{
+			Flags:    []Flag{shared},
+			Commands: []*Command{{Name: "sub", Flags: []Flag{shared}}},
+		}
+		assert.Equal(t, "--verbose\n", tabComplete(t, cmd, "sub", "--ver"))
+	})
 
-	out.Reset()
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "-", completionFlag}))
-	r.Contains(out.String(), "-verbose")
+	t.Run("subcommand that skips flag parsing", func(t *testing.T) {
+		cmd := &Command{
+			Flags:    []Flag{&BoolFlag{Name: "root-flag"}},
+			Commands: []*Command{{Name: "exec", SkipFlagParsing: true}},
+		}
+		assert.Empty(t, tabComplete(t, cmd, "exec", "--r"))
+	})
 }
 
-func TestCompletionUsesRunArguments(t *testing.T) {
-	// Completion must use the arguments passed to Run, not os.Args, which
-	// holds the go test flags here
-	// (https://github.com/urfave/cli/issues/2486).
-	out := &bytes.Buffer{}
+func TestCompletionAfterDoubleDash(t *testing.T) {
+	// Only arguments are accepted after a "--", so nothing is suggested. The
+	// action must not run either: https://github.com/urfave/cli/issues/1993
+	newCommand := func() *Command {
+		return &Command{
+			Flags:  []Flag{&BoolFlag{Name: "verbose"}},
+			Action: failAction,
+			Commands: []*Command{{
+				Name:     "sub",
+				Action:   failAction,
+				Commands: []*Command{{Name: "nested", Action: failAction}},
+			}},
+		}
+	}
 
+	for _, args := range [][]string{
+		{"--", "arg"},
+		{"--", "first", "second"},
+		{"--", "--verb"},
+		{"sub", "--", "arg"},
+		{"sub", "--", "--verb"},
+		{"sub", "nested", "--", "arg"},
+		{"sub", "nested", "--", "--verb"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			assert.Empty(t, tabComplete(t, newCommand(), args...))
+		})
+	}
+
+	t.Run("does not affect the next run", func(t *testing.T) {
+		cmd := newCommand()
+		assert.Empty(t, tabComplete(t, cmd, "--", "arg"))
+		assert.Equal(t, "--verbose\n", tabComplete(t, cmd, "--verb"))
+	})
+}
+
+func TestCompletionNotRequested(t *testing.T) {
+	const undefined = "flag provided but not defined: "
+
+	tests := []struct {
+		name    string
+		enabled bool
+		args    []string
+		wantErr string
+	}{
+		{name: "disabled", args: []string{completionFlag}, wantErr: undefined + "-generate-shell-completion"},
+		{name: "disabled for a subcommand", args: []string{"sub", completionFlag}, wantErr: undefined + "-generate-shell-completion"},
+		{name: "disabled after an unknown flag", args: []string{"sub", "arg", "--pa", completionFlag}, wantErr: undefined + "-pa"},
+		{name: "not the last argument", enabled: true, args: []string{completionFlag, "arg"}, wantErr: undefined + "-generate-shell-completion"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{
+				EnableShellCompletion: tt.enabled,
+				Action:                failAction,
+				Commands: []*Command{{
+					Name:   "sub",
+					Flags:  []Flag{&StringFlag{Name: "param"}},
+					Action: failAction,
+				}},
+			}
+			_, err := run(t, cmd, tt.args...)
+			assert.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestCompletionWithoutProgramName(t *testing.T) {
+	var out strings.Builder
 	cmd := &Command{
 		EnableShellCompletion: true,
-		Writer:                out,
-		Commands: []*Command{
-			{
+		HideHelp:              true,
+		ShellComplete:         DefaultCompleteWithFlags,
+		Writer:                &out,
+		Action: func(_ context.Context, cmd *Command) error {
+			fmt.Fprintln(cmd.Writer, "the action ran")
+			return nil
+		},
+		Commands: []*Command{{Name: "sub"}},
+	}
+
+	require.NoError(t, cmd.Run(t.Context(), nil))
+	assert.Equal(t, "the action ran\n", out.String())
+
+	out.Reset()
+	require.NoError(t, cmd.Run(t.Context(), []string{completionFlag}))
+	assert.Equal(t, "sub\n", out.String())
+}
+
+func TestCompletionArguments(t *testing.T) {
+	t.Run("come from Run", func(t *testing.T) {
+		// https://github.com/urfave/cli/issues/2486
+		swap(t, &os.Args, []string{"app", "--verb"})
+
+		cmd := &Command{
+			HideHelp: true,
+			Flags:    []Flag{&BoolFlag{Name: "verbose"}},
+			Commands: []*Command{{
 				Name: "sub",
-				Flags: []Flag{
-					&BoolFlag{
-						Name: "verbose",
-					},
-				},
-				// a custom completer may pass a Command without a parent
+				// A custom function may pass a Command without a parent.
 				ShellComplete: func(ctx context.Context, cmd *Command) {
 					DefaultCompleteWithFlags(ctx, &Command{Flags: cmd.Flags, Writer: cmd.Root().Writer})
 				},
-			},
-		},
-	}
+				Flags: []Flag{&BoolFlag{Name: "quiet"}},
+			}},
+		}
+		assert.Equal(t, "sub\n", tabComplete(t, cmd))
+		assert.Equal(t, "--quiet\n", tabComplete(t, cmd, "sub", "--q"))
+	})
 
-	r := require.New(t)
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", completionFlag}))
-	r.Contains(out.String(), "sub")
+	t.Run("come from os.Args outside Run", func(t *testing.T) {
+		swap(t, &os.Args, []string{"app", "--verb", completionFlag})
 
-	out.Reset()
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "sub", "--v", completionFlag}))
-	r.Equal("--verbose\n", out.String())
+		for name, complete := range map[string]ShellCompleteFunc{
+			"DefaultCompleteWithFlags":   DefaultCompleteWithFlags,
+			"DefaultRootCommandComplete": DefaultRootCommandComplete,
+			"DefaultAppComplete":         DefaultAppComplete,
+		} {
+			t.Run(name, func(t *testing.T) {
+				var out strings.Builder
+				complete(t.Context(), &Command{Writer: &out, Flags: []Flag{&BoolFlag{Name: "verbose"}}})
+				assert.Equal(t, "--verbose\n", out.String())
+			})
+		}
+	})
 }
 
-func TestCompletionSubcommandCustomShellComplete(t *testing.T) {
-	out := &bytes.Buffer{}
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-		Writer:                out,
-		Commands: []*Command{
-			{
-				Name: "index",
-				Commands: []*Command{
-					{
-						Name: "show",
-						ShellComplete: func(ctx context.Context, cmd *Command) {
-							fmt.Fprintln(cmd.Root().Writer, "custom-index")
-						},
-						Action: func(ctx context.Context, cmd *Command) error { return nil },
-					},
-				},
-			},
-		},
+func TestCompletionNilCommand(t *testing.T) {
+	for _, word := range []string{"sub", "--verb"} {
+		swap(t, &os.Args, []string{"app", word, completionFlag})
+		assert.NotPanics(t, func() { DefaultCompleteWithFlags(t.Context(), nil) })
 	}
-
-	r := require.New(t)
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "index", "show", completionFlag}))
-	r.Equal("custom-index\n", out.String())
 }
 
-func TestCompletionAfterShortFlag(t *testing.T) {
-	// "-c" is the short flag itself, so it must not suggest the long flags
-	// whose names start with "c". With a space after it, the shells would
-	// offer "--config" as the value of "-c".
-
+func TestCompletionCustomFunction(t *testing.T) {
+	// The function gets the arguments that are left after parsing. A flag that
+	// is unknown, or whose value is missing or invalid, is not an error.
 	tests := []struct {
 		name string
 		args []string
 		want []string
 	}{
-		{name: "short flag", args: []string{"foo", "-c"}, want: []string{}},
-		{name: "short flag on a subcommand", args: []string{"foo", "sub", "-c"}, want: []string{}},
-		{name: "start of long flags", args: []string{"foo", "-co"}, want: []string{"--config", "--count"}},
-		{name: "start of long flags after two dashes", args: []string{"foo", "--c"}, want: []string{"--config", "--count"}},
+		{name: "unknown flag", args: []string{"--undefined"}, want: []string{"--undefined"}},
+		{name: "unknown flag after an argument", args: []string{"value", "--undefined"}, want: []string{"value", "--undefined"}},
+		{name: "flag without its value", args: []string{"--number"}, want: []string{"--number"}},
+		{name: "flag with an invalid value", args: []string{"--number", "forty-two"}, want: []string{}},
+		{name: "flag with a value", args: []string{"--number", "42"}, want: []string{}},
+		{name: "argument after a flag", args: []string{"--number", "42", "arg"}, want: []string{"arg"}},
+		{name: "short flags without a value", args: []string{"-an"}, want: []string{"-an"}},
+		{name: "short flags with an unknown one", args: []string{"-ax"}, want: []string{"-ax"}},
+		{name: "short flags with a value in the middle", args: []string{"-na"}, want: []string{"-na"}},
+		{name: "short flags with a value", args: []string{"-an", "42"}, want: []string{}},
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			out := &bytes.Buffer{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
 			cmd := &Command{
-				EnableShellCompletion: true,
-				HideHelp:              true,
-				Writer:                out,
+				UseShortOptionHandling: true,
 				Flags: []Flag{
-					&StringFlag{Name: "config", Aliases: []string{"c"}},
-					&IntFlag{Name: "count"},
+					&BoolFlag{Name: "a"},
+					&IntFlag{Name: "number", Aliases: []string{"n"}},
 				},
-				Commands: []*Command{
-					{Name: "sub"},
-				},
+				ShellComplete: func(_ context.Context, cmd *Command) { got = cmd.Args().Slice() },
+				Action:        failAction,
 			}
-
-			r := require.New(t)
-			r.NoError(cmd.Run(buildTestContext(t), append(test.args, completionFlag)))
-			r.Equal(test.want, strings.Fields(out.String()))
+			assert.Empty(t, tabComplete(t, cmd, tt.args...))
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
 
-func TestCompletionMultilineUsage(t *testing.T) {
-	tests := []struct {
-		name     string
-		args     []string
-		expected string
-	}{
-		{
-			name:     "command usage",
-			args:     []string{"foo", "bar", completionFlag},
-			expected: "baz:runs baz\nqux:runs qux\n",
-		},
-		{
-			name:     "flag usage",
-			args:     []string{"foo", "bar", "--", completionFlag},
-			expected: "--level:sets the level\n--name:sets the name\n",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			out := &bytes.Buffer{}
-			cmd := &Command{
-				EnableShellCompletion: true,
-				Writer:                out,
-				Commands: []*Command{
-					{
-						Name:     "bar",
-						HideHelp: true,
-						Flags: []Flag{
-							&StringFlag{Name: "level", Usage: "sets the level\nto one of low or high"},
-							&StringFlag{Name: "name", Usage: "sets the name\r\non Windows"},
-						},
-						Commands: []*Command{
-							{Name: "baz", Usage: "runs baz\n\nand then stops"},
-							{Name: "qux", Usage: "runs qux\r\non Windows"},
-						},
-					},
-				},
-			}
-
-			r := require.New(t)
-			r.NoError(cmd.Run(buildTestContext(t), test.args))
-			r.Equal(test.expected, out.String())
-		})
-	}
-}
-
-func TestCompletionFlagUsagePlaceholder(t *testing.T) {
-	out := &bytes.Buffer{}
-	cmd := &Command{
-		EnableShellCompletion: true,
-		HideHelp:              true,
-		Writer:                out,
-		Flags: []Flag{
-			&StringFlag{Name: "config", Usage: "load configuration from `FILE`"},
-			&StringFlag{Name: "level", Usage: "set the `log\nlevel`"},
-			&BoolFlag{Name: "quiet", Usage: "same as `--level=error`"},
-			&BoolFlag{Name: "tick", Usage: "print a ` every second"},
-		},
-	}
-
-	r := require.New(t)
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "--", completionFlag}))
-	r.Equal("--config:load configuration from FILE\n"+
-		"--level:set the log\n"+
-		"--quiet:same as --level=error\n"+
-		"--tick:print a ` every second\n", out.String())
-}
-
-func TestCompletionRunsBeforeChain(t *testing.T) {
+func TestCompletionBefore(t *testing.T) {
 	type contextKey struct{}
 
-	out := &bytes.Buffer{}
-	cmd := &Command{
-		EnableShellCompletion: true,
-		Writer:                out,
-		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
-			return context.WithValue(ctx, contextKey{}, "ready"), nil
-		},
-		Commands: []*Command{
-			{
-				Name: "index",
-				Commands: []*Command{
-					{
-						Name: "show",
-						ShellComplete: func(ctx context.Context, cmd *Command) {
-							fmt.Fprintln(cmd.Root().Writer, ctx.Value(contextKey{}))
-						},
-						Action: func(ctx context.Context, cmd *Command) error { return nil },
-					},
-				},
-			},
-		},
-	}
-
-	r := require.New(t)
-	r.NoError(cmd.Run(buildTestContext(t), []string{"foo", "index", "show", completionFlag}))
-	r.Equal("ready\n", out.String())
-}
-
-func TestCompletionReturnsBeforeError(t *testing.T) {
-	beforeErr := errors.New("load config")
-	completed := false
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-		Writer:                io.Discard,
-		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
-			return nil, beforeErr
-		},
-		ShellComplete: func(ctx context.Context, cmd *Command) {
-			completed = true
-		},
-	}
-
-	err := cmd.Run(buildTestContext(t), []string{"foo", completionFlag})
-
-	require.ErrorIs(t, err, beforeErr)
-	assert.False(t, completed)
-}
-
-func TestCompletionInvalidShell(t *testing.T) {
-	cmd := &Command{
-		EnableShellCompletion: true,
-	}
-
-	unknownShellName := "junky-sheell"
-	err := cmd.Run(buildTestContext(t), []string{"foo", completionCommandName, unknownShellName})
-	assert.ErrorContains(t, err, fmt.Sprintf("No help topic for '%s'", unknownShellName))
-}
-
-func TestCompletionShellRenderError(t *testing.T) {
-	unknownShellName := "junky-sheell"
-
-	enableError := true
-	shellCompletions[unknownShellName] = func(c *Command, appName string) (string, error) {
-		if enableError {
-			return "", fmt.Errorf("can't do completion")
+	t.Run("runs for every command", func(t *testing.T) {
+		addName := func(ctx context.Context, cmd *Command) (context.Context, error) {
+			names, _ := ctx.Value(contextKey{}).(string)
+			return context.WithValue(ctx, contextKey{}, names+cmd.Name+" "), nil
 		}
-		return "something", nil
-	}
-	// buildCompletionCommand only turns shells listed in completionShells into
-	// subcommands, so register the injected shell there too (restoring the
-	// original slice afterward) for it to be reachable.
-	defer func(orig []string) { completionShells = orig }(completionShells)
-	completionShells = append(completionShells, unknownShellName)
-	defer func() {
-		delete(shellCompletions, unknownShellName)
-	}()
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-	}
-
-	err := cmd.Run(buildTestContext(t), []string{"foo", completionCommandName, unknownShellName})
-	assert.ErrorContains(t, err, "can't do completion")
-}
-
-type mockWriter struct {
-	err error
-}
-
-func (mw *mockWriter) Write(p []byte) (int, error) {
-	if mw.err != nil {
-		return 0, mw.err
-	}
-	return len(p), nil
-}
-
-func TestCompletionShellWriteError(t *testing.T) {
-	shellName := "mock-shell"
-	shellCompletions[shellName] = func(c *Command, appName string) (string, error) {
-		return "something", nil
-	}
-	// buildCompletionCommand only turns shells listed in completionShells into
-	// subcommands, so register the injected shell there too (restoring the
-	// original slice afterward) for it to be reachable.
-	defer func(orig []string) { completionShells = orig }(completionShells)
-	completionShells = append(completionShells, shellName)
-	defer func() {
-		delete(shellCompletions, shellName)
-	}()
-
-	cmd := &Command{
-		EnableShellCompletion: true,
-		Writer:                &mockWriter{err: fmt.Errorf("writer error")},
-	}
-
-	err := cmd.Run(buildTestContext(t), []string{"foo", completionCommandName, shellName})
-	assert.ErrorContains(t, err, "writer error")
-}
-
-func TestCompletionEscapesColonsInNames(t *testing.T) {
-	tests := []struct {
-		name     string
-		args     []string
-		expected string
-	}{
-		{
-			name:     "command names with colons",
-			args:     []string{"app", "remote", completionFlag},
-			expected: "host\\:port:connect\ndb\\:migrate\na\\:b\\:c:run: fast\n",
-		},
-		{
-			name:     "flag names with colons",
-			args:     []string{"app", "remote", "--", completionFlag},
-			expected: "--foo\\:bar:sets foo:bar\n--baz\\:qux\n",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			out := &bytes.Buffer{}
-			cmd := &Command{
-				EnableShellCompletion: true,
-				Writer:                out,
-				Commands: []*Command{
-					{
-						Name:     "remote",
-						HideHelp: true,
-						Flags: []Flag{
-							&StringFlag{Name: "foo:bar", Usage: "sets foo:bar"},
-							&BoolFlag{Name: "baz:qux"},
-						},
-						Commands: []*Command{
-							{Name: "host:port", Usage: "connect"},
-							{Name: "db:migrate"},
-							{Name: "a:b:c", Usage: "run: fast"},
-						},
+		cmd := &Command{
+			Before: addName,
+			After:  failAction,
+			Commands: []*Command{{
+				Name:   "index",
+				Before: addName,
+				Commands: []*Command{{
+					Name:   "show",
+					Before: addName,
+					ShellComplete: func(ctx context.Context, cmd *Command) {
+						fmt.Fprintln(cmd.Root().Writer, ctx.Value(contextKey{}))
 					},
-				},
-			}
+					Action: failAction,
+				}},
+			}},
+		}
+		assert.Equal(t, "app index show \n", tabComplete(t, cmd, "index", "show"))
+	})
 
-			r := require.New(t)
-			r.NoError(cmd.Run(buildTestContext(t), test.args))
-			r.Equal(test.expected, out.String())
-		})
-	}
-}
-
-func TestCompletionBashHandlesColonInName(t *testing.T) {
-	r := require.New(t)
-
-	script, err := shellCompletions["bash"](&Command{}, "app")
-	r.NoError(err)
-	r.NotContains(script, "%!", "bash completion output should not contain fmt.Sprintf errors")
-
-	if runtime.GOOS == "windows" {
-		t.Skip("bash completion is not tested on Windows")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash not found")
-	}
-
-	cmd := exec.Command(bash, "-c", `
-app() {
-	printf '%s\n' 'host\:port:connect' 'db\:migrate' 'a\:b\:c:run: fast' 'help:Show help'
-}
-_comp_initialize() { cur=${COMP_WORDS[COMP_CWORD]}; words=("${COMP_WORDS[@]}"); cword=$COMP_CWORD; }
-eval "$1"
-COMP_WORDS=(app remote '') COMP_CWORD=2 COMP_TYPE=9
-__app_bash_autocomplete
-printf 'T9:%s\n' "${COMPREPLY[@]}"
-COMP_WORDS=(app remote 'host:') COMP_CWORD=2 COMP_TYPE=9
-__app_bash_autocomplete
-printf 'PRE:%s\n' "${COMPREPLY[@]}"
-COMP_WORDS=(app remote '') COMP_CWORD=2 COMP_TYPE=63
-__app_bash_autocomplete
-printf 'T63:%s\n' "${COMPREPLY[@]}"
-`, "bash", script)
-
-	out, err := cmd.Output()
-	r.NoError(err)
-	r.Equal(
-		"T9:host:port\nT9:db:migrate\nT9:a:b:c\nT9:help\n"+
-			"PRE:port\n"+
-			"T63:host:port   -- connect\nT63:db:migrate\nT63:a:b:c       -- run: fast\nT63:help        -- Show help\n",
-		string(out),
-	)
-}
-
-func TestCompletionBashRebuildsNamespacedCommandAtCursor(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("bash completion is not tested on Windows")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash not found")
-	}
-
-	// A hyphen is valid in a bash function name but not in a variable name.
-	for _, appName := range []string{"app", "my-app"} {
-		t.Run(appName, func(t *testing.T) {
-			script, err := shellCompletions["bash"](&Command{}, appName)
-			require.NoError(t, err)
-
-			// Bash 4 and newer split COMP_WORDS at the characters in COMP_WORDBREAKS. The
-			// completion script has to rebuild a current word that contains a colon before
-			// it filters candidates, while still returning only the text readline can insert.
-			cmd := exec.Command(bash, "--noprofile", "--norc", "-c", `
-candidates() {
-	# db is a command too: the pieces of db:m must not reach the app as arguments.
-	if [[ "$1" == db* ]]; then return; fi
-	printf '%s\n' 'db\:migrate' 'db\:seed' 'plain' 'port' 'mode=test' '--foo\:bar'
-}
-eval "$1"
-app="$2"
-eval "${app}() { candidates \"\$@\"; }"
-
-run_completion() {
-	label="$1"
-	COMP_LINE="${app} $2"
-	COMP_CWORD="$3"
-	COMP_TYPE="$4"
-	COMP_POINT=${#COMP_LINE}
-	shift 4
-	COMP_WORDS=("${app}" "$@")
-	"__${app}_bash_autocomplete"
-	printf '%s:' "$label"
-	printf '<%s>' "${COMPREPLY[@]}"
-	printf '\n'
-}
-
-run_completion nocolon 'pl' 1 9 pl
-run_completion colonprefix 'db:m' 3 9 db : m
-run_completion bash3unsplit 'db:m' 1 '' db:m
-run_completion coloninsert 'db:' 2 9 db :
-run_completion colonlist 'db:' 2 63 db :
-run_completion colonflag '--foo:b' 3 9 --foo : b
-run_completion colonvalue '--format=db:m' 5 9 --format = db : m
-run_completion equals '--format=po' 3 9 --format = po
-run_completion equalsempty '--format=' 2 9 --format =
-run_completion keyvalue 'mode=t' 3 9 mode = t
-`, "bash", script, appName)
-
-			out, err := cmd.CombinedOutput()
-			require.NoError(t, err, string(out))
-			require.Equal(t,
-				"nocolon:<plain>\n"+
-					"colonprefix:<migrate>\n"+
-					"bash3unsplit:<migrate>\n"+
-					"coloninsert:<migrate><seed>\n"+
-					"colonlist:<db:migrate><db:seed>\n"+
-					"colonflag:<bar>\n"+
-					"colonvalue:<migrate>\n"+
-					"equals:<port>\n"+
-					// No candidates, so bash falls back to file names.
-					"equalsempty:<>\n"+
-					"keyvalue:<>\n",
-				string(out),
-			)
-		})
-	}
+	t.Run("its error stops the completion", func(t *testing.T) {
+		beforeErr := errors.New("load config")
+		cmd := &Command{
+			EnableShellCompletion: true,
+			Before:                func(context.Context, *Command) (context.Context, error) { return nil, beforeErr },
+			Commands:              []*Command{{Name: "sub"}},
+		}
+		out, err := run(t, cmd, completionFlag)
+		assert.ErrorIs(t, err, beforeErr)
+		assert.Empty(t, out)
+	})
 }

@@ -251,9 +251,15 @@ func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 	// Trim to handle both "-short" and "--long" flags.
 	cur := strings.TrimLeft(lastArg, "-")
 	// A short flag written out in full, such as "-c", is that flag and not
-	// the start of a long one, so there is nothing to suggest.
+	// the start of a long one, so there is nothing to suggest. The scripts send
+	// the same request for "-c<TAB>" and "-c <TAB>", so "--config" would also be
+	// offered as the value of "-c". A hidden flag that takes no value can't have
+	// that problem, so ignore it like the other hidden flags.
 	if lastArg == "-"+cur && utf8.RuneCountInString(cur) == 1 {
 		for _, flag := range flags {
+			if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() && isCompleteFlag(lastArg, []Flag{flag}, false) {
+				continue
+			}
 			if slices.Contains(flag.Names(), cur) {
 				return
 			}

@@ -1,3 +1,5 @@
+//go:build !urfave_cli_no_template
+
 package cli
 
 var (
