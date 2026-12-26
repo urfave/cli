@@ -1305,6 +1305,49 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 	}
 }
 
+func TestRunReadArgsFromStdinPreservesInputAfterTerminator(t *testing.T) {
+	tests := []struct {
+		name    string
+		sep     string
+		payload string
+	}{
+		{"LF", "\n", "short"},
+		{"large payload", "\n", strings.Repeat("x", 8192)},
+		{"CRLF", "\r\n", "payload"},
+		{"CRLF before blank line", "\r\n", "\npayload"},
+		{"bare CR", "\r", "payload"},
+		{"bare CR at EOF", "\r", ""},
+		{"space", " ", " payload"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mustRun(t, &Command{
+				ReadArgsFromStdin: true,
+				Reader:            strings.NewReader("input.txt --" + tt.sep + tt.payload),
+				Action: func(_ context.Context, cmd *Command) error {
+					assert.Equal(t, []string{"input.txt"}, cmd.Args().Slice())
+					_, err := io.Copy(cmd.Writer, cmd.Reader)
+					return err
+				},
+			})
+			require.Equal(t, len(tt.payload), len(got))
+			assert.Equal(t, tt.payload, got)
+		})
+	}
+}
+
+func TestRunReadArgsFromStdinSplitCRLF(t *testing.T) {
+	got := mustRun(t, &Command{
+		ReadArgsFromStdin: true,
+		Reader:            io.MultiReader(strings.NewReader("input.txt --\r"), strings.NewReader("\npayload")),
+		Action: func(_ context.Context, cmd *Command) error {
+			_, err := io.Copy(cmd.Writer, cmd.Reader)
+			return err
+		},
+	})
+	assert.Equal(t, "payload", got)
+}
+
 func TestRunReadFlagsFromStdin(t *testing.T) {
 	tests := []struct {
 		name  string
