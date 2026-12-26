@@ -1,730 +1,403 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-var errBothEnvFlagsAreSet = fmt.Errorf("cannot set both flags `--env` and `--no-env`")
+func TestBoolWithInverseFlag(t *testing.T) {
+	tests := []struct {
+		name      string
+		value     bool
+		env       map[string]string
+		args      []string
+		want      bool
+		wantCount int
+		wantErr   string
+	}{
+		{name: "not set"},
+		{name: "not set, default true", value: true, want: true},
+		{name: "flag", args: []string{"--env"}, want: true, wantCount: 1},
+		{name: "inverse", value: true, args: []string{"--no-env"}, wantCount: 1},
+		{name: "short alias", args: []string{"-e"}, want: true, wantCount: 1},
+		{name: "inverse of a short alias", value: true, args: []string{"--no-e"}, wantCount: 1},
+		{name: "long alias", args: []string{"--do-env"}, want: true, wantCount: 1},
+		{name: "repeated flag", args: []string{"--env", "-e"}, want: true, wantCount: 2},
+		{name: "repeated inverse", value: true, args: []string{"--no-env", "--no-e"}, wantCount: 2},
+		{name: "inverse of true", value: true, args: []string{"--no-env=true"}, wantCount: 1},
+		{name: "inverse of false", args: []string{"--no-env=false"}, want: true, wantCount: 1},
+		{
+			name:    "inverse of an empty value",
+			args:    []string{"--no-env="},
+			wantErr: `invalid value "" for flag -no-env: parse error`,
+		},
+		{
+			name:    "inverse of an invalid value",
+			args:    []string{"--no-env=foo"},
+			wantErr: `invalid value "foo" for flag -no-env: parse error`,
+		},
+		{name: "true from env", env: map[string]string{"APP_FLAG": "true"}, want: true, wantCount: 1},
+		{name: "false from env", value: true, env: map[string]string{"APP_FLAG": "false"}, wantCount: 1},
+		{name: "empty env is false", value: true, env: map[string]string{"APP_FLAG": ""}, wantCount: 1},
+		{
+			// The variable's name has no meaning: its value is not inverted.
+			name: "second env", value: true, env: map[string]string{"NO_APP_FLAG": "false"}, wantCount: 1,
+		},
+		{name: "argument replaces env", env: map[string]string{"APP_FLAG": "true"}, args: []string{"--no-env"}, wantCount: 1},
+		{
+			name:    "invalid env",
+			env:     map[string]string{"APP_FLAG": "true_env"},
+			wantErr: `could not parse "true_env" as bool value from environment variable "APP_FLAG" for flag env: parse error`,
+		},
+		{
+			name:    "invalid second env",
+			env:     map[string]string{"NO_APP_FLAG": "false_env"},
+			wantErr: `could not parse "false_env" as bool value from environment variable "NO_APP_FLAG" for flag env: parse error`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
 
-func TestBoolWithInverseGetBeforeParse(t *testing.T) {
-	for _, value := range []bool{false, true} {
-		t.Run(fmt.Sprint(value), func(t *testing.T) {
-			destination := !value
-			flag := &BoolWithInverseFlag{Name: "env", Value: value, Destination: &destination}
-			cmd := &Command{Flags: []Flag{flag}}
+			destination, count := !tt.value, 7
+			cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{
+				Name:        "env",
+				Aliases:     []string{"e", "do-env"},
+				Value:       tt.value,
+				Sources:     EnvVars("APP_FLAG", "NO_APP_FLAG"),
+				Destination: &destination,
+				Config:      BoolConfig{Count: &count},
+			}}}
 
-			require.Equal(t, value, flag.Get())
-			require.Equal(t, value, cmd.Bool("env"))
-			require.False(t, flag.IsSet())
-			require.Zero(t, flag.Count())
-			require.Equal(t, !value, destination)
+			_, err := run(t, cmd, tt.args...)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cmd.Bool("env"))
+			assert.Equal(t, tt.want, destination)
+			assert.Equal(t, tt.wantCount > 0, cmd.IsSet("env"))
+			assert.Equal(t, tt.wantCount, cmd.Count("env"))
+			assert.Equal(t, 7+tt.wantCount, count)
 		})
 	}
 }
 
-func TestBoolWithInverseSetBeforeParseValidatesDefault(t *testing.T) {
-	wantErr := fmt.Errorf("invalid default")
-	flag := &BoolWithInverseFlag{
-		Name:             "env",
-		ValidateDefaults: true,
-		Validator:        func(bool) error { return wantErr },
-	}
-	cmd := &Command{Flags: []Flag{flag}}
+func TestBoolWithInverseFlagInversePrefix(t *testing.T) {
+	cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{Name: "env", Value: true, InversePrefix: "without-"}}}
+	mustRun(t, cmd, "--without-env")
+	assert.False(t, cmd.Bool("env"))
 
-	require.ErrorIs(t, cmd.Set("env", "true"), wantErr)
-	require.False(t, flag.IsSet())
-	require.Zero(t, flag.Count())
+	_, err := run(t, cmd, "--no-env")
+	assert.EqualError(t, err, "flag provided but not defined: -no-env")
 }
 
-func TestBoolWithInverseSetBeforeParse(t *testing.T) {
-	for _, tc := range []struct {
+func TestBoolWithInverseFlagBothSet(t *testing.T) {
+	tests := []struct {
+		name         string
+		flag         BoolWithInverseFlag
+		arg, inverse string
+		wantFlags    string
+	}{
+		{"name", BoolWithInverseFlag{Name: "env"}, "--env", "--no-env", "`--env` and `--no-env`"},
+		{
+			"alias",
+			BoolWithInverseFlag{Name: "env", Aliases: []string{"do-env"}},
+			"--do-env", "--no-do-env", "`--env` and `--no-env`",
+		},
+		{
+			"custom prefix",
+			BoolWithInverseFlag{Name: "env", InversePrefix: "without-"},
+			"--env", "--without-env", "`--env` and `--without-env`",
+		},
+		{"single character", BoolWithInverseFlag{Name: "e"}, "-e", "--no-e", "`-e` and `--no-e`"},
+		{"single multibyte character", BoolWithInverseFlag{Name: "ü"}, "-ü", "--no-ü", "`-ü` and `--no-ü`"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, args := range [][]string{{tt.arg, tt.inverse}, {tt.inverse, tt.arg}} {
+				_, err := run(t, &Command{Flags: []Flag{&tt.flag}}, args...)
+				assert.EqualError(t, err, fmt.Sprintf(
+					`invalid value "true" for flag -%s: cannot set both flags %s`, strings.TrimLeft(args[1], "-"), tt.wantFlags,
+				))
+			}
+		})
+	}
+}
+
+func TestBoolWithInverseFlagOnlyOnce(t *testing.T) {
+	for _, name := range []string{"env", "no-env", "e", "no-e"} {
+		t.Run(name, func(t *testing.T) {
+			count := 7
+			cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{
+				Name: "env", Aliases: []string{"e"}, OnlyOnce: true, Config: BoolConfig{Count: &count},
+			}}}
+
+			_, err := run(t, cmd, "--"+name, "--"+name)
+			require.EqualError(t, err, fmt.Sprintf(`invalid value "true" for flag -%s: can't duplicate this flag`, name))
+			assert.Equal(t, 1, cmd.Count("env"))
+			assert.Equal(t, 8, count)
+		})
+	}
+}
+
+// The value from the source and its count are replaced, not added to.
+func TestBoolWithInverseFlagReplacesSource(t *testing.T) {
+	for _, arg := range []string{"--env=false", "--no-env"} {
+		t.Run(arg, func(t *testing.T) {
+			count := 7
+			var actions []bool
+			cmd := &Command{
+				Flags: []Flag{&BoolWithInverseFlag{
+					Name:     "env",
+					Sources:  mapSourceValue("true"),
+					OnlyOnce: true,
+					Config:   BoolConfig{Count: &count},
+					Action: func(_ context.Context, _ *Command, value bool) error {
+						actions = append(actions, value)
+						return nil
+					},
+				}},
+				Commands: []*Command{{Name: "sub", Action: noop}},
+			}
+
+			mustRun(t, cmd, "sub", arg)
+			assert.False(t, cmd.Bool("env"))
+			assert.Equal(t, 1, cmd.Count("env"))
+			assert.Equal(t, 8, count)
+			assert.Equal(t, []bool{false}, actions)
+		})
+	}
+}
+
+func TestBoolWithInverseFlagRequired(t *testing.T) {
+	for _, arg := range []string{"--env", "--no-env"} {
+		mustRun(t, &Command{Flags: []Flag{&BoolWithInverseFlag{Name: "env", Required: true}}}, arg)
+	}
+
+	_, err := run(t, &Command{Flags: []Flag{&BoolWithInverseFlag{Name: "env", Required: true}}})
+	assert.EqualError(t, err, `Required flag "env" not set`)
+}
+
+func TestBoolWithInverseFlagLocal(t *testing.T) {
+	newCommand := func(local bool) *Command {
+		return &Command{
+			Flags:    []Flag{&BoolWithInverseFlag{Name: "env", Value: true, Local: local}},
+			Commands: []*Command{{Name: "sub", Action: noop}},
+		}
+	}
+
+	cmd := newCommand(false)
+	mustRun(t, cmd, "sub", "--no-env")
+	assert.False(t, cmd.Bool("env"))
+
+	_, err := run(t, newCommand(true), "sub", "--no-env")
+	assert.EqualError(t, err, "flag provided but not defined: -no-env")
+}
+
+func TestBoolWithInverseFlagAction(t *testing.T) {
+	errAction := errors.New("action called")
+	for arg, want := range map[string]bool{"--env": true, "--no-env": false} {
+		t.Run(arg, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{
+				Name:  "env",
+				Value: !want,
+				Action: func(_ context.Context, _ *Command, got bool) error {
+					assert.Equal(t, want, got)
+					return errAction
+				},
+			}}}
+
+			_, err := run(t, cmd, arg)
+			require.ErrorIs(t, err, errAction)
+
+			// The action is not called for a flag that is not set.
+			mustRun(t, cmd)
+		})
+	}
+}
+
+func TestBoolWithInverseFlagValidator(t *testing.T) {
+	errTrue := errors.New("must be false")
+	newCommand := func(value, validateDefaults bool) *Command {
+		return &Command{Flags: []Flag{&BoolWithInverseFlag{
+			Name:             "env",
+			Value:            value,
+			ValidateDefaults: validateDefaults,
+			Validator: func(got bool) error {
+				if got {
+					return errTrue
+				}
+				return nil
+			},
+		}}}
+	}
+
+	mustRun(t, newCommand(true, false), "--no-env")
+	mustRun(t, newCommand(false, true))
+
+	_, err := run(t, newCommand(false, false), "--env")
+	require.EqualError(t, err, `invalid value "true" for flag -env: must be false`)
+	_, err = run(t, newCommand(true, true))
+	require.ErrorIs(t, err, errTrue)
+
+	cmd := newCommand(true, true)
+	require.ErrorIs(t, cmd.Set("env", "false"), errTrue)
+	assert.False(t, cmd.IsSet("env"))
+	assert.Zero(t, cmd.Count("env"))
+}
+
+func TestBoolWithInverseFlagGetBeforeRun(t *testing.T) {
+	for _, value := range []bool{false, true} {
+		destination := !value
+		cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{Name: "env", Value: value, Destination: &destination}}}
+
+		assert.Equal(t, value, cmd.Bool("env"))
+		assert.Equal(t, !value, destination)
+		assert.False(t, cmd.IsSet("env"))
+		assert.Zero(t, cmd.Count("env"))
+	}
+}
+
+func TestBoolWithInverseFlagSetBeforeRun(t *testing.T) {
+	tests := []struct {
+		name, value string
+		want        bool
+	}{
+		{"env", "true", true},
+		{"env", "false", false},
+		{"e", "true", true},
+		{"no-env", "true", false},
+		{"no-env", "false", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+" to "+tt.value, func(t *testing.T) {
+			destination := !tt.want
+			cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{
+				Name: "env", Aliases: []string{"e"}, Value: !tt.want, Destination: &destination, OnlyOnce: true,
+			}}}
+
+			// A value that doesn't parse doesn't count.
+			require.EqualError(t, cmd.Set(tt.name, "maybe"), "parse error")
+			assert.False(t, cmd.IsSet("env"))
+			assert.Zero(t, cmd.Count("env"))
+
+			require.NoError(t, cmd.Set(tt.name, tt.value))
+			assert.Equal(t, tt.want, cmd.Bool("env"))
+			assert.Equal(t, tt.want, destination)
+			assert.True(t, cmd.IsSet("env"))
+			assert.Equal(t, 1, cmd.Count("env"))
+		})
+	}
+}
+
+func TestBoolWithInverseFlagMapSourceList(t *testing.T) {
+	tests := []struct {
 		name  string
-		value string
+		value any
 		want  bool
 	}{
-		{name: "env", value: "true", want: true},
-		{name: "env", value: "false", want: false},
-		{name: "e", value: "true", want: true},
-		{name: "no-env", value: "true", want: false},
-		{name: "no-env", value: "false", want: true},
-	} {
-		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
-			var destination bool
-			flag := &BoolWithInverseFlag{Name: "env", Aliases: []string{"e"}, Destination: &destination}
-			cmd := &Command{Flags: []Flag{flag}}
-
-			require.NoError(t, cmd.Set(tc.name, tc.value))
-			require.Equal(t, tc.want, cmd.Bool("env"))
-			require.Equal(t, tc.want, destination)
-			require.True(t, flag.IsSet())
-			require.Equal(t, 1, flag.Count())
-		})
+		{"bool", []bool{true}, true},
+		{"string with spaces", []string{" false "}, false},
+		{"empty", []any{}, false},
 	}
-}
-
-type boolWithInverseTestCase struct {
-	args    []string
-	toBeSet bool
-	value   bool
-	err     error
-	envVars map[string]string
-}
-
-func (tc *boolWithInverseTestCase) Run(t *testing.T, flagWithInverse *BoolWithInverseFlag) error {
-	cmd := &Command{
-		Flags:  []Flag{flagWithInverse},
-		Action: func(context.Context, *Command) error { return nil },
-	}
-
-	for key, val := range tc.envVars {
-		t.Setenv(key, val)
-	}
-
-	err := cmd.Run(buildTestContext(t), append([]string{"prog"}, tc.args...))
-	if err != nil {
-		return err
-	}
-
-	if flagWithInverse.IsSet() != tc.toBeSet {
-		return fmt.Errorf("flag should be set %t, but got %t", tc.toBeSet, flagWithInverse.IsSet())
-	}
-
-	if flagWithInverse.Get() != tc.value {
-		return fmt.Errorf("flag value should be %t, but got %t", tc.value, flagWithInverse.Get())
-	}
-
-	return nil
-}
-
-func runBoolWithInverseFlagTests(t *testing.T, newFlagMethod func() *BoolWithInverseFlag, cases []*boolWithInverseTestCase) error {
-	for _, tc := range cases {
-		t.Run(strings.Join(tc.args, " ")+fmt.Sprintf("%[1]v %[2]v %[3]v", tc.value, tc.toBeSet, tc.err), func(t *testing.T) {
-			r := require.New(t)
-
-			fl := newFlagMethod()
-
-			err := tc.Run(t, fl)
-			if err != nil && tc.err == nil {
-				r.NoError(err)
-			}
-
-			if err == nil && tc.err != nil {
-				r.Error(err)
-			}
-
-			if err != nil && tc.err != nil {
-				r.ErrorContains(err, tc.err.Error())
-			}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{Name: "env", Value: !tt.want, Sources: mapSourceValue(tt.value)}}}
+			mustRun(t, cmd)
+			assert.Equal(t, tt.want, cmd.Bool("env"))
 		})
 	}
 
-	return nil
+	_, err := run(t, &Command{Flags: []Flag{&BoolWithInverseFlag{Name: "env", Sources: mapSourceValue([]bool{true, false})}}})
+	assert.EqualError(t, err, `could not parse "true,false" as bool value from key "key" from map source "config" for flag env: parse error`)
 }
 
-func TestBoolWithInverseBasic(t *testing.T) {
-	flagMethod := func() *BoolWithInverseFlag {
-		return &BoolWithInverseFlag{
-			Name: "env",
-		}
-	}
-
-	testCases := []*boolWithInverseTestCase{
-		{
-			args:    []string{"--no-env"},
-			toBeSet: true,
-			value:   false,
-		},
-		{
-			args:    []string{"--env"},
-			toBeSet: true,
-			value:   true,
-		},
-		{
-			toBeSet: false,
-			value:   false,
-		},
-		{
-			args: []string{"--env", "--no-env"},
-			err:  errBothEnvFlagsAreSet,
-		},
-		{
-			args:    []string{"--no-env=true"},
-			toBeSet: true,
-			value:   false,
-		},
-		{
-			args:    []string{"--no-env=false"},
-			toBeSet: true,
-			value:   true,
-		},
-		{
-			args: []string{"--no-env="},
-			err:  fmt.Errorf(`invalid value "" for flag -no-env: parse error`),
-		},
-		{
-			args: []string{"--no-env=foo"},
-			err:  fmt.Errorf(`invalid value "foo" for flag -no-env: parse error`),
-		},
-	}
-
-	err := runBoolWithInverseFlagTests(t, flagMethod, testCases)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-}
-
-func TestBoolWithInverseAction(t *testing.T) {
-	err := fmt.Errorf("action called")
-	flagMethod := func() *BoolWithInverseFlag {
-		bif := &BoolWithInverseFlag{
-			Name: "env",
-
-			// Setting env to the opposite to test flag Action is working as intended
-			Action: func(_ context.Context, cmd *Command, value bool) error {
-				return err
-			},
-		}
-		return bif
-	}
-
-	testCases := []*boolWithInverseTestCase{
-		{
-			args:    []string{"--no-env"},
-			toBeSet: true,
-			value:   false,
-			err:     err,
-		},
-		{
-			args:    []string{"--env"},
-			toBeSet: true,
-			value:   true,
-			err:     err,
-		},
-
-		// This test is not inverse because the flag action is never called
-		{
-			toBeSet: false,
-			value:   false,
-		},
-		{
-			args: []string{"--env", "--no-env"},
-			err:  errBothEnvFlagsAreSet,
-		},
-	}
-
-	errr := runBoolWithInverseFlagTests(t, flagMethod, testCases)
-	if errr != nil {
-		t.Error(errr)
-		return
-	}
-}
-
-func TestBoolWithInverseAlias(t *testing.T) {
-	flagMethod := func() *BoolWithInverseFlag {
-		return &BoolWithInverseFlag{
-			Name:    "env",
-			Aliases: []string{"e", "do-env"},
-		}
-	}
-
-	testCases := []*boolWithInverseTestCase{
-		{
-			args:    []string{"--no-e"},
-			toBeSet: true,
-			value:   false,
-		},
-		{
-			args:    []string{"--e"},
-			toBeSet: true,
-			value:   true,
-		},
-		{
-			toBeSet: false,
-			value:   false,
-		},
-		{
-			args: []string{"--do-env", "--no-do-env"},
-			err:  errBothEnvFlagsAreSet,
-		},
-	}
-
-	err := runBoolWithInverseFlagTests(t, flagMethod, testCases)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-}
-
-func TestBoolWithInverseEnvVars(t *testing.T) {
-	flagMethod := func() *BoolWithInverseFlag {
-		return &BoolWithInverseFlag{
-			Name:    "env",
-			Sources: EnvVars("ENV", "NO-ENV"),
-			Local:   true,
-		}
-	}
-
-	testCases := []*boolWithInverseTestCase{
-		{
-			toBeSet: true,
-			value:   false,
-			envVars: map[string]string{
-				"NO-ENV": "false",
-			},
-		},
-		{
-			toBeSet: true,
-			value:   true,
-			envVars: map[string]string{
-				"ENV": "true",
-			},
-		},
-		{
-			toBeSet: true,
-			value:   false,
-			envVars: map[string]string{
-				"ENV": "false",
-			},
-		},
-		{
-			toBeSet: false,
-			value:   false,
-		},
-		// TODO
-		/*{
-			err: errBothEnvFlagsAreSet,
-			envVars: map[string]string{
-				"ENV":    "true",
-				"NO-ENV": "true",
-			},
-		},*/
-		{
-			err: fmt.Errorf("could not parse \"true_env\" as bool value from environment variable \"ENV\" for flag env: parse error"),
-			envVars: map[string]string{
-				"ENV": "true_env",
-			},
-		},
-		{
-			err: fmt.Errorf("could not parse \"false_env\" as bool value from environment variable \"NO-ENV\" for flag env: parse error"),
-			envVars: map[string]string{
-				"NO-ENV": "false_env",
-			},
-		},
-	}
-
-	err := runBoolWithInverseFlagTests(t, flagMethod, testCases)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-}
-
-func TestBoolWithInverseWithPrefix(t *testing.T) {
-	flagMethod := func() *BoolWithInverseFlag {
-		return &BoolWithInverseFlag{
-			Name:          "env",
-			InversePrefix: "without-",
-		}
-	}
-
-	testCases := []*boolWithInverseTestCase{
-		{
-			args:    []string{"--without-env"},
-			toBeSet: true,
-			value:   false,
-		},
-		{
-			args:    []string{"--env"},
-			toBeSet: true,
-			value:   true,
-		},
-		{
-			toBeSet: false,
-			value:   false,
-		},
-		{
-			args: []string{"--env", "--without-env"},
-			err:  fmt.Errorf("cannot set both flags `--env` and `--without-env`"),
-		},
-		{
-			args: []string{"--without-env", "--env"},
-			err:  fmt.Errorf("cannot set both flags `--env` and `--without-env`"),
-		},
-	}
-
-	err := runBoolWithInverseFlagTests(t, flagMethod, testCases)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-}
-
-func TestBoolWithInverseSingleCharName(t *testing.T) {
-	for _, name := range []string{"e", "ü"} {
-		flagMethod := func() *BoolWithInverseFlag {
-			return &BoolWithInverseFlag{
-				Name: name,
-			}
-		}
-
-		errBothSet := fmt.Errorf("cannot set both flags `-%s` and `--no-%s`", name, name)
-		testCases := []*boolWithInverseTestCase{
-			{
-				args: []string{"-" + name, "--no-" + name},
-				err:  errBothSet,
-			},
-			{
-				args: []string{"--no-" + name, "-" + name},
-				err:  errBothSet,
-			},
-		}
-
-		err := runBoolWithInverseFlagTests(t, flagMethod, testCases)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-	}
-}
-
-func TestBoolWithInverseRequired(t *testing.T) {
-	flagMethod := func() *BoolWithInverseFlag {
-		return &BoolWithInverseFlag{
-			Name:     "env",
-			Required: true,
-		}
-	}
-
-	testCases := []*boolWithInverseTestCase{
-		{
-			args:    []string{"--no-env"},
-			toBeSet: true,
-			value:   false,
-		},
-		{
-			args:    []string{"--env"},
-			toBeSet: true,
-			value:   true,
-		},
-		{
-			args: []string{"--env", "--no-env"},
-			err:  errBothEnvFlagsAreSet,
-		},
-	}
-
-	err := runBoolWithInverseFlagTests(t, flagMethod, testCases)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-}
-
-func TestBoolWithInverseNames(t *testing.T) {
-	flag := &BoolWithInverseFlag{
-		Name:     "env",
-		Required: true,
-	}
-	names := flag.Names()
-
-	require.Len(t, names, 2)
-	require.Equal(t, "env", names[0], "expected first name to be `env`")
-	require.Equal(t, "no-env", names[1], "expected first name to be `no-env`")
-
-	var d DocGenerationFlag = flag
-	require.Equal(t, "bool", d.TypeName())
-}
-
-func TestBoolWithInverseDefaultText(t *testing.T) {
-	require.Equal(t, "false", (&BoolWithInverseFlag{}).GetDefaultText())
-	require.Equal(t, "true", (&BoolWithInverseFlag{Value: true}).GetDefaultText())
-	require.Equal(t, "auto", (&BoolWithInverseFlag{DefaultText: "auto"}).GetDefaultText())
-}
-
-func TestBoolWithInverseString(t *testing.T) {
-	tcs := []struct {
-		testName      string
-		flagName      string
-		required      bool
-		usage         string
-		inversePrefix string
-		aliases       []string
-		expected      string
+func TestBoolWithInverseFlagString(t *testing.T) {
+	tests := []struct {
+		name string
+		flag BoolWithInverseFlag
+		want string
 	}{
+		{"no name", BoolWithInverseFlag{}, "--[no-]\t(default: false)"},
+		{"name", BoolWithInverseFlag{Name: "env"}, "--[no-]env\t(default: false)"},
+		{"single character", BoolWithInverseFlag{Name: "e"}, "-[no-]e\t(default: false)"},
+		{"single multibyte character", BoolWithInverseFlag{Name: "ü"}, "-[no-]ü\t(default: false)"},
+		{"prefix", BoolWithInverseFlag{Name: "env", InversePrefix: "nope-"}, "--[nope-]env\t(default: false)"},
 		{
-			testName: "empty inverse prefix no flag",
-			flagName: "",
-			required: true,
-			expected: "--[no-]\t",
+			"aliases",
+			BoolWithInverseFlag{Name: "color", Aliases: []string{"c", "ü", "colour"}},
+			"--[no-]color, -c, -ü, --colour\t(default: false)",
 		},
+		{"single alias", BoolWithInverseFlag{Name: "color", Aliases: []string{"c"}}, "--[no-]color, -c\t(default: false)"},
+		{"usage", BoolWithInverseFlag{Name: "env", Usage: "env usage"}, "--[no-]env\tenv usage (default: false)"},
 		{
-			testName: "single-char flag name",
-			flagName: "e",
-			required: true,
-			expected: "-[no-]e\t",
+			"env",
+			BoolWithInverseFlag{Name: "env", Sources: EnvVars("APP_FLAG")},
+			withEnvHint([]string{"APP_FLAG"}, "--[no-]env\t(default: false)"),
 		},
-		{
-			testName: "single-char multibyte flag name",
-			flagName: "ü",
-			required: true,
-			expected: "-[no-]ü\t",
-		},
-		{
-			testName: "multi-char flag name",
-			flagName: "env",
-			required: true,
-			expected: "--[no-]env\t",
-		},
-		{
-			testName: "required with usage",
-			flagName: "env",
-			required: true,
-			usage:    "env usage",
-			expected: "--[no-]env\tenv usage",
-		},
-		{
-			testName: "required without usage",
-			flagName: "env",
-			required: true,
-			expected: "--[no-]env\t",
-		},
-		{
-			testName: "not required with default usage",
-			flagName: "env",
-			required: false,
-			expected: "--[no-]env\t(default: false)",
-		},
-		{
-			testName:      "custom inverse prefix",
-			flagName:      "env",
-			required:      true,
-			inversePrefix: "nope-",
-			expected:      "--[nope-]env\t",
-		},
-		{
-			testName: "empty inverse prefix",
-			flagName: "env",
-			required: true,
-			expected: "--[no-]env\t",
-		},
-		{
-			testName: "short alias",
-			flagName: "color",
-			required: false,
-			aliases:  []string{"c"},
-			expected: "--[no-]color, -c\t(default: false)",
-		},
-		{
-			testName: "short multibyte alias",
-			flagName: "color",
-			required: false,
-			aliases:  []string{"ü"},
-			expected: "--[no-]color, -ü\t(default: false)",
-		},
-		{
-			testName: "long alias",
-			flagName: "color",
-			required: false,
-			aliases:  []string{"colour"},
-			expected: "--[no-]color, --colour\t(default: false)",
-		},
-		{
-			testName: "multiple aliases",
-			flagName: "color",
-			required: false,
-			aliases:  []string{"c", "colour"},
-			expected: "--[no-]color, -c, --colour\t(default: false)",
-		},
+		{"required", BoolWithInverseFlag{Name: "env", Required: true}, "--[no-]env\t"},
+		{"required with usage", BoolWithInverseFlag{Name: "env", Usage: "env usage", Required: true}, "--[no-]env\tenv usage"},
+		{"default true", BoolWithInverseFlag{Name: "env", Value: true}, "--[no-]env\t(default: true)"},
+		{"default text", BoolWithInverseFlag{Name: "env", DefaultText: "auto"}, "--[no-]env\t(default: auto)"},
+		{"hidden default", BoolWithInverseFlag{Name: "env", HideDefault: true}, "--[no-]env\t"},
+		{"hidden default with usage", BoolWithInverseFlag{Name: "env", Usage: "env usage", HideDefault: true}, "--[no-]env\tenv usage"},
 	}
-
-	for _, tc := range tcs {
-		t.Run(tc.testName, func(t *testing.T) {
-			flag := &BoolWithInverseFlag{
-				Name:          tc.flagName,
-				Usage:         tc.usage,
-				Required:      tc.required,
-				InversePrefix: tc.inversePrefix,
-				Aliases:       tc.aliases,
-			}
-
-			require.Equal(t, tc.expected, flag.String())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.flag.String())
 		})
 	}
 }
 
-func TestBoolWithInverseDestination(t *testing.T) {
-	destination := new(bool)
-	count := new(int)
+func TestBoolWithInverseFlagStringer(t *testing.T) {
+	fl := &BoolWithInverseFlag{Name: "env"}
 
-	flagMethod := func() *BoolWithInverseFlag {
-		return &BoolWithInverseFlag{
-			Name:        "env",
-			Destination: destination,
-			Config: BoolConfig{
-				Count: count,
-			},
-		}
-	}
+	// Text without a tab used to panic: https://github.com/urfave/cli/issues/2303
+	swap(t, &FlagStringer, func(Flag) string { return "no tab here" })
+	assert.Equal(t, "--[no-]envno tab here", fl.String())
 
-	checkAndReset := func(expectedCount int, expectedValue bool) error {
-		if *count != expectedCount {
-			return fmt.Errorf("expected count to be %d, got %d", expectedCount, *count)
-		}
-
-		if *destination != expectedValue {
-			return fmt.Errorf("expected destination to be %t, got %t", expectedValue, *destination)
-		}
-
-		*count = 0
-		*destination = false
-
-		return nil
-	}
-
-	err := (&boolWithInverseTestCase{
-		args:    []string{"--env"},
-		toBeSet: true,
-		value:   true,
-	}).Run(t, flagMethod())
-	if err != nil {
-		t.Error(err)
-		return
-	}
-
-	err = checkAndReset(1, true)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-
-	err = (&boolWithInverseTestCase{
-		args:    []string{"--no-env"},
-		toBeSet: true,
-		value:   false,
-	}).Run(t, flagMethod())
-	if err != nil {
-		t.Error(err)
-		return
-	}
-
-	err = checkAndReset(1, false)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-
-	err = (&boolWithInverseTestCase{
-		args:    []string{},
-		toBeSet: false,
-		value:   false,
-	}).Run(t, flagMethod())
-	if err != nil {
-		t.Error(err)
-		return
-	}
-
-	err = checkAndReset(0, false)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-
-	f := flagMethod()
-	f.Value = true
-	err = (&boolWithInverseTestCase{
-		args:    []string{},
-		toBeSet: false,
-		value:   true,
-	}).Run(t, f)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-
-	err = checkAndReset(0, true)
-	if err != nil {
-		t.Error(err)
-		return
-	}
+	// The flag's own stringer wins, but can't change the names.
+	fl.SetStringer(func(Flag) string { return "names\tusage" })
+	assert.Equal(t, "--[no-]env\tusage", fl.String())
 }
 
-func TestBoolWithInverseFlag_SatisfiesRequiredFlagInterface(t *testing.T) {
-	var f RequiredFlag = &BoolWithInverseFlag{}
-
-	_ = f.IsRequired()
+func TestBoolWithInverseFlagHidden(t *testing.T) {
+	visible := &BoolWithInverseFlag{Name: "env"}
+	cmd := &Command{Flags: []Flag{visible, &BoolWithInverseFlag{Name: "secret", Hidden: true}}}
+	assert.Equal(t, []Flag{visible}, cmd.VisibleFlags())
 }
 
-func TestBoolWithInverseFlag_SatisfiesVisibleFlagInterface(t *testing.T) {
-	var f VisibleFlag = &BoolWithInverseFlag{}
-
-	_ = f.IsVisible()
+func TestBoolWithInverseFlagDeprecated(t *testing.T) {
+	var stderr bytes.Buffer
+	cmd := &Command{
+		ErrWriter: &stderr,
+		Flags:     []Flag{&BoolWithInverseFlag{Name: "env", Deprecated: "use --environment"}},
+	}
+	mustRun(t, cmd, "--no-env")
+	assert.Equal(t, "Flag --env has been deprecated, use --environment\n", stderr.String())
 }
 
-func TestBoolWithInverseMetadataVisibilityAndLocality(t *testing.T) {
-	// BoolWithInverseFlag implements these independently of FlagBase, so it is
-	// not covered by TestFlagBaseMetadataVisibilityAndLocality.
-	require.False(t, (&BoolWithInverseFlag{}).IsLocal())
-	require.True(t, (&BoolWithInverseFlag{}).IsDefaultVisible())
-
-	require.True(t, (&BoolWithInverseFlag{Local: true}).IsLocal())
-	require.False(t, (&BoolWithInverseFlag{HideDefault: true}).IsDefaultVisible())
-}
-
-// TestBoolWithInverseFlagStringNoPanicWithNoTabStringer is a regression test for
-// https://github.com/urfave/cli/issues/2303.
-// BoolWithInverseFlag.String() panicked with "slice bounds out of range [-1:]"
-// when the FlagStringer returned a string without a tab character.
-func TestBoolWithInverseFlagStringNoPanicWithNoTabStringer(t *testing.T) {
-	orig := FlagStringer
-	defer func() { FlagStringer = orig }()
-
-	FlagStringer = func(f Flag) string {
-		return "no tab here"
-	}
-
-	flag := &BoolWithInverseFlag{
-		Name: "verbose",
-	}
-
-	// Must not panic.
-	got := flag.String()
-	if !strings.Contains(got, "verbose") {
-		t.Errorf("expected String() to contain the flag name, got %q", got)
-	}
-}
-
-func TestBoolWithInverseFlagCount(t *testing.T) {
-	for _, externalCount := range []bool{false, true} {
-		for _, onlyOnce := range []bool{false, true} {
-			for _, name := range []string{"--env", "--no-env", "-e", "--no-e"} {
-				t.Run(fmt.Sprintf("external=%v/onlyOnce=%v/%s", externalCount, onlyOnce, name), func(t *testing.T) {
-					const initialCount = 7
-					count := initialCount
-					fl := &BoolWithInverseFlag{Name: "env", Aliases: []string{"e"}, OnlyOnce: onlyOnce}
-					if externalCount {
-						fl.Config.Count = &count
-					}
-					cmd := &Command{Flags: []Flag{fl}, Writer: io.Discard, ErrWriter: io.Discard}
-					err := cmd.Run(buildTestContext(t), []string{"prog", name, name})
-					wantCount := 2
-					if onlyOnce {
-						require.ErrorContains(t, err, "can't duplicate this flag")
-						wantCount = 1
-					} else {
-						require.NoError(t, err)
-					}
-					require.Equal(t, wantCount, fl.Count())
-					if externalCount {
-						require.Equal(t, initialCount+wantCount, count)
-					}
-				})
-			}
-		}
-	}
+func TestBoolWithInverseFlagDocumentation(t *testing.T) {
+	fl := &BoolWithInverseFlag{Name: "env", Aliases: []string{"e"}}
+	assert.Equal(t, []string{"env", "e", "no-env", "no-e"}, fl.Names())
+	assert.Equal(t, "bool", fl.TypeName())
+	assert.Equal(t, "boolean", fl.SchemaType())
+	assert.Empty(t, fl.SchemaItemsType())
+	assert.False(t, fl.TakesValue())
+	assert.Empty(t, fl.GetValue())
+	assert.False(t, fl.IsLocal())
+	assert.True(t, (&BoolWithInverseFlag{Local: true}).IsLocal())
+	assert.True(t, fl.IsDefaultVisible())
+	assert.False(t, (&BoolWithInverseFlag{HideDefault: true}).IsDefaultVisible())
 }
