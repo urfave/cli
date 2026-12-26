@@ -11,6 +11,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAnyArgumentsAreLocalToEachCommand(t *testing.T) {
+	action := func(context.Context, *Command) error { return nil }
+	first := &Command{Name: "first", Arguments: AnyArguments, Action: action}
+	label := &StringArg{Name: "label"}
+	second := &Command{
+		Name:      "second",
+		Arguments: append([]Argument{label}, AnyArguments...),
+		Action:    action,
+	}
+
+	require.NoError(t, first.Run(t.Context(), []string{"first", "one", "two"}))
+	require.Empty(t, second.StringArgs(""))
+
+	require.NoError(t, second.Run(t.Context(), []string{"second", "example", "three"}))
+	require.Equal(t, "example", label.Get())
+	require.Equal(t, []string{"one", "two"}, first.StringArgs(""))
+	require.Equal(t, []string{"three"}, second.StringArgs(""))
+	require.Empty(t, AnyArguments[0].Get())
+}
+
 func TestDurationArguments(t *testing.T) {
 	var delays []time.Duration
 	cmd := &Command{
