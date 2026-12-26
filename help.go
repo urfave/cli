@@ -290,6 +290,9 @@ func completionNames(flag Flag, lastArg string) []string {
 		names = append([]string{bif.Name}, bif.Aliases...)
 	}
 
+	if len(names) == 0 {
+		return nil
+	}
 	name := strings.TrimSpace(names[0])
 	if strings.HasPrefix(lastArg, "--") && utf8.RuneCountInString(name) == 1 {
 		name = ""
