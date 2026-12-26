@@ -419,6 +419,26 @@ func TestFlagsByNameWithoutNames(t *testing.T) {
 	assert.Same(t, nameless, flags[0])
 }
 
+func TestFlagLookupsReturnCopies(t *testing.T) {
+	cmd := &Command{Flags: []Flag{
+		&StringMapFlag{Name: "labels"},
+		&StringSliceFlag{Name: "tags"},
+		&IntSliceFlag{Name: "ints"},
+		&UintSliceFlag{Name: "uints"},
+	}}
+	mustRun(t, cmd, "--labels", "env=prod", "--tags", "a,b", "--ints", "1,2", "--uints", "3,4")
+
+	delete(cmd.StringMap("labels"), "env")
+	cmd.StringSlice("tags")[0] = "c"
+	cmd.IntSlice("ints")[0] = 10
+	cmd.UintSlice("uints")[0] = 10
+
+	assert.Equal(t, map[string]string{"env": "prod"}, cmd.StringMap("labels"))
+	assert.Equal(t, []string{"a", "b"}, cmd.StringSlice("tags"))
+	assert.Equal(t, []int{1, 2}, cmd.IntSlice("ints"))
+	assert.Equal(t, []uint{3, 4}, cmd.UintSlice("uints"))
+}
+
 func TestHasFlag(t *testing.T) {
 	f := &StringFlag{Name: "flag"}
 	flags := []Flag{&StringFlag{Name: "other"}, f}

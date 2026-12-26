@@ -168,6 +168,20 @@ func TestArgumentListReplacesDestination(t *testing.T) {
 	assert.Equal(t, []string{}, names)
 }
 
+func TestArgumentLookupsReturnCopies(t *testing.T) {
+	cmd := &Command{
+		Arguments: []Argument{&StringMapArgs{Name: "labels"}, &StringArgs{Name: "tags", Max: -1}},
+		Action:    noop,
+	}
+	mustRun(t, cmd, "env=prod", "a", "b")
+
+	delete(cmd.StringMapArgs("labels"), "env")
+	cmd.StringArgs("tags")[0] = "c"
+
+	assert.Equal(t, map[string]string{"env": "prod"}, cmd.StringMapArgs("labels"))
+	assert.Equal(t, []string{"a", "b"}, cmd.StringArgs("tags"))
+}
+
 // Each argument takes its values from what the arguments before it left.
 func TestArgumentsInOrder(t *testing.T) {
 	tests := []struct {

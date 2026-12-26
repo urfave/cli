@@ -1,5 +1,7 @@
 package cli
 
+import "maps"
+
 type (
 	StringMap     = MapBase[string, StringConfig, stringValue]
 	StringMapFlag = FlagBase[map[string]string, StringConfig, StringMap]
@@ -12,7 +14,7 @@ var NewStringMap = NewMapBase[string, StringConfig, stringValue]
 func (cmd *Command) StringMap(name string) map[string]string {
 	if v, ok := cmd.Value(name).(map[string]string); ok {
 		tracef("string map available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
-		return v
+		return maps.Clone(v)
 	}
 
 	tracef("string map NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)
