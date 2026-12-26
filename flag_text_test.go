@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"testing"
@@ -113,6 +114,27 @@ func TestTextFlagWithoutValue(t *testing.T) {
 	assert.Nil(t, cmd.Text("level"))
 	assert.Nil(t, cmd.Text("string"))
 	assert.Nil(t, cmd.Text("missing"))
+}
+
+func TestTextFlagNilDestinationCallbacks(t *testing.T) {
+	var calls []string
+	f := &TextFlag{
+		Name:             "level",
+		ValidateDefaults: true,
+		Validator: func(v TextMarshalUnmarshaler) error {
+			assert.Nil(t, v)
+			calls = append(calls, "validator")
+			return nil
+		},
+		Action: func(_ context.Context, _ *Command, v TextMarshalUnmarshaler) error {
+			assert.Nil(t, v)
+			calls = append(calls, "action")
+			return nil
+		},
+	}
+
+	mustRun(t, &Command{Flags: []Flag{f}, Action: noop}, "--level", "DEBUG")
+	assert.Equal(t, []string{"validator", "validator", "action"}, calls)
 }
 
 func TestTextFlagDefaultThatFailsToMarshal(t *testing.T) {

@@ -252,6 +252,12 @@ func (f *FlagBase[T, C, V]) getTypedValue() T {
 		}
 		return typed
 	}
+	// A TextFlag without a destination returns a nil interface, which has
+	// no dynamic type for the assertion below.
+	if value == nil && reflect.TypeFor[T]().Kind() == reflect.Interface {
+		var zero T
+		return zero
+	}
 	return value.(T)
 }
 
