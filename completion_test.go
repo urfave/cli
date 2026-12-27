@@ -674,6 +674,36 @@ func TestCompletionFlagSources(t *testing.T) {
 	}
 }
 
+// An invalid value for a flag of a parent command does not keep a subcommand
+// from completing.
+func TestCompletionInvalidParentFlagSource(t *testing.T) {
+	for _, env := range []string{"APP_PORT", "APP_HELP", "APP_VERSION"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, "invalid")
+			swap[Flag](t, &HelpFlag, &BoolFlag{Name: "help", Sources: EnvVars("APP_HELP"), Local: true})
+			swap[Flag](t, &VersionFlag, &BoolFlag{Name: "version", Sources: EnvVars("APP_VERSION"), Local: true})
+
+			newCmd := func() *Command {
+				return &Command{
+					Version: "1.0",
+					Flags:   []Flag{&IntFlag{Name: "port", Sources: EnvVars("APP_PORT")}},
+					Commands: []*Command{{
+						Name:     "deploy",
+						HideHelp: true,
+						Commands: []*Command{{Name: "status"}},
+						Action:   noop,
+					}},
+				}
+			}
+			assert.Equal(t, "status\n", tabComplete(t, newCmd(), "deploy"))
+
+			// A normal run still reports it.
+			_, err := run(t, newCmd(), "deploy")
+			assert.ErrorContains(t, err, env)
+		})
+	}
+}
+
 // A flag listed in two commands is split with the separators of the command
 // being completed.
 func TestCompletionSharedFlagSources(t *testing.T) {

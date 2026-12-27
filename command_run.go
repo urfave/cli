@@ -277,7 +277,8 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 				continue
 			}
 			cmd.setMultiValueParsingConfig(flag)
-			if err := flag.PostParse(); err != nil {
+			// Completion ignores a value that does not parse, here and below.
+			if err := flag.PostParse(); err != nil && !cmd.Root().shellCompletion {
 				return ctx, err
 			}
 			if flag.IsSet() {
@@ -302,7 +303,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	for _, flag := range cmd.allFlags() {
 		cmd.setMultiValueParsingConfig(flag)
 		isSet := flag.IsSet()
-		if err := flag.PostParse(); err != nil {
+		if err := flag.PostParse(); err != nil && !cmd.Root().shellCompletion {
 			return ctx, err
 		}
 		// add env set flags here
