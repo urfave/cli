@@ -457,6 +457,14 @@ var usageErrorTests = []usageErrorTest{
 	},
 }
 
+// onUsageErrorTests are the command lines whose error goes to OnUsageError.
+// Without a handler, the added error is only returned.
+var onUsageErrorTests = append(slices.Clone(usageErrorTests), usageErrorTest{
+	name: "invalid argument",
+	args: []string{"--json", "--name=a", "x"},
+	want: `invalid value "x" for argument number: ` + errParseInt.Error(),
+})
+
 func TestRunUsageError(t *testing.T) {
 	commands := []struct {
 		name string
@@ -573,15 +581,8 @@ func TestRunOnUsageError(t *testing.T) {
 		},
 	}
 
-	// Without a handler, this error is only returned.
-	tests := append(slices.Clone(usageErrorTests), usageErrorTest{
-		name: "invalid argument",
-		args: []string{"--json", "--name=a", "x"},
-		want: `invalid value "x" for argument number: ` + errParseInt.Error(),
-	})
-
 	for _, cmd := range commands {
-		for _, tt := range tests {
+		for _, tt := range onUsageErrorTests {
 			t.Run(cmd.name+"/"+tt.name, func(t *testing.T) {
 				calls = nil
 				codes := captureExit(t)
@@ -603,17 +604,20 @@ func TestRunOnUsageError(t *testing.T) {
 }
 
 func TestRunOnUsageErrorReturnsNil(t *testing.T) {
-	for _, tt := range usageErrorTests {
+	for _, tt := range onUsageErrorTests {
 		t.Run(tt.name, func(t *testing.T) {
 			var errOut bytes.Buffer
+			var handled []error
 			out, err := run(t, &Command{
-				ErrWriter:    &errOut,
-				OnUsageError: func(context.Context, *Command, error, bool) error { return nil },
-				Commands:     []*Command{usageErrorCommand("sub")},
+				ErrWriter:      &errOut,
+				OnUsageError:   func(context.Context, *Command, error, bool) error { return nil },
+				ExitErrHandler: func(_ context.Context, _ *Command, err error) { handled = append(handled, err) },
+				Commands:       []*Command{usageErrorCommand("sub")},
 			}, append([]string{"sub"}, tt.args...)...)
 
 			// The error is handled, but the action does not run.
 			require.NoError(t, err)
+			assert.Empty(t, handled)
 			assert.Empty(t, out)
 			assert.Empty(t, errOut.String())
 		})
