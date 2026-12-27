@@ -1362,7 +1362,8 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 		{name: "quotes", input: `"a b" c`, want: []string{"a b", "c"}},
 		{name: "quoted newline", input: "\"a\n  b\"", want: []string{"a\n  b"}},
 		{name: "quoted whitespace", input: `" "`, want: []string{" "}},
-		{name: "empty quotes", input: `"" a`, want: []string{"a"}}, // no empty argument, for now
+		{name: "empty quotes before another argument", input: `"" a`, want: []string{"", "a"}},
+		{name: "empty quotes at EOF", input: `a ""`, want: []string{"a", ""}},
 		{name: "quoted part", input: `a/"b c" d`, want: []string{"a/b c", "d"}},
 		{name: "adjacent quotes", input: `"a ""b"`, want: []string{"a b"}},
 		{name: "unclosed quote", input: `"a b`, want: []string{"a b"}},
@@ -1448,6 +1449,7 @@ func TestRunReadFlagsFromStdin(t *testing.T) {
 			want:  `100 100.1 ["a" "b\n  c\nd"]`,
 		},
 		{name: "quoted value", input: `--strings="a b" --strings=c`, want: `0 0 ["a b" "c"]`},
+		{name: "empty quoted value before a flag", input: `--strings "" --int=100`, want: `100 0 [""]`},
 		{name: "double dash", input: "--int 100 --\n--float 100.1 --strings a", want: `100 0 []`},
 		{name: "unclosed quote", input: "--strings\n\"\na\n", want: `0 0 ["a"]`},
 	}

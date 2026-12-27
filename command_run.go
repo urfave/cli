@@ -26,8 +26,8 @@ func (cmd *Command) parseArgsFromStdin() ([]string, error) {
 	st := stateSearchForToken
 	linenum := 1
 	var token strings.Builder
-	// quoted records that the current token has a quoted part, so that a
-	// quoted "--" is an argument rather than the end of the arguments
+	// quoted records that the current token has a quoted part. This keeps
+	// empty quoted arguments and distinguishes a quoted "--" from the terminator.
 	quoted := false
 	args := []string{}
 
@@ -39,7 +39,7 @@ outer:
 		if err == io.EOF {
 			switch st {
 			case stateSearchForToken:
-				if value := token.String(); value != "" && (value != "--" || quoted) {
+				if value := token.String(); quoted || (value != "" && value != "--") {
 					args = append(args, value)
 				}
 			case stateSearchForString:
@@ -59,7 +59,7 @@ outer:
 				if ch == '\n' {
 					linenum++
 				}
-				if token.Len() > 0 {
+				if token.Len() > 0 || quoted {
 					if token.String() == "--" && !quoted {
 						// ReadRune may have buffered input past the terminator.
 						cmd.Reader = breader
@@ -74,7 +74,6 @@ outer:
 					args = append(args, token.String())
 					token.Reset()
 				}
-				// TODO: should an empty quoted string ("") be passed in?
 				quoted = false
 				continue
 			}
