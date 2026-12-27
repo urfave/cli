@@ -518,6 +518,54 @@ func TestCompletionCustomFunction(t *testing.T) {
 	}
 }
 
+func TestCompletionWithCustomCommandMatcher(t *testing.T) {
+	for _, tc := range []struct {
+		name, match, defaultCommand, want string
+	}{
+		{"declined alias", "", "", "tasks"},
+		{"declined alias with a default command", "", "archive", "archive"},
+		{"accepted alias", "review", "", "review"},
+		{"redirected alias", "archive", "", "archive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls, before int
+			var completed, ran []string
+			complete := func(_ context.Context, cmd *Command) {
+				completed = append(completed, cmd.Name)
+			}
+			action := func(_ context.Context, cmd *Command) error {
+				ran = append(ran, cmd.Name)
+				return nil
+			}
+			cmd := &Command{
+				Name:           "tasks",
+				DefaultCommand: tc.defaultCommand,
+				SuggestCommandFunc: func(_ []*Command, arg string) string {
+					calls++
+					assert.Equal(t, "rv", arg)
+					return tc.match
+				},
+				Before: func(ctx context.Context, _ *Command) (context.Context, error) {
+					before++
+					return ctx, nil
+				},
+				ShellComplete: complete,
+				Action:        action,
+				Commands: []*Command{
+					{Name: "review", Aliases: []string{"rv"}, ShellComplete: complete, Action: action},
+					{Name: "archive", ShellComplete: complete, Action: action},
+				},
+			}
+
+			tabComplete(t, cmd, "rv")
+			assert.Empty(t, ran)
+			assert.Equal(t, []string{tc.want}, completed)
+			assert.Equal(t, 1, calls)
+			assert.Equal(t, 1, before)
+		})
+	}
+}
+
 func TestCompletionBefore(t *testing.T) {
 	type contextKey struct{}
 
@@ -622,6 +670,36 @@ func TestCompletionFlagSources(t *testing.T) {
 				}},
 			}
 			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.args...))
+		})
+	}
+}
+
+// An invalid value for a flag of a parent command does not keep a subcommand
+// from completing.
+func TestCompletionInvalidParentFlagSource(t *testing.T) {
+	for _, env := range []string{"APP_PORT", "APP_HELP", "APP_VERSION"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, "invalid")
+			swap[Flag](t, &HelpFlag, &BoolFlag{Name: "help", Sources: EnvVars("APP_HELP"), Local: true})
+			swap[Flag](t, &VersionFlag, &BoolFlag{Name: "version", Sources: EnvVars("APP_VERSION"), Local: true})
+
+			newCmd := func() *Command {
+				return &Command{
+					Version: "1.0",
+					Flags:   []Flag{&IntFlag{Name: "port", Sources: EnvVars("APP_PORT")}},
+					Commands: []*Command{{
+						Name:     "deploy",
+						HideHelp: true,
+						Commands: []*Command{{Name: "status"}},
+						Action:   noop,
+					}},
+				}
+			}
+			assert.Equal(t, "status\n", tabComplete(t, newCmd(), "deploy"))
+
+			// A normal run still reports it.
+			_, err := run(t, newCmd(), "deploy")
+			assert.ErrorContains(t, err, env)
 		})
 	}
 }

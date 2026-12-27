@@ -442,6 +442,10 @@ func (cmd *Command) appendCommand(aCmd *Command) {
 }
 
 func (cmd *Command) handleExitCoder(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+
 	if cmd.parent != nil {
 		return cmd.parent.handleExitCoder(ctx, err)
 	}
