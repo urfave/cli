@@ -210,7 +210,7 @@ GLOBAL OPTIONS:
    app - A new cli application
 
 USAGE:
-   app 
+   app
 
 DESCRIPTION:
    multi
@@ -263,7 +263,7 @@ OPTIONS:
    app - A new cli application
 
 USAGE:
-   app  [command [command options]]
+   app [command [command options]]
 
 COMMANDS:
 
@@ -699,7 +699,7 @@ func TestHelpCustomWrapFunc(t *testing.T) {
    APP - EXAMPLE
 
 USAGE:
-   app 
+   app
 `, mustRun(t, &Command{Usage: "example", HideHelp: true}))
 }
 
