@@ -703,6 +703,19 @@ USAGE:
 `, mustRun(t, &Command{Usage: "example", HideHelp: true}))
 }
 
+func TestHelpWrapAtWithCustomWrapFunc(t *testing.T) {
+	customFuncs := map[string]any{
+		"wrapAt": func() int { return 30 },
+		"wrap":   func(string, int) string { return "custom" },
+	}
+	var out bytes.Buffer
+
+	DefaultPrintHelpCustom(&out, RootCommandHelpTemplate, &Command{Name: "app", Usage: "example"}, customFuncs)
+
+	assert.Contains(t, out.String(), "app - example", "wrapAt has priority over wrap")
+	assert.Equal(t, "custom", customFuncs["wrap"].(func(string, int) string)("", 0), "the map of the caller is not modified")
+}
+
 func TestHelpWrapFunc(t *testing.T) {
 	tests := []struct {
 		name           string
