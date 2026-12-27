@@ -60,8 +60,15 @@ outer:
 					linenum++
 				}
 				if token.Len() > 0 {
-					// end the processing here
 					if token.String() == "--" && !quoted {
+						// ReadRune may have buffered input past the terminator.
+						cmd.Reader = breader
+						// CRLF is one line ending, so its LF is not input either.
+						if ch == '\r' {
+							if next, err := breader.Peek(1); err == nil && next[0] == '\n' {
+								_, _ = breader.Discard(1)
+							}
+						}
 						break outer
 					}
 					args = append(args, token.String())

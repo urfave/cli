@@ -152,6 +152,8 @@ type Command struct {
 	Arguments []Argument `json:"arguments"`
 	// Whether to read arguments from stdin
 	// applicable to root command only
+	// An unquoted "--" ends the arguments. The input after it can be read
+	// from the Reader of the command, but not from os.Stdin.
 	ReadArgsFromStdin bool `json:"readArgsFromStdin"`
 	// StopOnNthArg provides v2-like behavior for specific commands by stopping
 	// flag parsing after N positional arguments are encountered. When set to N,
@@ -179,6 +181,10 @@ type Command struct {
 	isInError bool
 	// track state of defaults
 	didSetupDefaults bool
+	// the streams inherited from the parent, to tell them from the caller's
+	inheritedReader    io.Reader
+	inheritedWriter    io.Writer
+	inheritedErrWriter io.Writer
 	// whether in shell completion mode
 	shellCompletion bool
 	// whether the shell completion request came after a "--" separator,
