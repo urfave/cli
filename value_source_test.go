@@ -473,6 +473,8 @@ func TestValueSourceMapNil(t *testing.T) {
 		{"bool with inverse", &BoolWithInverseFlag{Name: "f", Value: true, Sources: mapSourceValue(nil)}, true},
 		{"slice", &StringSliceFlag{Name: "f", Value: []string{"default"}, Sources: mapSourceValue(nil)}, []string{"default"}},
 		{"nil pointer", &StringFlag{Name: "f", Value: "default", Sources: mapSourceValue((*int)(nil))}, "default"},
+		{"nil slice", &StringSliceFlag{Name: "f", Value: []string{"default"}, Sources: mapSourceValue([]string(nil))}, []string{"default"}},
+		{"nil map", &StringMapFlag{Name: "f", Value: map[string]string{"a": "b"}, Sources: mapSourceValue(map[string]string(nil))}, map[string]string{"a": "b"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
