@@ -179,10 +179,11 @@ type Command struct {
 	parsedArgs Args
 	// track state of error handling
 	isInError bool
-	// whether Before was attempted in the current run; After is skipped
-	// when a Before hook exists but was never reached (e.g. a subcommand
-	// usage error), so cleanup does not run on uninitialized state
-	beforeRan bool
+	// whether execution reached the innermost command in the current run,
+	// arming the After hooks; After is skipped when a Before hook exists
+	// but dispatch failed before that point (e.g. a subcommand usage
+	// error), so cleanup does not run on uninitialized state
+	afterArmed bool
 	// track state of defaults
 	didSetupDefaults bool
 	// the streams inherited from the parent, to tell them from the caller's
