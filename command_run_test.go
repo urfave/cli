@@ -1651,3 +1651,59 @@ func TestRunConcurrently(t *testing.T) {
 	wg.Wait()
 	assert.Equal(t, make([]error, 10), errs)
 }
+
+
+func TestRunAfterSkippedWhenBeforeNotReached(t *testing.T) {
+	newCmd := func(before, after *int) *Command {
+		return &Command{
+			Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+				*before++
+				return ctx, nil
+			},
+			After: func(context.Context, *Command) error {
+				*after++
+				return nil
+			},
+			Commands: []*Command{{
+				Name:   "serve",
+				Flags:  []Flag{&IntFlag{Name: "port"}},
+				Action: noop,
+			}},
+		}
+	}
+
+	// The subcommand's flag fails to parse before dispatch reaches it, so
+	// neither Before nor After runs: cleanup must not run on state that
+	// setup never initialized.
+	var before, after int
+	_, err := run(t, newCmd(&before, &after), "serve", "--port", "abc")
+	require.Error(t, err)
+	assert.Equal(t, 0, before)
+	assert.Equal(t, 0, after, "After must not run when Before was not reached")
+
+	// On a normal run both hooks run once.
+	before, after = 0, 0
+	_, err = run(t, newCmd(&before, &after), "serve", "--port", "80")
+	require.NoError(t, err)
+	assert.Equal(t, 1, before)
+	assert.Equal(t, 1, after)
+}
+
+func TestRunAfterWithoutBeforeStillRunsOnSubcommandError(t *testing.T) {
+	after := 0
+	cmd := &Command{
+		After: func(context.Context, *Command) error {
+			after++
+			return nil
+		},
+		Commands: []*Command{{
+			Name:   "serve",
+			Flags:  []Flag{&IntFlag{Name: "port"}},
+			Action: noop,
+		}},
+	}
+
+	_, err := run(t, cmd, "serve", "--port", "abc")
+	require.Error(t, err)
+	assert.Equal(t, 1, after, "a command with only After still always runs it")
+}
