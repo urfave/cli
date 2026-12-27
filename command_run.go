@@ -458,7 +458,14 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	if len(cmd.Arguments) > 0 {
 		rargs := cmd.Args().Slice()
 		tracef("calling argparse with %[1]v", rargs)
-		for _, arg := range cmd.Arguments {
+		for i, arg := range cmd.Arguments {
+			// An argument stores its parsed values, and all commands share
+			// the one in AnyArguments, so parse into a copy of it.
+			if a, ok := arg.(*StringArgs); ok && len(AnyArguments) > 0 && a == AnyArguments[0] {
+				arg = new(*a)
+				cmd.Arguments = slices.Clone(cmd.Arguments)
+				cmd.Arguments[i] = arg
+			}
 			var err error
 			rargs, err = arg.Parse(rargs)
 			if err != nil {
