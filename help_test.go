@@ -630,3 +630,17 @@ func TestCliArgContains(t *testing.T) {
 		})
 	}
 }
+
+func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {
+	cmd := &Command{
+		Name:      "app",
+		HideHelp:  true,
+		ArgsUsage: "<file>",
+		Commands:  []*Command{{Name: "sub"}},
+		Action: func(_ context.Context, cmd *Command) error {
+			return ShowRootCommandHelp(cmd)
+		},
+	}
+
+	assert.Contains(t, mustRun(t, cmd), "USAGE:\n   app [command [command options]] <file>\n")
+}
