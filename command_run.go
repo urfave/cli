@@ -104,7 +104,7 @@ outer:
 // arguments are parsed according to the Flag and Command
 // definitions and the matching Action functions are run.
 func (cmd *Command) Run(ctx context.Context, osArgs []string) (deferErr error) {
-	_, deferErr = cmd.run(ctx, osArgs)
+	_, deferErr = cmd.run(context.WithValue(ctx, runArgsKey{}, osArgs), osArgs)
 	return deferErr
 }
 
@@ -148,7 +148,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		// into the next
 		cmd.shellCompletion = false
 		cmd.shellCompletionPastDoubleDash = false
-		ctx = context.WithValue(ctx, runArgsKey{}, osArgs)
 		cmd.shellCompletion, osArgs = checkShellCompleteFlag(cmd, osArgs)
 
 		tracef("setting cmd.shellCompletion=%[1]v from checkShellCompleteFlag (cmd=%[2]q)", cmd.shellCompletion && cmd.EnableShellCompletion, cmd.Name)

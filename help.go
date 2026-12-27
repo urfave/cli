@@ -247,7 +247,9 @@ func cliArgContains(flagName string, args []string) bool {
 	return false
 }
 
-func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
+// printFlagSuggestions prints the flags that lastArg can be the start of. known
+// holds every flag that the parser accepts, including those not in flags.
+func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer) {
 	// Trim to handle both "-short" and "--long" flags.
 	cur := strings.TrimLeft(lastArg, "-")
 	// A short flag written out in full, such as "-c", is that flag and not
@@ -256,7 +258,7 @@ func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 	// offered as the value of "-c". A hidden flag that takes no value can't have
 	// that problem, so ignore it like the other hidden flags.
 	if lastArg == "-"+cur && utf8.RuneCountInString(cur) == 1 {
-		for _, flag := range flags {
+		for _, flag := range known {
 			if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() && isCompleteFlag(lastArg, []Flag{flag}, false) {
 				continue
 			}
@@ -370,12 +372,12 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	}
 
 	args := os.Args
-	if cmd.parent != nil {
-		args = cmd.Args().Slice()
-		tracef("running default complete with flags[%v] on command %[2]q", args, cmd.Name)
-	} else if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
+	if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
 		args = runArgs
 		tracef("running default complete with Run arguments[%v]", args)
+	} else if cmd.parent != nil {
+		args = cmd.Args().Slice()
+		tracef("running default complete with flags[%v] on command %[2]q", args, cmd.Name)
 	} else {
 		tracef("running default complete with os.Args flags[%v]", args)
 	}
@@ -397,21 +399,25 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	if strings.HasPrefix(lastArg, "-") {
 		tracef("printing flag suggestion for flag[%v] on command %[2]q", lastArg, cmd.Name)
 		flags := cmd.allFlags()
+		known := flags
 		if !cmd.SkipFlagParsing {
 			for _, fl := range cmd.VisiblePersistentFlags() {
 				if !hasFlag(flags, fl) {
 					flags = append(flags, fl)
 				}
 			}
+			// The parser also accepts persistent flags that are not suggested:
+			// hidden ones, and those with a name taken by a nearer flag.
+			known = slices.Concat(flags, cmd.appliedFlags)
 		}
-		printFlagSuggestions(lastArg, flags, cmd.Root().Writer)
+		printFlagSuggestions(lastArg, flags, known, cmd.Root().Writer)
 		// The last argument may be the flag being typed, as in "app --debug<TAB>",
 		// or one before the cursor, as in "app --debug <TAB>". The bash, zsh and
 		// fish scripts keep only the suggestions that match the word being typed,
 		// so after a complete flag, suggest the subcommands too.
 		// As in parseFlags, only a single dash starts a group.
 		allowGroup := cmd.useShortOptionHandling() && !strings.HasPrefix(lastArg, "--")
-		if !isCompleteFlag(lastArg, flags, allowGroup) {
+		if !isCompleteFlag(lastArg, known, allowGroup) {
 			return
 		}
 	}
