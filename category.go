@@ -1,9 +1,6 @@
 package cli
 
-import (
-	"slices"
-	"sort"
-)
+import "slices"
 
 // CommandCategories interface allows for category manipulation
 type CommandCategories interface {
@@ -27,20 +24,10 @@ func newCommandCategories(cmd *Command) CommandCategories {
 	}
 
 	tracef("sorting command categories (cmd=%[1]q)", cmd.Name)
-	sort.Sort(categories)
+	slices.SortFunc(*categories, func(a, b *commandCategory) int {
+		return lexicographicCompare(a.name, b.name)
+	})
 	return categories
-}
-
-func (c *commandCategories) Less(i, j int) bool {
-	return lexicographicLess((*c)[i].Name(), (*c)[j].Name())
-}
-
-func (c *commandCategories) Len() int {
-	return len(*c)
-}
-
-func (c *commandCategories) Swap(i, j int) {
-	(*c)[i], (*c)[j] = (*c)[j], (*c)[i]
 }
 
 func (c *commandCategories) AddCommand(category string, command *Command) {
