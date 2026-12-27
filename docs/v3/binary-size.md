@@ -175,14 +175,28 @@ go build -tags urfave_cli_no_template -o myapp ./cmd/myapp
 Note that help templates can not be customized with this tag; see
 [README](https://github.com/urfave/cli#urfave_cli_no_template) for details.
 
+### `urfave_cli_no_completion`
+
+Shell completion support is part of the core package, and it is linked into
+every binary, whether or not `EnableShellCompletion` is set, as this is a
+runtime option.
+
+With the `urfave_cli_no_completion` build tag, the `completion` command, the
+shell completion scripts it prints, and the default `ShellComplete` function
+are not compiled in, which makes a binary about 40 kB smaller:
+
+```sh-session
+go build -tags urfave_cli_no_completion -o myapp ./cmd/myapp
+```
+
+An application that sets `ShellComplete` explicitly can still answer
+completion requests; see
+[README](https://github.com/urfave/cli#urfave_cli_no_completion) for details.
+
 ### Other tags
 
 The v3 module does not currently define build tags such as
-`urfave_cli_no_docs`, `urfave_cli_no_completion`, or `urfave_cli_minimal`.
+`urfave_cli_no_docs` or `urfave_cli_minimal`.
 Documentation generation lives outside the core module in
 [`urfave/cli-docs`](https://github.com/urfave/cli-docs), so applications that
 only import `github.com/urfave/cli/v3` do not pull in that package.
-
-Shell completion support is part of the core package. Leave
-`EnableShellCompletion` disabled unless the application needs shell completion,
-then measure the result with the commands above.

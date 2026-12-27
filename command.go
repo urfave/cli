@@ -152,6 +152,8 @@ type Command struct {
 	Arguments []Argument `json:"arguments"`
 	// Whether to read arguments from stdin
 	// applicable to root command only
+	// An unquoted "--" ends the arguments. The input after it can be read
+	// from the Reader of the command, but not from os.Stdin.
 	ReadArgsFromStdin bool `json:"readArgsFromStdin"`
 	// StopOnNthArg provides v2-like behavior for specific commands by stopping
 	// flag parsing after N positional arguments are encountered. When set to N,
@@ -183,6 +185,10 @@ type Command struct {
 	beforeRan bool
 	// track state of defaults
 	didSetupDefaults bool
+	// the streams inherited from the parent, to tell them from the caller's
+	inheritedReader    io.Reader
+	inheritedWriter    io.Writer
+	inheritedErrWriter io.Writer
 	// whether in shell completion mode
 	shellCompletion bool
 	// whether the shell completion request came after a "--" separator,
@@ -243,7 +249,7 @@ func (cmd *Command) resolveHelpFlag() Flag {
 	if cmd.helpFlag != nil {
 		return cmd.helpFlag
 	}
-	if HelpFlag == nil {
+	if HelpFlag == nil || len(HelpFlag.Names()) == 0 {
 		return nil
 	}
 	// A user flag that took the name of the help flag, such as
@@ -403,11 +409,12 @@ func (cmd *Command) VisiblePersistentFlags() []Flag {
 		return nil
 	}
 	var flags []Flag
+	own := cmd.allFlags()
 	lineage := cmd.Lineage()
 	for i := len(lineage) - 1; i > 0; i-- {
 		for _, fl := range lineage[i].allFlags() {
 			pfl, ok := fl.(LocalFlag)
-			if !ok || pfl.IsLocal() {
+			if !ok || pfl.IsLocal() || hasFlag(own, fl) || hasFlag(flags, fl) {
 				continue
 			}
 			applies := true
@@ -519,6 +526,12 @@ func (cmd *Command) hasPersistentFlagNameOnAncestor(name string) bool {
 }
 
 func (cmd *Command) lookupFlag(name string) Flag {
+	// The parser gives cmd the persistent flags of its ancestors, even past
+	// an intermediate command with a local flag of the same name.
+	if f := cmd.inheritedFlag(name); f != nil {
+		return f
+	}
+
 	for _, pCmd := range cmd.Lineage() {
 		if f := pCmd.lFlag(name); f != nil {
 			return f
@@ -528,6 +541,27 @@ func (cmd *Command) lookupFlag(name string) Flag {
 	tracef("flag NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 	cmd.onInvalidFlag(context.TODO(), name)
 	return nil
+}
+
+// inheritedFlag returns the persistent flag of the nearest ancestor that cmd
+// accepts by name.
+func (cmd *Command) inheritedFlag(name string) Flag {
+	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
+		for _, f := range pCmd.allFlags() {
+			if slices.Contains(f.Names(), name) && cmd.inherits(f) {
+				return f
+			}
+		}
+	}
+	return nil
+}
+
+// inherits reports whether cmd accepts f, a flag of one of its ancestors: f is
+// persistent, and cmd has no flag with any of its names.
+func (cmd *Command) inherits(f Flag) bool {
+	pfl, ok := f.(LocalFlag)
+	return ok && !pfl.IsLocal() &&
+		!slices.ContainsFunc(f.Names(), func(name string) bool { return cmd.lFlag(name) != nil })
 }
 
 // this looks up only allowed flags, i.e. local flags for current command
@@ -546,7 +580,7 @@ func (cmd *Command) lookupAppliedFlag(name string) Flag {
 
 func (cmd *Command) checkRequiredFlag(f Flag) (bool, string) {
 	if rf, ok := f.(RequiredFlag); ok && rf.IsRequired() {
-		flagName := f.Names()[0]
+		flagName := firstName(f)
 		if !f.IsSet() {
 			return false, flagName
 		}
@@ -783,10 +817,12 @@ func (cmd *Command) FullName() string {
 // Each element is a Command.Name. Path traverses upward via parent pointers
 // similar to Lineage. FullName() is equivalent to strings.Join(cmd.Path(), " ").
 func (cmd *Command) Path() []string {
-	if cmd.parent != nil {
-		return append(cmd.parent.Path(), cmd.Name)
+	lineage := cmd.Lineage()
+	path := make([]string, 0, len(lineage))
+	for _, c := range slices.Backward(lineage) {
+		path = append(path, c.Name)
 	}
-	return []string{cmd.Name}
+	return path
 }
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the

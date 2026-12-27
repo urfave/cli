@@ -11,8 +11,10 @@ type genericValue struct {
 
 func (f genericValue) Create(val Value, p *Value, c NoConfig) Value {
 	// Preserve an existing destination when no default was provided: unlike
-	// concrete values, the nil interface cannot be used to parse input.
-	if val != nil {
+	// concrete values, the nil interface cannot be used to parse input. A nil
+	// pointer is no default either, but it is kept if there is no destination,
+	// because its Set may work without one.
+	if !isNil(val) || *p == nil {
 		*p = val
 	}
 	return &genericValue{
@@ -49,7 +51,7 @@ func (f *genericValue) Get() any {
 }
 
 func (f *genericValue) String() string {
-	if f.val != nil {
+	if !isNil(f.val) {
 		return f.val.String()
 	}
 	return ""

@@ -119,8 +119,9 @@ func listTokenText(tok string) string {
 	return text
 }
 
-// scalarSourceText gives scalar flags the comma-joined text of a list
-// from a map or struct source, without the internal serialization prefix.
+// scalarSourceText returns the comma-joined text of a list from a map or
+// struct source, without the internal serialization prefix. Slice flags use
+// it only in errors; other flags parse it.
 func scalarSourceText(val string) string {
 	s, ok := strings.CutPrefix(val, slPfx())
 	if !ok {
@@ -135,6 +136,13 @@ func scalarSourceText(val string) string {
 	}
 	return strings.Join(elems, defaultSliceFlagSeparator)
 }
+
+const (
+	completionCommandName = "completion"
+
+	// This flag is supposed to only be used by the completion script itself to generate completions on the fly.
+	completionFlag = "--generate-shell-completion"
+)
 
 // GenerateShellCompletionFlag enables shell completion
 var GenerateShellCompletionFlag Flag = &BoolFlag{
@@ -191,7 +199,7 @@ func (f FlagsByName) Len() int {
 }
 
 func (f FlagsByName) Less(i, j int) bool {
-	return lexicographicLess(f[i].Names()[0], f[j].Names()[0])
+	return lexicographicLess(firstName(f[i]), firstName(f[j]))
 }
 
 func (f FlagsByName) Swap(i, j int) {
@@ -367,6 +375,15 @@ func stripV1Name(part string) string {
 		return part[:i]
 	}
 	return part
+}
+
+// firstName returns the first name of fl, or an empty string for a custom flag
+// without names.
+func firstName(fl Flag) string {
+	if names := fl.Names(); len(names) > 0 {
+		return names[0]
+	}
+	return ""
 }
 
 func hasFlag(flags []Flag, fl Flag) bool {

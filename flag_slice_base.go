@@ -49,6 +49,12 @@ func (i *SliceBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConf
 
 // Set parses the value and appends it to the list of values
 func (i *SliceBase[T, C, VC]) Set(value string) error {
+	if i.slice == nil {
+		// The zero value has no destination or element parser yet.
+		empty := NewSliceBase[T, C, VC]()
+		i.slice, i.value = empty.slice, empty.value
+	}
+
 	if s, ok := strings.CutPrefix(value, slPfx()); ok {
 		// encoding/json marshals []uint8 as a base64 string. Arrays from
 		// value sources still need the element parser below.
@@ -132,7 +138,7 @@ func (i *SliceBase[T, C, VC]) String() string {
 	if cv, ok := i.value.(interface{ ToString(T) string }); ok {
 		toString = cv.ToString
 	}
-	for _, s := range *i.slice {
+	for _, s := range i.Value() {
 		// keep an empty element visible in the list
 		defaultVals = append(defaultVals, cmp.Or(toString(s), `""`))
 	}
@@ -155,7 +161,7 @@ func (i *SliceBase[T, C, VC]) Value() []T {
 
 // Get returns the slice of values set by this flag
 func (i *SliceBase[T, C, VC]) Get() any {
-	return *i.slice
+	return i.Value()
 }
 
 func (i SliceBase[T, C, VC]) ToString(t []T) string {

@@ -52,6 +52,12 @@ type ValueCreator[T any, C any] interface {
 	ToString(T) string
 }
 
+// isNil reports whether v is nil or holds a nil pointer.
+func isNil(v any) bool {
+	rv := reflect.ValueOf(v)
+	return v == nil || (rv.Kind() == reflect.Pointer && rv.IsNil())
+}
+
 // NoConfig is for flags which dont need a custom configuration
 type NoConfig struct{}
 
@@ -179,11 +185,16 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 
 		// No bool, number, duration or timestamp can contain surrounding
 		// whitespace, such as the newline a file usually ends in, so it is
-		// dropped from a source's value for those. Strings keep it unless
-		// StringConfig.TrimSpace is set, and slices already trim each
-		// non-string element.
+		// dropped from a source's value for those and for slices of them.
+		// Strings keep it unless StringConfig.TrimSpace is set. Maps keep it
+		// too, as their values can be strings, but a value of only whitespace
+		// counts as empty. A custom flag that doesn't parse its slice or map
+		// with SliceBase or MapBase gets the value unchanged.
 		_, isTime := any(f.Value).(time.Time)
-		trimSpace := (kind >= reflect.Bool && kind <= reflect.Float64) || isTime
+		_, isMultiValue := f.value.(multiValueParsingConfigSetter)
+		trimSpace := (kind >= reflect.Bool && kind <= reflect.Float64) || isTime ||
+			(isMultiValue && kind == reflect.Slice && reflect.TypeOf(f.Value).Elem().Kind() != reflect.String)
+		skipBlank := isMultiValue && kind == reflect.Map
 
 		for _, source := range f.Sources.Chain {
 			val, found := source.Lookup()
@@ -193,7 +204,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 			if trimSpace {
 				val = strings.TrimSpace(val)
 			}
-			if !found || (val == "" && !emptyIsValue) {
+			if !found || (val == "" && !emptyIsValue) || (skipBlank && strings.TrimSpace(val) == "") {
 				continue
 			}
 
@@ -203,7 +214,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 			if err := f.Set(f.Name, val); err != nil {
 				return fmt.Errorf(
 					"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
-					val, f.Value, source, f.Name, err,
+					scalarSourceText(val), f.Value, source, f.Name, err,
 				)
 			}
 
@@ -251,6 +262,12 @@ func (f *FlagBase[T, C, V]) getTypedValue() T {
 			typed = any(generic.val).(T)
 		}
 		return typed
+	}
+	// A TextFlag without a destination returns a nil interface, which has
+	// no dynamic type for the assertion below.
+	if value == nil && reflect.TypeFor[T]().Kind() == reflect.Interface {
+		var zero T
+		return zero
 	}
 	return value.(T)
 }
@@ -512,6 +529,9 @@ func (f *FlagBase[T, C, VC]) IsLocal() bool {
 
 // IsBoolFlag returns whether the flag doesn't need to accept args
 func (f *FlagBase[T, C, VC]) IsBoolFlag() bool {
+	if f.value == nil {
+		return !f.TakesValue()
+	}
 	bf, ok := f.value.(boolFlag)
 	return ok && bf.IsBoolFlag()
 }

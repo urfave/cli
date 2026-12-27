@@ -228,6 +228,13 @@ func completionUsage(usage string) string {
 	return usage
 }
 
+// flagCompletionUsage returns the usage of flag for shell completion. As in
+// the help output, the backquotes around a placeholder are left out.
+func flagCompletionUsage(flag DocGenerationFlag) string {
+	_, usage := unquoteUsage(flag.GetUsage())
+	return completionUsage(usage)
+}
+
 func cliArgContains(flagName string, args []string) bool {
 	for name := range strings.SplitSeq(flagName, ",") {
 		name = strings.TrimSpace(name)
@@ -244,9 +251,15 @@ func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 	// Trim to handle both "-short" and "--long" flags.
 	cur := strings.TrimLeft(lastArg, "-")
 	// A short flag written out in full, such as "-c", is that flag and not
-	// the start of a long one, so there is nothing to suggest.
+	// the start of a long one, so there is nothing to suggest. The scripts send
+	// the same request for "-c<TAB>" and "-c <TAB>", so "--config" would also be
+	// offered as the value of "-c". A hidden flag that takes no value can't have
+	// that problem, so ignore it like the other hidden flags.
 	if lastArg == "-"+cur && utf8.RuneCountInString(cur) == 1 {
 		for _, flag := range flags {
+			if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() && isCompleteFlag(lastArg, []Flag{flag}, false) {
+				continue
+			}
 			if slices.Contains(flag.Names(), cur) {
 				return
 			}
@@ -259,7 +272,7 @@ func printFlagSuggestions(lastArg string, flags []Flag, writer io.Writer) {
 
 		usage := ""
 		if docFlag, ok := flag.(DocGenerationFlag); ok {
-			usage = completionUsage(docFlag.GetUsage())
+			usage = flagCompletionUsage(docFlag)
 		}
 
 		for _, name := range completionNames(flag, lastArg) {
@@ -290,6 +303,9 @@ func completionNames(flag Flag, lastArg string) []string {
 		names = append([]string{bif.Name}, bif.Aliases...)
 	}
 
+	if len(names) == 0 {
+		return nil
+	}
 	name := strings.TrimSpace(names[0])
 	if strings.HasPrefix(lastArg, "--") && utf8.RuneCountInString(name) == 1 {
 		name = ""
@@ -437,7 +453,8 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 
 	tracef("no matching command found")
 
-	if cmd.CommandNotFound == nil {
+	commandNotFound := findCommandNotFound(cmd)
+	if commandNotFound == nil {
 		errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
 
 		if cmd.suggestEnabled() {
@@ -460,7 +477,7 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 	}
 
 	tracef("running CommandNotFound func for %[1]q", commandName)
-	cmd.CommandNotFound(ctx, cmd, commandName)
+	commandNotFound(ctx, cmd, commandName)
 
 	return nil
 }

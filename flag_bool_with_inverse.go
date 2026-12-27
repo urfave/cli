@@ -87,11 +87,7 @@ func (bif *BoolWithInverseFlag) IsLocal() bool {
 }
 
 func (bif *BoolWithInverseFlag) inversePrefix() string {
-	if bif.InversePrefix == "" {
-		bif.InversePrefix = DefaultInverseBoolPrefix
-	}
-
-	return bif.InversePrefix
+	return cmp.Or(bif.InversePrefix, DefaultInverseBoolPrefix)
 }
 
 func (bif *BoolWithInverseFlag) PreParse() error {

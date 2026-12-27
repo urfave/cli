@@ -115,7 +115,7 @@ var RootCommandHelpTemplate = `NAME:
    {{template "helpNameTemplate" .}}
 
 USAGE:
-   {{if .UsageText}}{{wrap .UsageText 3}}{{else}}{{.FullName}} {{if .VisibleFlags}}[global options]{{end}}{{if .VisibleCommands}} [command [command options]]{{end}}{{if .ArgsUsage}} {{.ArgsUsage}}{{else}}{{if .Arguments}} [arguments...]{{end}}{{end}}{{end}}{{if .Version}}{{if not .HideVersion}}
+   {{if .UsageText}}{{wrap .UsageText 3}}{{else}}{{.FullName}}{{if .VisibleFlags}} [global options]{{end}}{{if .VisibleCommands}} [command [command options]]{{end}}{{if .ArgsUsage}} {{.ArgsUsage}}{{else}}{{if .Arguments}} [arguments...]{{end}}{{end}}{{end}}{{if .Version}}{{if not .HideVersion}}
 
 VERSION:
    {{.Version}}{{end}}{{end}}{{if .Description}}
@@ -342,8 +342,8 @@ type ArgumentsBase[T any, C any, VC ValueCreator[T, C]] struct {
     ArgumentsBase is a base type for slice arguments
 
 func (a *ArgumentsBase[T, C, VC]) Get() any
-    Get returns the parsed values of this argument, or an empty slice if Parse
-    has not been called.
+    Get returns a copy of the parsed values of this argument, or an empty slice
+    if Parse has not been called.
 
 func (a *ArgumentsBase[T, C, VC]) HasName(s string) bool
     HasName returns true if s matches this argument's Name.
@@ -613,6 +613,8 @@ type Command struct {
 	Arguments []Argument `json:"arguments"`
 	// Whether to read arguments from stdin
 	// applicable to root command only
+	// An unquoted "--" ends the arguments. The input after it can be read
+	// from the Reader of the command, but not from os.Stdin.
 	ReadArgsFromStdin bool `json:"readArgsFromStdin"`
 	// StopOnNthArg provides v2-like behavior for specific commands by stopping
 	// flag parsing after N positional arguments are encountered. When set to N,

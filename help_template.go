@@ -10,9 +10,6 @@ import (
 	"text/template"
 )
 
-// templatesSupported is true unless built with the urfave_cli_no_template tag.
-const templatesSupported = true
-
 // RootCommandHelpTemplate is the text template for the Default help topic.
 // cli.go uses text/template to render templates. You can
 // render custom help text by setting this variable.
@@ -20,7 +17,7 @@ var RootCommandHelpTemplate = `NAME:
    {{template "helpNameTemplate" .}}
 
 USAGE:
-   {{if .UsageText}}{{wrap .UsageText 3}}{{else}}{{.FullName}} {{if .VisibleFlags}}[global options]{{end}}{{if .VisibleCommands}} [command [command options]]{{end}}{{if .ArgsUsage}} {{.ArgsUsage}}{{else}}{{if .Arguments}} [arguments...]{{end}}{{end}}{{end}}{{if .Version}}{{if not .HideVersion}}
+   {{if .UsageText}}{{wrap .UsageText 3}}{{else}}{{.FullName}}{{if .VisibleFlags}} [global options]{{end}}{{if .VisibleCommands}} [command [command options]]{{end}}{{if .ArgsUsage}} {{.ArgsUsage}}{{else}}{{if .Arguments}} [arguments...]{{end}}{{end}}{{end}}{{if .Version}}{{if not .HideVersion}}
 
 VERSION:
    {{.Version}}{{end}}{{end}}{{if .Description}}
@@ -121,16 +118,16 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 		"offsetCommands": offsetCommands,
 	}
 
+	maps.Copy(funcMap, customFuncs)
+
 	if wa, ok := customFuncs["wrapAt"]; ok {
 		if wrapAtFunc, ok := wa.(func() int); ok {
 			wrapAt := wrapAtFunc()
-			customFuncs["wrap"] = func(input string, offset int) string {
+			funcMap["wrap"] = func(input string, offset int) string {
 				return wrap(input, offset, wrapAt)
 			}
 		}
 	}
-
-	maps.Copy(funcMap, customFuncs)
 
 	w := tabwriter.NewWriter(out, 1, 8, 2, ' ', 0)
 	t := template.Must(template.New("help").Funcs(funcMap).Parse(templ))

@@ -108,8 +108,11 @@ func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
 	distance := 0.0
 	suggestion := ""
 
-	if len(flags) == 0 && !hideHelp && HelpFlag != nil {
-		for _, name := range HelpFlag.Names() {
+	consider := func(flag Flag) {
+		if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() {
+			return
+		}
+		for _, name := range flag.Names() {
 			newDistance := jaroWinkler(name, provided)
 			if newDistance > distance {
 				distance = newDistance
@@ -118,23 +121,16 @@ func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
 		}
 	}
 
-	for i, flag := range flags {
-		flagNames := flag.Names()
-		// Hidden flags must not be suggested; help is still offered.
-		if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() {
-			flagNames = nil
-		}
-		// Score help once, after the first flag so ties still favor the same name.
-		if i == 0 && !hideHelp && HelpFlag != nil {
-			flagNames = append(flagNames, HelpFlag.Names()...)
-		}
-		for _, name := range flagNames {
-			newDistance := jaroWinkler(name, provided)
-			if newDistance > distance {
-				distance = newDistance
-				suggestion = name
-			}
-		}
+	// Score help after the first flag to preserve the order used to break ties.
+	if len(flags) > 0 {
+		consider(flags[0])
+		flags = flags[1:]
+	}
+	if !hideHelp && HelpFlag != nil {
+		consider(HelpFlag)
+	}
+	for _, flag := range flags {
+		consider(flag)
 	}
 
 	if len(suggestion) == 0 {

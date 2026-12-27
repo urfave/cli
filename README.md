@@ -49,6 +49,30 @@ Replacing `cli.HelpPrinter` works as usual, except it receives `"root"`,
 `"command"` or `"subcommand"` as `templ` instead of the default template text
 (a custom template is passed as is).
 
+### `urfave_cli_no_completion`
+
+When set, the built-in shell completion is not compiled in, which makes the
+binary smaller (see
+[Binary Size](https://cli.urfave.org/v3/binary-size/#urfave_cli_no_completion)):
+
+- the `completion` command and the shell completion scripts it prints are not
+  available, so `EnableShellCompletion` does not add the command, and
+  `ConfigureShellCompletionCommand` is not called;
+- `ShellComplete` of a command is not set by default.
+
+A completion request is still recognized when `EnableShellCompletion` is set,
+and is handled by `ShellComplete` if the application sets it (either to its
+own function or to `cli.DefaultCompleteWithFlags`). Otherwise, nothing is
+suggested.
+
+Note that:
+
+- `ShellComplete` of a command stays nil unless the application sets it, so
+  the code calling it (such as a custom `ShellComplete` which calls the one of
+  the parent or root command) has to check it for nil first;
+- `ToFishCompletion` is still available. Unless `urfave_cli_no_template` is
+  also set, it stays in the binary even if the application never calls it.
+
 ## Support
 
 Check the [Q&A discussions]. If you don't find answer to your question, [create

@@ -47,6 +47,9 @@ jobs:
       - name: Keep the coverage, which the next test run overwrites
         run: mv coverage.txt coverage-no-template.txt
 
+      - run: make test GFLAGS='--tags urfave_cli_no_completion'
+      - run: mv coverage.txt coverage-no-completion.txt
+
       - run: make test
       - run: make check-binary-size
 
@@ -57,7 +60,7 @@ jobs:
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage.txt,coverage-no-template.txt
+          files: coverage.txt,coverage-no-template.txt,coverage-no-completion.txt
 
   # Runs the tests on every other platform and Go version.
   test:
@@ -84,6 +87,7 @@ jobs:
 
       - run: make vet
       - run: make test GFLAGS='--tags urfave_cli_no_template'
+      - run: make test GFLAGS='--tags urfave_cli_no_completion'
       - run: make test
       - run: make check-binary-size
 
@@ -110,7 +114,7 @@ jobs:
 
       - run: make diffcheck
 
-  # Lints the code, with and without the build tag.
+  # Lints the code, with and without the build tags.
   golangci-lint:
     runs-on: ubuntu-24.04
 
@@ -127,6 +131,9 @@ jobs:
         with:
           version: latest
 
-      # The step above skips the files that need this build tag.
+      # The step above skips the files that need these build tags.
       - name: Run golangci-lint with urfave_cli_no_template
         run: golangci-lint run --build-tags urfave_cli_no_template
+
+      - name: Run golangci-lint with urfave_cli_no_completion
+        run: golangci-lint run --build-tags urfave_cli_no_completion

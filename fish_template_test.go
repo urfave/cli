@@ -9,9 +9,8 @@ import (
 )
 
 func TestFishCompletionTemplateError(t *testing.T) {
-	defer func(old string) { FishCompletionTemplate = old }(FishCompletionTemplate)
-	FishCompletionTemplate = "{{something"
+	swap(t, &FishCompletionTemplate, "{{something")
 
-	_, err := buildExtendedTestCommand().ToFishCompletion()
-	assert.Error(t, err)
+	_, err := (&Command{Name: "greet"}).ToFishCompletion()
+	assert.ErrorContains(t, err, `function "something" not defined`)
 }

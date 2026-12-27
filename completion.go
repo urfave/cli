@@ -1,3 +1,5 @@
+//go:build !urfave_cli_no_completion
+
 package cli
 
 import (
@@ -7,12 +9,8 @@ import (
 	"strings"
 )
 
-const (
-	completionCommandName = "completion"
-
-	// This flag is supposed to only be used by the completion script itself to generate completions on the fly.
-	completionFlag = "--generate-shell-completion"
-)
+// completionSupported is true unless built with the urfave_cli_no_completion tag.
+const completionSupported = true
 
 type renderCompletion func(cmd *Command, appName string) (string, error)
 
