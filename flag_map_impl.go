@@ -92,6 +92,10 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		mvc.SliceFlagSeparator,
 		mvc.DisableSliceFlagSeparator,
 	)
+	// Like slice elements, pairs of a non-string map are trimmed, so
+	// "a=1, b= 2" does not create a " b" key or fail to parse " 2".
+	// String values keep their spaces unless TrimSpace is set.
+	trimSpace := reflect.TypeFor[T]().Kind() != reflect.String
 	// Don't change the destination until every pair has parsed successfully.
 	parsed := map[string]T{}
 	for _, item := range flagSplitMultiValues(value, mvc.SliceFlagSeparator, mvc.DisableSliceFlagSeparator) {
@@ -99,8 +103,11 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		if !ok {
 			return fmt.Errorf("item %q is missing separator %q", item, keyValueSeparator)
 		}
-		if i.trimKeySpace {
+		if i.trimKeySpace || trimSpace {
 			key = strings.TrimSpace(key)
+		}
+		if trimSpace {
+			value = strings.TrimSpace(value)
 		}
 		if err := i.value.Set(value); err != nil {
 			return err
