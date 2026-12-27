@@ -281,6 +281,9 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	if !ok || v == nil {
 		return "", false
 	}
+	if (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) && rv.IsNil() {
+		return "", false
+	}
 
 	// A slice flag parses a serialized list without splitting it, so the value
 	// keeps its own separators (a comma inside an element, or a custom
