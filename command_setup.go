@@ -155,6 +155,12 @@ func (cmd *Command) setupStreams() {
 	cmd.ErrWriter = cmp.Or[io.Writer](cmd.ErrWriter, os.Stderr)
 }
 
+// rootWriter returns the Writer of the root command. Help and version can be
+// shown before Run, when setup has not set a nil Writer to os.Stdout yet.
+func (cmd *Command) rootWriter() io.Writer {
+	return cmp.Or[io.Writer](cmd.Root().Writer, os.Stdout)
+}
+
 // inheritStream sets stream to the parent's if it is nil or still the one that
 // the last run inherited. A stream whose type == can't compare, such as a func,
 // counts as set by the caller.

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -497,6 +499,62 @@ GLOBAL OPTIONS:
    --one string  
    --two string  
 `, out.String())
+}
+
+func TestShowHelpWithoutRunOrWriter(t *testing.T) {
+	tests := []struct {
+		name string
+		show func(cmd *Command) error
+		want string
+	}{
+		{
+			name: "root command",
+			show: ShowRootCommandHelp,
+			want: "NAME:\n   app\n",
+		},
+		{
+			name: "root command with ExtraInfo",
+			show: func(cmd *Command) error {
+				cmd.ExtraInfo = func() map[string]string { return nil }
+				return ShowRootCommandHelp(cmd)
+			},
+			want: "NAME:\n   app\n",
+		},
+		{
+			name: "command",
+			show: func(cmd *Command) error { return ShowCommandHelp(t.Context(), cmd, "push") },
+			want: "NAME:\n   push\n",
+		},
+		{
+			name: "subcommand",
+			show: ShowSubcommandHelp,
+			want: "NAME:\n   app\n",
+		},
+		{
+			name: "version",
+			show: func(cmd *Command) error {
+				ShowVersion(cmd)
+				return nil
+			},
+			want: "app version 1.0\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = stdout.Close() })
+			swap(t, &os.Stdout, stdout)
+
+			cmd := &Command{Name: "app", Version: "1.0", Commands: []*Command{{Name: "push"}}}
+			require.NoError(t, tt.show(cmd))
+			assert.Nil(t, cmd.Writer)
+
+			got, err := os.ReadFile(stdout.Name())
+			require.NoError(t, err)
+			assert.True(t, strings.HasPrefix(string(got), tt.want), "got %q", got)
+		})
+	}
 }
 
 func TestShowSubcommandHelpWithoutSubcommands(t *testing.T) {
