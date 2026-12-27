@@ -53,6 +53,10 @@ func TestCategoriesOfCommands(t *testing.T) {
 	})
 }
 
+type visibleStubFlag struct{ stubFlag }
+
+func (*visibleStubFlag) IsVisible() bool { return true }
+
 func TestCategoriesOfFlags(t *testing.T) {
 	// One "category: flags" string per category.
 	visible := func(cmd *Command) []string {
@@ -85,6 +89,16 @@ func TestCategoriesOfFlags(t *testing.T) {
 		}
 		mustRun(t, cmd)
 		assert.Equal(t, []string{": help name", "format: json", "net: host port"}, visible(cmd))
+	})
+
+	t.Run("visible flag without CategorizableFlag", func(t *testing.T) {
+		cmd := &Command{Flags: []Flag{
+			&visibleStubFlag{stubFlag{name: "custom"}},
+			&IntFlag{Name: "port", Category: "net"},
+		}}
+		out := mustRun(t, cmd, "--help")
+		assert.Contains(t, out, "stub:custom")
+		assert.Equal(t, []string{": help custom", "net: port"}, visible(cmd))
 	})
 
 	t.Run("no categories", func(t *testing.T) {
