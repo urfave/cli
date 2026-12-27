@@ -1,6 +1,9 @@
 package cli
 
-import "slices"
+import (
+	"slices"
+	"sort"
+)
 
 // CommandCategories interface allows for category manipulation
 type CommandCategories interface {
@@ -12,9 +15,20 @@ type CommandCategories interface {
 
 type commandCategories []*commandCategory
 
-func newCommandCategories() CommandCategories {
-	ret := commandCategories([]*commandCategory{})
-	return &ret
+func newCommandCategories(cmd *Command) CommandCategories {
+	tracef("setting command categories (cmd=%[1]q)", cmd.Name)
+	categories := &commandCategories{}
+	for _, subCmd := range cmd.Commands {
+		// Like VisibleCommands, a subcommand's help leaves out the help command.
+		if cmd.parent != nil && subCmd.Name == helpName {
+			continue
+		}
+		categories.AddCommand(subCmd.Category, subCmd)
+	}
+
+	tracef("sorting command categories (cmd=%[1]q)", cmd.Name)
+	sort.Sort(categories)
+	return categories
 }
 
 func (c *commandCategories) Less(i, j int) bool {

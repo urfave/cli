@@ -473,6 +473,9 @@ func TestShowRootCommandHelpWithoutRun(t *testing.T) {
 	cmd := &Command{
 		Name:   "app",
 		Writer: &out,
+		Commands: []*Command{
+			{Name: "push", Category: "remote", Usage: "send changes"},
+		},
 		MutuallyExclusiveFlags: []MutuallyExclusiveFlags{
 			{Flags: [][]Flag{{&StringFlag{Name: "one"}}, {&StringFlag{Name: "two"}}}},
 		},
@@ -483,7 +486,12 @@ func TestShowRootCommandHelpWithoutRun(t *testing.T) {
    app
 
 USAGE:
-   app [global options]
+   app [global options] [command [command options]]
+
+COMMANDS:
+
+   remote:
+     push  send changes
 
 GLOBAL OPTIONS:
    --one string  

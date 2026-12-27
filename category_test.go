@@ -33,6 +33,21 @@ func TestCategoriesOfCommands(t *testing.T) {
 		}
 	}
 
+	t.Run("before Run", func(t *testing.T) {
+		var cmd Command
+		assert.Empty(t, cmd.VisibleCategories())
+
+		cmd.Commands = newCommands()
+		assert.Equal(t, []string{": status", "Branch: merge", "remote: push", "Setup: clone init"}, visible(&cmd))
+	})
+
+	t.Run("added after Run", func(t *testing.T) {
+		cmd := &Command{HideHelp: true, Commands: []*Command{{Name: "push"}}, Action: noop}
+		mustRun(t, cmd)
+		cmd.Commands = append(cmd.Commands, &Command{Name: "pull"})
+		assert.Equal(t, []string{": push pull"}, visible(cmd))
+	})
+
 	// Help can show a subcommand that does not run.
 	for name, args := range map[string][]string{"subcommand does not run": nil, "subcommand runs": {"sub"}} {
 		t.Run(name, func(t *testing.T) {
