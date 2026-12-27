@@ -1,5 +1,7 @@
 package cli
 
+import "slices"
+
 type (
 	UintSlice       = SliceBase[uint, IntegerConfig, uintValue[uint]]
 	Uint8Slice      = SliceBase[uint8, IntegerConfig, uintValue[uint8]]
@@ -55,7 +57,7 @@ func getUintSlice[T uint | uint8 | uint16 | uint32 | uint64](cmd *Command, name 
 	if v, ok := cmd.Value(name).([]T); ok {
 		tracef("uint slice available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
 
-		return v
+		return slices.Clone(v)
 	}
 
 	tracef("uint slice NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)

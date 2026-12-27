@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -261,11 +263,11 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	return s[count:], nil
 }
 
-// Get returns the parsed values of this argument, or an empty slice
-// if Parse has not been called.
+// Get returns a copy of the parsed values of this argument, or an empty
+// slice if Parse has not been called.
 func (a *ArgumentsBase[T, C, VC]) Get() any {
 	if a.values != nil {
-		return a.values
+		return slices.Clone(a.values)
 	}
 	return []T{}
 }
@@ -373,7 +375,7 @@ func (c *Command) StringArgs(name string) []string {
 
 // StringMapArgs returns the string map value of the positional argument with the given name.
 func (c *Command) StringMapArgs(name string) map[string]string {
-	return arg[map[string]string](name, c)
+	return maps.Clone(arg[map[string]string](name, c))
 }
 
 // FloatArg returns the float64 value of the positional argument with the given name.

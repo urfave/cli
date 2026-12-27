@@ -342,8 +342,8 @@ type ArgumentsBase[T any, C any, VC ValueCreator[T, C]] struct {
     ArgumentsBase is a base type for slice arguments
 
 func (a *ArgumentsBase[T, C, VC]) Get() any
-    Get returns the parsed values of this argument, or an empty slice if Parse
-    has not been called.
+    Get returns a copy of the parsed values of this argument, or an empty slice
+    if Parse has not been called.
 
 func (a *ArgumentsBase[T, C, VC]) HasName(s string) bool
     HasName returns true if s matches this argument's Name.
