@@ -444,6 +444,36 @@ func TestCompletionArguments(t *testing.T) {
 	})
 }
 
+// A completion script leaves stdin connected to the terminal, so reading
+// arguments from it would block until the user types something.
+func TestCompletionReadArgsFromStdin(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "command", want: "sub\n"},
+		{name: "flag", args: []string{"--na"}, want: "--name\n"},
+		{name: "subcommand flag", args: []string{"sub", "--q"}, want: "--quiet\n"},
+		{name: "after a double dash", args: []string{"--", "a"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdin := strings.NewReader("typed later\n")
+			cmd := &Command{
+				ReadArgsFromStdin: true,
+				Reader:            stdin,
+				HideHelp:          true,
+				Flags:             []Flag{&StringFlag{Name: "name"}},
+				Action:            failAction,
+				Commands:          []*Command{{Name: "sub", Flags: []Flag{&BoolFlag{Name: "quiet"}}, Action: failAction}},
+			}
+			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.args...))
+			assert.Equal(t, int(stdin.Size()), stdin.Len(), "stdin was read")
+		})
+	}
+}
+
 func TestCompletionNilCommand(t *testing.T) {
 	for _, word := range []string{"sub", "--verb"} {
 		swap(t, &os.Args, []string{"app", word, completionFlag})
