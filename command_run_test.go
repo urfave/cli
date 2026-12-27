@@ -203,6 +203,36 @@ func TestRunArgValidatorOfSubcommand(t *testing.T) {
 	assert.Equal(t, errSub, err)
 }
 
+// The arguments of the built-in help command name a command, so a validator
+// for the arguments of the app does not apply to them.
+func TestRunArgValidatorSkipsHelpCommand(t *testing.T) {
+	errValidator := errors.New("app validator")
+	newCommand := func() *Command {
+		return &Command{
+			ArgValidator: func(context.Context, *Command) error { return errValidator },
+			Action:       noop,
+			Commands:     []*Command{{Name: "sub", Action: noop}},
+		}
+	}
+
+	for _, args := range [][]string{{"help"}, {"h"}, {"help", "sub"}, {"sub", "help"}} {
+		out, err := run(t, newCommand(), args...)
+		require.NoError(t, err, "%q", args)
+		assert.Contains(t, out, "USAGE:", "%q", args)
+	}
+
+	for _, args := range [][]string{nil, {"file"}, {"sub"}} {
+		_, err := run(t, newCommand(), args...)
+		assert.Equal(t, errValidator, err, "%q", args)
+	}
+
+	// a user's own help command is validated like any other
+	cmd := newCommand()
+	cmd.Commands = append(cmd.Commands, &Command{Name: "help", Action: noop})
+	_, err := run(t, cmd, "help")
+	assert.Equal(t, errValidator, err)
+}
+
 func TestRunBeforeContext(t *testing.T) {
 	type key struct{}
 	before := func(ctx context.Context, cmd *Command) (context.Context, error) {

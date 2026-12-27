@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"maps"
@@ -226,4 +227,15 @@ func TestCompletionCommandReadArgsFromStdin(t *testing.T) {
 	}, "completion", "bash")
 	assert.Contains(t, out, "complete -o bashdefault")
 	assert.Equal(t, int(stdin.Size()), stdin.Len(), "stdin was read")
+}
+
+// A validator for the arguments of the app must not reject the name of the
+// shell, or "source <(app completion bash)" loads nothing.
+func TestCompletionCommandSkipsArgValidator(t *testing.T) {
+	out := mustRun(t, &Command{
+		EnableShellCompletion: true,
+		ArgValidator:          func(context.Context, *Command) error { return errors.New("expected one file") },
+		Action:                failAction,
+	}, "completion", "bash")
+	assert.Contains(t, out, "complete -o bashdefault")
 }

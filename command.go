@@ -69,7 +69,8 @@ type Command struct {
 	After AfterFunc `json:"-"`
 	// An action to validate arguments before the command is run. If non-nil, it
 	// is called before Before and Action. If the current command does not set
-	// ArgValidator, the nearest ancestor that does is used instead.
+	// ArgValidator, the nearest ancestor that does is used instead. The built-in
+	// help and completion commands skip it.
 	// Returning a non-nil error short-circuits the command.
 	ArgValidator ArgValidatorFunc `json:"-"`
 	// The function to call when this command is invoked
