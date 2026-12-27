@@ -769,13 +769,27 @@ func (cmd *Command) LocalFlagNames() []string {
 	return uniqNames
 }
 
-// FlagNames returns a slice of flag names used by the this command
-// and all of its parent commands.
+// FlagNames returns the names of the flags that are set on this command
+// and all of its parent commands. If flags of different commands share a
+// name, the name is listed once, and only if the flag that this command reads
+// by it is set.
 func (cmd *Command) FlagNames() []string {
-	names := cmd.LocalFlagNames()
+	names := []string{}
 
-	if cmd.parent != nil {
-		names = append(cmd.parent.FlagNames(), names...)
+	lineage := cmd.Lineage()
+	for _, pCmd := range slices.Backward(lineage) {
+		for _, f := range pCmd.allFlags() {
+			if !f.IsSet() {
+				continue
+			}
+			for _, name := range f.Names() {
+				// Another command in the lineage can have a flag with this
+				// name, and cmd may read that flag by this name instead.
+				if !slices.Contains(names, name) && cmd.lookupFlag(name) == f {
+					names = append(names, name)
+				}
+			}
+		}
 	}
 
 	return names
