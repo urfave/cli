@@ -122,7 +122,63 @@ func TestSetupReaderAndWriters(t *testing.T) {
 		assert.Equal(t, "sub out", subOut.String())
 		assert.Equal(t, "sub err", subErrOut.String())
 	})
+
+	t.Run("new ones of the root command in each run", func(t *testing.T) {
+		cmd := &Command{Commands: []*Command{{
+			Name:     "sub",
+			Commands: []*Command{{Name: "leaf", Action: echo}},
+		}}}
+		for _, in := range []string{"first", "second"} {
+			var errOut bytes.Buffer
+			cmd.Reader = strings.NewReader(in)
+			cmd.ErrWriter = &errOut
+			assert.Equal(t, in+" out", mustRun(t, cmd, "sub", "leaf"))
+			assert.Equal(t, in+" err", errOut.String())
+		}
+	})
+
+	t.Run("new ones of the subcommand between runs", func(t *testing.T) {
+		sub := &Command{Name: "sub", Action: echo}
+		cmd := &Command{Reader: strings.NewReader("root"), Commands: []*Command{sub}}
+		assert.Equal(t, "root out", mustRun(t, cmd, "sub"))
+
+		var subOut, subErrOut bytes.Buffer
+		sub.Reader, sub.Writer, sub.ErrWriter = strings.NewReader("sub"), &subOut, &subErrOut
+		assert.Empty(t, mustRun(t, cmd, "sub"))
+		assert.Equal(t, "sub out", subOut.String())
+		assert.Equal(t, "sub err", subErrOut.String())
+	})
+
+	t.Run("standard streams for a command that an action runs again", func(t *testing.T) {
+		inner := &Command{Action: noop}
+		mustRun(t, &Command{Action: func(ctx context.Context, _ *Command) error {
+			for range 2 {
+				require.NoError(t, inner.Run(ctx, []string{"inner"}))
+				assert.Same(t, os.Stdin, inner.Reader)
+				assert.Same(t, os.Stdout, inner.Writer)
+				assert.Same(t, os.Stderr, inner.ErrWriter)
+			}
+			return nil
+		}})
+	})
+
+	t.Run("not comparable", func(t *testing.T) {
+		var errOut bytes.Buffer
+		cmd := &Command{
+			Reader:    strings.NewReader("root"),
+			ErrWriter: writerFunc(errOut.Write),
+			Commands:  []*Command{{Name: "sub", Action: echo}},
+		}
+		mustRun(t, cmd, "sub")
+		mustRun(t, cmd, "sub") // must not panic
+		assert.Equal(t, "root err err", errOut.String())
+	})
 }
+
+// writerFunc is an io.Writer of a type that == can't compare.
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // commandAndFlagNames returns the names and aliases of the subcommands and flags
 // of cmd.

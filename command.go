@@ -181,6 +181,10 @@ type Command struct {
 	isInError bool
 	// track state of defaults
 	didSetupDefaults bool
+	// the streams inherited from the parent, to tell them from the caller's
+	inheritedReader    io.Reader
+	inheritedWriter    io.Writer
+	inheritedErrWriter io.Writer
 	// whether in shell completion mode
 	shellCompletion bool
 	// whether the shell completion request came after a "--" separator,

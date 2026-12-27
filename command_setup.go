@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"cmp"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
 )
 
 func (cmd *Command) setupDefaults(osArgs []string) {
+	cmd.setupStreams()
+
 	if cmd.didSetupDefaults {
 		tracef("already did setup (cmd=%[1]q)", cmd.Name)
 		return
@@ -51,36 +56,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	if cmd.Action == nil {
 		tracef("setting default Action as help command action (cmd=%[1]q)", cmd.Name)
 		cmd.Action = helpCommandAction
-	}
-
-	if cmd.Reader == nil {
-		if cmd.parent != nil && cmd.parent.Reader != nil {
-			tracef("inheriting Reader from parent (cmd=%[1]q)", cmd.Name)
-			cmd.Reader = cmd.parent.Reader
-		} else {
-			tracef("setting default Reader as os.Stdin (cmd=%[1]q)", cmd.Name)
-			cmd.Reader = os.Stdin
-		}
-	}
-
-	if cmd.Writer == nil {
-		if cmd.parent != nil && cmd.parent.Writer != nil {
-			tracef("inheriting Writer from parent (cmd=%[1]q)", cmd.Name)
-			cmd.Writer = cmd.parent.Writer
-		} else {
-			tracef("setting default Writer as os.Stdout (cmd=%[1]q)", cmd.Name)
-			cmd.Writer = os.Stdout
-		}
-	}
-
-	if cmd.ErrWriter == nil {
-		if cmd.parent != nil && cmd.parent.ErrWriter != nil {
-			tracef("inheriting ErrWriter from parent (cmd=%[1]q)", cmd.Name)
-			cmd.ErrWriter = cmd.parent.ErrWriter
-		} else {
-			tracef("setting default ErrWriter as os.Stderr (cmd=%[1]q)", cmd.Name)
-			cmd.ErrWriter = os.Stderr
-		}
 	}
 
 	if cmd.AllowExtFlags {
@@ -179,6 +154,33 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	}
 
 	cmd.setFlags = map[Flag]struct{}{}
+}
+
+// setupStreams sets each stream that the caller has not set to the one of the
+// parent command, or to the standard one. It inherits again in every run,
+// because the caller can give the root command new streams between runs.
+func (cmd *Command) setupStreams() {
+	tracef("setting up streams (cmd=%[1]q)", cmd.Name)
+
+	if cmd.parent != nil {
+		inheritStream(&cmd.Reader, &cmd.inheritedReader, cmd.parent.Reader)
+		inheritStream(&cmd.Writer, &cmd.inheritedWriter, cmd.parent.Writer)
+		inheritStream(&cmd.ErrWriter, &cmd.inheritedErrWriter, cmd.parent.ErrWriter)
+	}
+
+	cmd.Reader = cmp.Or[io.Reader](cmd.Reader, os.Stdin)
+	cmd.Writer = cmp.Or[io.Writer](cmd.Writer, os.Stdout)
+	cmd.ErrWriter = cmp.Or[io.Writer](cmd.ErrWriter, os.Stderr)
+}
+
+// inheritStream sets stream to the parent's if it is nil or still the one that
+// the last run inherited. A stream whose type == can't compare, such as a func,
+// counts as set by the caller.
+func inheritStream[T comparable](stream, inherited *T, parent T) {
+	var unset T
+	if *stream == unset || reflect.ValueOf(*stream).Comparable() && *stream == *inherited {
+		*stream, *inherited = parent, parent
+	}
 }
 
 func (cmd *Command) setupCommandGraph() {
