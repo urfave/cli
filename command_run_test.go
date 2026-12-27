@@ -1652,7 +1652,6 @@ func TestRunConcurrently(t *testing.T) {
 	assert.Equal(t, make([]error, 10), errs)
 }
 
-
 func TestRunAfterSkippedWhenBeforeNotReached(t *testing.T) {
 	newCmd := func(before, after *int) *Command {
 		return &Command{
