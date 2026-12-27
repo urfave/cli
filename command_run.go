@@ -419,8 +419,9 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 	printDeprecationWarnings(cmdChain)
 
-	// Run ArgValidator from the nearest ancestor that sets one.
-	if validator := findArgValidator(cmd); validator != nil {
+	// Run ArgValidator from the nearest ancestor that sets one. The help and
+	// completion commands skip this, as they skip required arguments.
+	if validator := findArgValidator(cmd); validator != nil && !cmd.builtInHelp && !cmd.isCompletionCommand {
 		if err := validator(ctx, cmd); err != nil {
 			deferErr = cmd.handleExitCoder(ctx, err)
 			return ctx, deferErr
