@@ -67,6 +67,17 @@ func (bif *BoolWithInverseFlag) isFromSource() bool {
 	return bif.fromSource
 }
 
+func (bif *BoolWithInverseFlag) resetSource() (bool, error) {
+	if (bif.hasBeenSet && !bif.fromSource) || !bif.Sources.canDependOnFlag() {
+		return false, nil
+	}
+	if !bif.fromSource {
+		return true, nil
+	}
+	bif.Config.uncount(bif.count)
+	return true, bif.PreParse()
+}
+
 func (bif *BoolWithInverseFlag) Get() any {
 	if bif.value != nil {
 		return bif.value.Get()

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -220,6 +221,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		// Before and ShellComplete can read the flags, so apply their Sources
 		// first, as a normal run does below. A value that does not parse is
 		// ignored, like one on the command line, so completion still works.
+		_ = cmd.rereadParentSources()
 		for _, flag := range cmd.allFlags() {
 			cmd.setMultiValueParsingConfig(flag)
 			_ = flag.PostParse()
@@ -302,6 +304,10 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	if cmd.parent == nil && !cmd.HideVersion && checkVersion(cmd) {
 		ShowVersion(cmd)
 		return ctx, nil
+	}
+
+	if err := cmd.rereadParentSources(); err != nil {
+		return ctx, err
 	}
 
 	for _, flag := range cmd.allFlags() {
@@ -484,6 +490,49 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		tracef("returning deferErr (cmd=%[1]q) %[2]q", cmd.Name, deferErr)
 	}
 	return ctx, deferErr
+}
+
+// rereadParentSources reads the Sources of the flags of cmd's ancestors again if
+// the arguments of cmd set a persistent flag. The ancestors read them before cmd
+// parsed its arguments, but a source can depend on that flag, as one that reads
+// the config file named by --config does. It returns the first error, after
+// reading all of them.
+func (cmd *Command) rereadParentSources() error {
+	setsParentFlag := false
+	for f := range cmd.setFlags {
+		if cmd.hasPersistentFlagOnAncestor(f) {
+			setsParentFlag = true
+			break
+		}
+	}
+	if !setsParentFlag {
+		return nil
+	}
+
+	var firstErr error
+	chain := commandChain(cmd)
+	for _, pCmd := range chain[:len(chain)-1] {
+		for _, f := range pCmd.allFlags() {
+			sf, ok := f.(sourceFlag)
+			if !ok || pCmd.hasPersistentFlagOnAncestor(f) {
+				continue
+			}
+			pCmd.setMultiValueParsingConfig(f)
+			reset, err := sf.resetSource()
+			if !reset {
+				continue
+			}
+			delete(pCmd.setFlags, f)
+			if err == nil {
+				err = f.PostParse()
+			}
+			if f.IsSet() {
+				pCmd.setFlags[f] = struct{}{}
+			}
+			firstErr = cmp.Or(firstErr, err)
+		}
+	}
+	return firstErr
 }
 
 func (cmd *Command) handleRequiredError(ctx context.Context, err error) (context.Context, error) {

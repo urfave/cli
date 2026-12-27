@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -206,6 +208,194 @@ func TestPersistentFlagReplacesSource(t *testing.T) {
 
 		assert.Equal(t, []string{"c", "d"}, tags)
 	})
+}
+
+// configSource finds its value in the config that a flag names, like the sources
+// of cli-altsrc that take a pointer to the name of the file.
+type configSource struct {
+	name    *string
+	configs map[string]string
+}
+
+func (s configSource) Lookup() (string, bool) {
+	v, ok := s.configs[*s.name]
+	return v, ok
+}
+
+func (s configSource) String() string   { return "config " + *s.name }
+func (s configSource) GoString() string { return s.String() }
+
+// A flag given to a subcommand can name the config that the flags of its
+// ancestors read, although they are read before the subcommand parses it.
+func TestPersistentFlagChangesSource(t *testing.T) {
+	type result struct {
+		value any
+		isSet bool
+	}
+	tests := []struct {
+		name string
+		// the value in the config "dev", which is the default, and in "prod"
+		configs map[string]string
+		flag    func(ValueSourceChain) Flag
+		args    []string
+		want    result
+		// the values that the action of the flag got
+		wantActions []any
+		wantErr     string
+	}{
+		{name: "before the subcommand", configs: map[string]string{"dev": "1", "prod": "2"}, args: []string{"--config", "prod", "sub", "leaf"}, want: result{2, true}, wantActions: []any{2}},
+		{name: "after the subcommand", configs: map[string]string{"dev": "1", "prod": "2"}, args: []string{"sub", "--config", "prod", "leaf"}, want: result{2, true}, wantActions: []any{2}},
+		{name: "after a nested subcommand", configs: map[string]string{"dev": "1", "prod": "2"}, args: []string{"sub", "leaf", "--config", "prod"}, want: result{2, true}, wantActions: []any{2}},
+		{name: "not given", configs: map[string]string{"dev": "1", "prod": "2"}, args: []string{"sub", "leaf"}, want: result{1, true}, wantActions: []any{1}},
+		{name: "only in the new config", configs: map[string]string{"prod": "2"}, args: []string{"sub", "leaf", "--config", "prod"}, want: result{2, true}, wantActions: []any{2}},
+		{name: "only in the old config", configs: map[string]string{"dev": "1"}, args: []string{"sub", "leaf", "--config", "prod"}, want: result{9, false}},
+		{name: "set on the root", configs: map[string]string{"dev": "1", "prod": "2"}, args: []string{"--value", "3", "sub", "leaf", "--config", "prod"}, want: result{3, true}, wantActions: []any{3}},
+		{name: "set after the config", configs: map[string]string{"dev": "1", "prod": "2"}, args: []string{"sub", "--config", "prod", "leaf", "--value", "3"}, want: result{3, true}, wantActions: []any{3}},
+		{name: "bad value", configs: map[string]string{"prod": "x"}, args: []string{"sub", "leaf", "--config", "prod"}, wantErr: `could not parse "x" as int value from config prod for flag value`},
+		{
+			name:    "slice",
+			configs: map[string]string{"dev": "a;b", "prod": "c;d"},
+			flag:    func(src ValueSourceChain) Flag { return &StringSliceFlag{Name: "value", Sources: src} },
+			args:    []string{"sub", "leaf", "--config", "prod"},
+			want:    result{[]string{"c", "d"}, true},
+		},
+		{
+			name:    "local flag",
+			configs: map[string]string{"dev": "a", "prod": "b"},
+			flag:    func(src ValueSourceChain) Flag { return &StringFlag{Name: "value", Sources: src, Local: true} },
+			args:    []string{"sub", "leaf", "--config", "prod"},
+			want:    result{"b", true},
+		},
+		{
+			name:    "bool with inverse",
+			configs: map[string]string{"dev": "true", "prod": "false"},
+			flag:    func(src ValueSourceChain) Flag { return &BoolWithInverseFlag{Name: "value", Sources: src} },
+			args:    []string{"sub", "leaf", "--config", "prod"},
+			want:    result{false, true},
+		},
+		{
+			name:    "bool with inverse only in the new config",
+			configs: map[string]string{"prod": "true"},
+			flag:    func(src ValueSourceChain) Flag { return &BoolWithInverseFlag{Name: "value", Sources: src} },
+			args:    []string{"sub", "leaf", "--config", "prod"},
+			want:    result{true, true},
+		},
+		{
+			name:    "bool with inverse set on the root",
+			configs: map[string]string{"dev": "true", "prod": "true"},
+			flag:    func(src ValueSourceChain) Flag { return &BoolWithInverseFlag{Name: "value", Sources: src} },
+			args:    []string{"--no-value", "sub", "leaf", "--config", "prod"},
+			want:    result{false, true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var config string
+			var actions []any
+			if tt.flag == nil {
+				tt.flag = func(src ValueSourceChain) Flag {
+					return &IntFlag{Name: "value", Value: 9, Sources: src, Action: func(_ context.Context, _ *Command, v int) error {
+						actions = append(actions, v)
+						return nil
+					}}
+				}
+			}
+
+			var got result
+			_, err := run(t, &Command{
+				SliceFlagSeparator: ";",
+				Flags: []Flag{
+					&StringFlag{Name: "config", Value: "dev", Destination: &config},
+					tt.flag(NewValueSourceChain(configSource{&config, tt.configs})),
+				},
+				Commands: []*Command{{
+					Name: "sub",
+					Commands: []*Command{{
+						Name: "leaf",
+						Action: func(_ context.Context, cmd *Command) error {
+							got = result{cmd.Value("value"), cmd.IsSet("value")}
+							return nil
+						},
+					}},
+				}},
+			}, tt.args...)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantActions, actions)
+		})
+	}
+}
+
+// BoolConfig.Count doesn't keep the values of the config that was replaced.
+func TestPersistentFlagChangesSourceCount(t *testing.T) {
+	var config string
+	var count, inverseCount int
+	src := NewValueSourceChain(configSource{&config, map[string]string{"dev": "true", "prod": "true"}})
+
+	mustRun(t, &Command{
+		Flags: []Flag{
+			&StringFlag{Name: "config", Value: "dev", Destination: &config},
+			&BoolFlag{Name: "verbose", Sources: src, Config: BoolConfig{Count: &count}},
+			&BoolWithInverseFlag{Name: "color", Sources: src, Config: BoolConfig{Count: &inverseCount}},
+		},
+		Commands: []*Command{{Name: "sub", Action: noop}},
+	}, "sub", "--config", "prod")
+
+	assert.Equal(t, 1, count)
+	assert.Equal(t, 1, inverseCount)
+}
+
+// An environment variable or File doesn't depend on a flag, and a file such as
+// /dev/stdin can be read only once.
+func TestPersistentFlagKeepsFixedSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("secret"), 0o600))
+
+	var got string
+	mustRun(t, &Command{
+		Flags: []Flag{
+			&StringFlag{Name: "config"},
+			&StringFlag{Name: "token", Sources: NewValueSourceChain(EnvVar("APP_UNSET_TOKEN"), File(path))},
+		},
+		Commands: []*Command{{
+			Name: "sub",
+			Flags: []Flag{&StringFlag{Name: "remove", Validator: func(string) error {
+				return os.Remove(path)
+			}}},
+			Action: func(_ context.Context, cmd *Command) error {
+				got = cmd.String("token")
+				return nil
+			},
+		}},
+	}, "sub", "--remove", "x", "--config", "prod")
+
+	assert.Equal(t, "secret", got)
+}
+
+func TestPersistentFlagChangesSourceInCompletion(t *testing.T) {
+	if !completionSupported {
+		t.Skip("built with urfave_cli_no_completion")
+	}
+	var config, got string
+	mustRun(t, &Command{
+		EnableShellCompletion: true,
+		Flags: []Flag{
+			&StringFlag{Name: "config", Value: "dev", Destination: &config},
+			&StringFlag{Name: "host", Sources: NewValueSourceChain(configSource{&config, map[string]string{"dev": "a", "prod": "b"}})},
+		},
+		Commands: []*Command{{
+			Name:          "sub",
+			ShellComplete: func(_ context.Context, cmd *Command) { got = cmd.String("host") },
+		}},
+	}, "sub", "--config", "prod", completionFlag)
+
+	assert.Equal(t, "b", got)
 }
 
 func TestPersistentFlagAction(t *testing.T) {

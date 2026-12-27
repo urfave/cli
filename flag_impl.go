@@ -394,6 +394,23 @@ func (f *FlagBase[T, C, V]) isFromSource() bool {
 	return f.fromSource
 }
 
+func (f *FlagBase[T, C, V]) resetSource() (bool, error) {
+	if (f.hasBeenSet && !f.fromSource) || !f.Sources.canDependOnFlag() {
+		return false, nil
+	}
+	if !f.fromSource {
+		return true, nil
+	}
+	// see Set for both
+	if u, ok := any(&f.Config).(interface{ uncount(int) }); ok {
+		u.uncount(f.count)
+	}
+	saved := f.hasSavedDefault
+	err := f.PreParse()
+	f.hasSavedDefault = saved
+	return true, err
+}
+
 // Names returns the names of the flag
 func (f *FlagBase[T, C, V]) Names() []string {
 	return FlagNames(f.Name, f.Aliases)
