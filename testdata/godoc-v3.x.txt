@@ -1487,7 +1487,7 @@ type MutuallyExclusiveFlags struct {
 	// The returned string must be unique per flag within the group (the
 	// default [stringifyFlag] guarantees this by embedding the flag's
 	// name). Help rendering keys flags by their String() output
-	// (flagCategories.AddFlag), so a Stringer that returns identical text
+	// ([FlagCategories.AddFlag]), so a Stringer that returns identical text
 	// for two or more flags in the same category will cause the later
 	// flag to silently overwrite the earlier one in help output.
 	Stringer FlagStringFunc `json:"-"`

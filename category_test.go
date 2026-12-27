@@ -122,8 +122,18 @@ func TestCategoriesOfFlags(t *testing.T) {
 		assert.Empty(t, visible(cmd))
 	})
 
-	t.Run("command that has not run", func(t *testing.T) {
+	t.Run("before Run", func(t *testing.T) {
 		cmd := &Command{Flags: []Flag{&StringFlag{Name: "host", Category: "net"}}}
 		assert.Equal(t, []string{"net: host"}, visible(cmd))
+
+		cmd.Flags = append(cmd.Flags, &IntFlag{Name: "port", Category: "net"})
+		assert.Equal(t, []string{"net: host port"}, visible(cmd))
+	})
+
+	t.Run("added after Run", func(t *testing.T) {
+		cmd := &Command{HideHelp: true, Flags: []Flag{&StringFlag{Name: "host", Category: "net"}}, Action: noop}
+		mustRun(t, cmd)
+		cmd.Flags = append(cmd.Flags, &IntFlag{Name: "port", Category: "net"}, &StringFlag{Name: "name"})
+		assert.Equal(t, []string{": name", "net: host port"}, visible(cmd))
 	})
 }

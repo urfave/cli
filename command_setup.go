@@ -130,9 +130,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		grp.propagateStringer()
 	}
 
-	tracef("setting flag categories (cmd=%[1]q)", cmd.Name)
-	cmd.flagCategories = newFlagCategoriesFromFlags(cmd.allFlags())
-
 	if cmd.Metadata == nil {
 		tracef("setting default Metadata (cmd=%[1]q)", cmd.Name)
 		cmd.Metadata = map[string]any{}
@@ -195,9 +192,6 @@ func (cmd *Command) setupSubcommand() {
 		grp.propagateCategory()
 		grp.propagateStringer()
 	}
-
-	tracef("setting flag categories (cmd=%[1]q)", cmd.Name)
-	cmd.flagCategories = newFlagCategoriesFromFlags(cmd.allFlags())
 }
 
 func flagNamesInUse(flags []Flag, names []string) bool {

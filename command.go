@@ -164,8 +164,6 @@ type Command struct {
 	// A nil value means normal v3 flag parsing behavior (flags can appear anywhere).
 	StopOnNthArg *int `json:"stopOnNthArg"`
 
-	// flagCategories contains the categorized flags and is populated on app startup
-	flagCategories FlagCategories
 	// flags that have been applied in current parse
 	appliedFlags []Flag
 	// flags that have been set
@@ -380,10 +378,7 @@ func (cmd *Command) VisibleCommands() []*Command {
 
 // VisibleFlagCategories returns a slice containing all the visible flag categories with the flags they contain
 func (cmd *Command) VisibleFlagCategories() []VisibleFlagCategory {
-	if cmd.flagCategories == nil {
-		cmd.flagCategories = newFlagCategoriesFromFlags(cmd.allFlags())
-	}
-	return cmd.flagCategories.VisibleCategories()
+	return newFlagCategoriesFromFlags(cmd.allFlags()).VisibleCategories()
 }
 
 // VisibleFlags returns a slice of the Flags with Hidden=false
