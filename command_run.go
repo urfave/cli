@@ -119,7 +119,7 @@ func (cmd *Command) runsCompletionCommand(osArgs []string) bool {
 }
 
 func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context, deferErr error) {
-	cmd.beforeRan = false
+	cmd.afterArmed = false
 	tracef("running with arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
 	cmd.setupDefaults(osArgs)
 
@@ -322,12 +322,12 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			if ctx.Value(helpShownKey{}) != nil {
 				return
 			}
-			// After pairs with Before: if this command has a Before hook
-			// that was never reached (a subcommand failed to parse, or a
-			// mutually exclusive group was violated), its setup never ran
-			// and cleanup must not run either. A command with only After
-			// still always runs it.
-			if cmd.Before != nil && !cmd.beforeRan {
+			// After pairs with Before: if execution never reached the
+			// innermost command (a subcommand failed to parse, or a
+			// mutually exclusive group was violated), this command's
+			// setup never ran and cleanup must not run either. A
+			// command with only After still always runs it.
+			if cmd.Before != nil && !cmd.afterArmed {
 				return
 			}
 			if err := cmd.After(ctx, cmd); err != nil {
@@ -423,6 +423,13 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	//
 	// First, resolve the chain of nested commands up to the parent.
 	cmdChain := commandChain(cmd)
+
+	// Execution has reached the innermost command, so arm the After
+	// hooks for the whole chain: from here on they run even if the
+	// validator or a Before hook fails.
+	for _, c := range cmdChain {
+		c.afterArmed = true
+	}
 
 	printDeprecationWarnings(cmdChain)
 
@@ -580,9 +587,6 @@ func runBefore(ctx context.Context, cmdChain []*Command) (context.Context, error
 		if cmd.Before == nil {
 			continue
 		}
-		// Mark before calling: a Before that fails may have partially
-		// set up, so its After should still run.
-		cmd.beforeRan = true
 		if bctx, err := cmd.Before(ctx, cmd); err != nil {
 			return ctx, cmd.handleExitCoder(ctx, err)
 		} else if bctx != nil {
