@@ -142,24 +142,30 @@ func TestCompletionAfterFlag(t *testing.T) {
 		{name: "flag without its value", word: "--format"},
 		// Bash sends the equals sign while the value is still being typed.
 		{name: "equals sign without a value", word: "--format="},
+		{name: "int flag without a value after equals sign", word: "--port="},
 		{name: "short alias of a flag without its value", word: "-f"},
 		{name: "flag that starts a longer one", word: "--debug", want: "--debug-level\nsub\n"},
 		{name: "start of a flag", word: "--verb", want: "--verbose\n"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cmd := &Command{
+		newCmd := func() *Command {
+			return &Command{
+				Name:     "parent",
 				HideHelp: true,
 				Flags: []Flag{
 					&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
 					&BoolWithInverseFlag{Name: "color"},
 					&StringFlag{Name: "format", Aliases: []string{"f"}},
+					&IntFlag{Name: "port"},
 					&BoolFlag{Name: "debug"},
 					&StringFlag{Name: "debug-level"},
 				},
 				Commands: []*Command{{Name: "sub"}},
 			}
-			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.word))
+		}
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tabComplete(t, newCmd(), tt.word))
+			assert.Equal(t, tt.want, tabComplete(t, &Command{HideHelp: true, Commands: []*Command{newCmd()}}, "parent", tt.word))
 		})
 	}
 }
@@ -206,6 +212,9 @@ func TestCompletionAfterShortFlagGroup(t *testing.T) {
 	} {
 		t.Run(word, func(t *testing.T) {
 			assert.Equal(t, want, tabComplete(t, newCommand(), word))
+			sub := newCommand()
+			sub.Name = "parent"
+			assert.Equal(t, want, tabComplete(t, &Command{HideHelp: true, Commands: []*Command{sub}}, "parent", word))
 		})
 	}
 
@@ -314,6 +323,66 @@ func TestCompletionInheritedFlags(t *testing.T) {
 			Commands: []*Command{{Name: "exec", SkipFlagParsing: true}},
 		}
 		assert.Empty(t, tabComplete(t, cmd, "exec", "--r"))
+	})
+
+	t.Run("after a persistent flag on a subcommand", func(t *testing.T) {
+		for _, tc := range []struct {
+			word, want string
+		}{
+			{"--debug", "--debug-level\nchild\n"},
+			{"--secret", "child\n"},
+			{"-c", ""},
+		} {
+			cmd := &Command{
+				HideHelp: true,
+				Flags: []Flag{
+					&BoolFlag{Name: "debug"},
+					&BoolFlag{Name: "secret", Hidden: true},
+					&StringFlag{Name: "c", Hidden: true},
+				},
+				Commands: []*Command{{
+					Name:     "sub",
+					HideHelp: true,
+					Flags:    []Flag{&StringFlag{Name: "debug-level"}, &StringFlag{Name: "config"}},
+					Commands: []*Command{{Name: "child"}},
+				}},
+			}
+			assert.Equal(t, tc.want, tabComplete(t, cmd, "sub", tc.word), tc.word)
+		}
+	})
+
+	t.Run("after a persistent flag with a name taken by a nearer one", func(t *testing.T) {
+		for _, tc := range []struct {
+			word, want string
+		}{
+			{"--verbose", "child\n"},
+			{"--output=json", "child\n"},
+			{"-c", ""},
+		} {
+			cmd := &Command{
+				HideHelp: true,
+				Flags: []Flag{
+					&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+					&StringFlag{Name: "output", Aliases: []string{"o"}},
+					&StringFlag{Name: "config", Aliases: []string{"c"}},
+				},
+				Commands: []*Command{{
+					Name:     "sub",
+					HideHelp: true,
+					Flags: []Flag{
+						&StringFlag{Name: "value", Aliases: []string{"v"}},
+						&StringFlag{Name: "owner", Aliases: []string{"o"}},
+						&StringFlag{Name: "config"},
+					},
+					Commands: []*Command{{
+						Name:     "nested",
+						HideHelp: true,
+						Commands: []*Command{{Name: "child"}},
+					}},
+				}},
+			}
+			assert.Equal(t, tc.want, tabComplete(t, cmd, "sub", "nested", tc.word), tc.word)
+		}
 	})
 }
 
@@ -425,6 +494,39 @@ func TestCompletionArguments(t *testing.T) {
 		}
 		assert.Equal(t, "sub\n", tabComplete(t, cmd))
 		assert.Equal(t, "--quiet\n", tabComplete(t, cmd, "sub", "--q"))
+	})
+
+	t.Run("come from a subcommand if the context is not from Run", func(t *testing.T) {
+		cmd := &Command{
+			HideHelp: true,
+			Commands: []*Command{{
+				Name: "sub",
+				ShellComplete: func(_ context.Context, cmd *Command) {
+					DefaultCompleteWithFlags(t.Context(), cmd)
+				},
+				Flags: []Flag{&BoolFlag{Name: "quiet"}},
+			}},
+		}
+		assert.Equal(t, "--quiet\n", tabComplete(t, cmd, "sub", "--q"))
+	})
+
+	t.Run("come from a nested Run", func(t *testing.T) {
+		cmd := &Command{
+			HideHelp: true,
+			Commands: []*Command{{
+				Name: "sub",
+				ShellComplete: func(ctx context.Context, _ *Command) {
+					plugin := &Command{
+						Name:          "plugin",
+						HideHelp:      true,
+						ShellComplete: DefaultCompleteWithFlags,
+						Flags:         []Flag{&BoolFlag{Name: "quiet"}},
+					}
+					assert.NoError(t, plugin.Run(ctx, []string{"plugin", "--q", completionFlag}))
+				},
+			}},
+		}
+		assert.Equal(t, "--quiet\n", tabComplete(t, cmd, "sub", "arg"))
 	})
 
 	t.Run("come from os.Args outside Run", func(t *testing.T) {
