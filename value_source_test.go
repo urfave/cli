@@ -450,6 +450,10 @@ func TestValueSourceMapListError(t *testing.T) {
 		})
 	}
 
+	// The error shows the list as text, not in its serialized form.
+	_, err := run(t, &Command{Flags: []Flag{&IntSliceFlag{Name: "f", Sources: mapSourceValue([]any{80, "http"})}}})
+	assert.EqualError(t, err, `could not parse "80,http" as []int value from key "key" from map source "config" for flag f: strconv.ParseInt: parsing "http": invalid syntax`)
+
 	// Only a string is parsed in the base of the flag.
 	cmd := &Command{Flags: []Flag{&Int8SliceFlag{Name: "f", Config: base2, Sources: mapSourceValue([]any{10, "1000"})}}}
 	mustRun(t, cmd)
