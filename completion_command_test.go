@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -211,4 +212,18 @@ func TestCompletionCommandPrefixMatch(t *testing.T) {
 	cmd.ConfigureShellCompletionCommand = func(cmd *Command) { cmd.Hidden = false }
 	_, err := run(t, cmd, "com", "x")
 	assert.EqualError(t, err, `Command "com" is ambiguous: it matches commit, completion`)
+}
+
+// A shell runs the completion command when it starts, with stdin connected to
+// the terminal, so reading arguments from it would block the shell.
+func TestCompletionCommandReadArgsFromStdin(t *testing.T) {
+	stdin := strings.NewReader("typed later\n")
+	out := mustRun(t, &Command{
+		EnableShellCompletion: true,
+		ReadArgsFromStdin:     true,
+		Reader:                stdin,
+		Action:                failAction,
+	}, "completion", "bash")
+	assert.Contains(t, out, "complete -o bashdefault")
+	assert.Equal(t, int(stdin.Size()), stdin.Len(), "stdin was read")
 }

@@ -101,6 +101,16 @@ func (cmd *Command) Run(ctx context.Context, osArgs []string) (deferErr error) {
 	return deferErr
 }
 
+// runsCompletionCommand reports whether osArgs start with the name of the
+// completion command, after the name of the program.
+func (cmd *Command) runsCompletionCommand(osArgs []string) bool {
+	if len(osArgs) < 2 {
+		return false
+	}
+	subCmd := cmd.Command(osArgs[1])
+	return subCmd != nil && subCmd.isCompletionCommand
+}
+
 func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context, deferErr error) {
 	tracef("running with arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
 	cmd.setupDefaults(osArgs)
@@ -139,7 +149,9 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 		// A completion request is about the words on the command line. Its
 		// stdin is the user's terminal, so reading it would block the shell.
-		if cmd.ReadArgsFromStdin && !cmd.shellCompletion {
+		// So would reading it for the completion command, which a shell runs
+		// when it starts, as in "source <(app completion bash)".
+		if cmd.ReadArgsFromStdin && !cmd.shellCompletion && !cmd.runsCompletionCommand(osArgs) {
 			args, err := cmd.parseArgsFromStdin()
 			if err != nil {
 				return ctx, err
