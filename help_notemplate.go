@@ -184,9 +184,8 @@ func (h *helpRenderer) usage() {
 		h.WriteString(" " + c.ArgsUsage)
 	} else if len(c.Arguments) > 0 {
 		// argsTemplate.
-		h.WriteString(" ")
 		for _, arg := range c.Arguments {
-			h.WriteString(arg.Usage() + " ")
+			h.WriteString(" " + arg.Usage())
 		}
 	}
 }

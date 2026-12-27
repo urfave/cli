@@ -243,7 +243,7 @@ GLOBAL OPTIONS:
    app run
 
 USAGE:
-   app run [options] [sa] 
+   app run [options] [sa]
 
 OPTIONS:
    --help, -h  show help
