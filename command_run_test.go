@@ -540,6 +540,58 @@ func TestRunUsageError(t *testing.T) {
 	}
 }
 
+func TestRunUsageErrorHideHelp(t *testing.T) {
+	commands := []struct {
+		name string
+		args []string
+		root func() *Command
+	}{
+		{
+			name: "root command",
+			root: func() *Command {
+				app := usageErrorCommand("app")
+				app.HideHelp = true
+				return app
+			},
+		},
+		{
+			name: "subcommand",
+			args: []string{"sub"},
+			root: func() *Command {
+				sub := usageErrorCommand("sub")
+				sub.HideHelp = true
+				return &Command{Commands: []*Command{sub}}
+			},
+		},
+		{
+			name: "inherited from parent",
+			args: []string{"sub"},
+			root: func() *Command {
+				return &Command{
+					HideHelp: true,
+					Commands: []*Command{usageErrorCommand("sub")},
+				}
+			},
+		},
+	}
+
+	for _, cmd := range commands {
+		for _, tt := range usageErrorTests {
+			t.Run(cmd.name+"/"+tt.name, func(t *testing.T) {
+				var errOut bytes.Buffer
+				root := cmd.root()
+				root.ErrWriter = &errOut
+
+				out, err := run(t, root, slices.Concat(cmd.args, tt.args)...)
+
+				assert.EqualError(t, err, tt.want)
+				assert.Equal(t, "Incorrect Usage: "+tt.want+"\n\n", errOut.String())
+				assert.Empty(t, out)
+			})
+		}
+	}
+}
+
 func TestRunOnUsageError(t *testing.T) {
 	type call struct {
 		handler      string // the command that sets the handler
