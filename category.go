@@ -12,21 +12,22 @@ type CommandCategories interface {
 
 type commandCategories []*commandCategory
 
-func newCommandCategories() CommandCategories {
-	ret := commandCategories([]*commandCategory{})
-	return &ret
-}
+func newCommandCategories(cmd *Command) CommandCategories {
+	tracef("setting command categories (cmd=%[1]q)", cmd.Name)
+	categories := &commandCategories{}
+	for _, subCmd := range cmd.Commands {
+		// Like VisibleCommands, a subcommand's help leaves out the help command.
+		if cmd.parent != nil && subCmd.Name == helpName {
+			continue
+		}
+		categories.AddCommand(subCmd.Category, subCmd)
+	}
 
-func (c *commandCategories) Less(i, j int) bool {
-	return lexicographicLess((*c)[i].Name(), (*c)[j].Name())
-}
-
-func (c *commandCategories) Len() int {
-	return len(*c)
-}
-
-func (c *commandCategories) Swap(i, j int) {
-	(*c)[i], (*c)[j] = (*c)[j], (*c)[i]
+	tracef("sorting command categories (cmd=%[1]q)", cmd.Name)
+	slices.SortFunc(*categories, func(a, b *commandCategory) int {
+		return lexicographicCompare(a.name, b.name)
+	})
+	return categories
 }
 
 func (c *commandCategories) AddCommand(category string, command *Command) {

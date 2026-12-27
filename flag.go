@@ -199,7 +199,7 @@ func (f FlagsByName) Len() int {
 }
 
 func (f FlagsByName) Less(i, j int) bool {
-	return lexicographicLess(firstName(f[i]), firstName(f[j]))
+	return lexicographicCompare(firstName(f[i]), firstName(f[j])) < 0
 }
 
 func (f FlagsByName) Swap(i, j int) {

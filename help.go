@@ -174,7 +174,7 @@ func DefaultShowRootCommandHelp(cmd *Command) error {
 	}
 
 	if cmd.ExtraInfo == nil {
-		HelpPrinter(cmd.Root().Writer, tmpl, cmd.Root())
+		HelpPrinter(cmd.rootWriter(), tmpl, cmd.Root())
 		return nil
 	}
 
@@ -184,7 +184,7 @@ func DefaultShowRootCommandHelp(cmd *Command) error {
 			"ExtraInfo": cmd.ExtraInfo,
 		}
 	}
-	HelpPrinterCustom(cmd.Root().Writer, tmpl, cmd.Root(), customAppData())
+	HelpPrinterCustom(cmd.rootWriter(), tmpl, cmd.Root(), customAppData())
 
 	return nil
 }
@@ -445,7 +445,7 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 		}
 
 		tracef("running HelpPrinter")
-		HelpPrinter(cmd.Root().Writer, tmpl, subCmd)
+		HelpPrinter(cmd.rootWriter(), tmpl, subCmd)
 
 		tracef("returning nil after printing help")
 		return nil
@@ -495,7 +495,7 @@ func DefaultShowSubcommandHelp(cmd *Command) error {
 		tmpl = SubcommandHelpTemplate
 	}
 
-	HelpPrinter(cmd.Root().Writer, tmpl, cmd)
+	HelpPrinter(cmd.rootWriter(), tmpl, cmd)
 	return nil
 }
 
@@ -507,7 +507,7 @@ func ShowVersion(cmd *Command) {
 
 // DefaultPrintVersion is the default implementation of VersionPrinter.
 func DefaultPrintVersion(cmd *Command) {
-	_, _ = fmt.Fprintf(cmd.Root().Writer, "%v version %v\n", cmd.Name, cmd.Version)
+	_, _ = fmt.Fprintf(cmd.rootWriter(), "%v version %v\n", cmd.Name, cmd.Version)
 }
 
 func handleTemplateError(err error) {

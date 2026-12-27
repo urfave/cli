@@ -1,17 +1,18 @@
 package cli
 
 import (
+	"cmp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func TestLexicographicLess(t *testing.T) {
+func TestLexicographicCompare(t *testing.T) {
 	sorted := []string{"", "A", "Aa", "a", "aa", "B", "b", "Ä", "ä"}
 
 	for i, a := range sorted {
 		for j, b := range sorted {
-			assert.Equal(t, i < j, lexicographicLess(a, b), "%q before %q", a, b)
+			assert.Equal(t, cmp.Compare(i, j), lexicographicCompare(a, b), "%q and %q", a, b)
 		}
 	}
 }
