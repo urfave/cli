@@ -813,10 +813,12 @@ func (cmd *Command) FullName() string {
 // Each element is a Command.Name. Path traverses upward via parent pointers
 // similar to Lineage. FullName() is equivalent to strings.Join(cmd.Path(), " ").
 func (cmd *Command) Path() []string {
-	if cmd.parent != nil {
-		return append(cmd.parent.Path(), cmd.Name)
+	lineage := cmd.Lineage()
+	path := make([]string, 0, len(lineage))
+	for _, c := range slices.Backward(lineage) {
+		path = append(path, c.Name)
 	}
-	return []string{cmd.Name}
+	return path
 }
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the
