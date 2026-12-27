@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -501,4 +502,75 @@ func TestValueSourceSerializedMap(t *testing.T) {
 	cmd := &Command{Flags: []Flag{&StringFlag{Name: "config", Sources: EnvVars("APP_CONFIG")}}}
 	mustRun(t, cmd)
 	assert.Equal(t, serialized, cmd.String("config"))
+}
+
+type pointerError struct{ msg string }
+
+func (e *pointerError) Error() string { return e.msg }
+
+type pointerFormatter struct{ msg string }
+
+func (f *pointerFormatter) Format(s fmt.State, _ rune) { fmt.Fprint(s, f.msg) }
+
+type selfPointer *selfPointer
+
+func TestMapValueSourcePointerValues(t *testing.T) {
+	port, name, debug, ratio := 8080, "app", true, 1e6
+	tags := []string{"a,b", "c"}
+	start := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	timeout := 90 * time.Second
+	portPtr := &port
+	var noPort *int
+	var noValue any
+	errPtr := &pointerError{msg: "boom"}
+
+	// Pointers that only lead back to themselves.
+	var self selfPointer
+	self = &self
+	var cycle, first, second any
+	cycle = &cycle
+	first, second = &second, &first
+
+	tests := []struct {
+		name  string
+		value any
+		want  string
+		found bool
+	}{
+		{name: "int", value: &port, want: "8080", found: true},
+		{name: "string", value: &name, want: "app", found: true},
+		{name: "bool", value: &debug, want: "true", found: true},
+		{name: "float", value: &ratio, want: "1000000", found: true},
+		{name: "slice", value: &tags, want: slPfx() + `["a,b","c"]`, found: true},
+		{name: "time", value: &start, want: "2026-01-02T03:04:05Z", found: true},
+		{name: "duration", value: &timeout, want: "1m30s", found: true},
+		{name: "pointer to pointer", value: &portPtr, want: "8080", found: true},
+		{name: "String method on the pointer", value: &url.URL{Scheme: "https", Host: "example.com"}, want: "https://example.com", found: true},
+		{name: "Error method on the pointer", value: errPtr, want: "boom", found: true},
+		{name: "Error method behind two pointers", value: &errPtr, want: "boom", found: true},
+		{name: "Format method on the pointer", value: &pointerFormatter{msg: "custom"}, want: "custom", found: true},
+		{name: "pointer to nil pointer", value: &noPort},
+		{name: "pointer to nil interface", value: &noValue},
+		{name: "pointer to itself", value: self},
+		{name: "pointer to itself through an interface", value: cycle},
+		{name: "two pointers to each other", value: first},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := NewMapValueSource("key", NewMapSource("test", map[any]any{"key": tt.value}))
+			got, found := src.Lookup()
+			require.Equal(t, tt.found, found)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestMapValueSourcePointerSetsFlag(t *testing.T) {
+	port := 8080
+	config := NewMapSource("config", map[any]any{"server": map[string]*int{"port": &port}})
+	cmd := &Command{Flags: []Flag{&IntFlag{Name: "port", Sources: NewValueSourceChain(NewMapValueSource("server.port", config))}}}
+
+	mustRun(t, cmd)
+	require.Equal(t, 8080, cmd.Int("port"))
 }

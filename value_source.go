@@ -248,8 +248,35 @@ func (mvs *mapValueSource) GoString() string {
 	return fmt.Sprintf("&mapValueSource{key:%[1]q, src:%[2]s}", mvs.key, mvs.ms.GoString())
 }
 
+// losesMethod reports whether ptr implements T but elem, the value it points to,
+// does not.
+func losesMethod[T any](ptr, elem any) bool {
+	_, ptrOK := ptr.(T)
+	_, elemOK := elem.(T)
+	return ptrOK && !elemOK
+}
+
 func (mvs *mapValueSource) Lookup() (string, bool) {
 	v, ok := mvs.ms.Lookup(mvs.key)
+
+	// An optional field, such as a *int, holds the value it points to; %+v
+	// would print its address. A pointer that %+v prints with a method its value
+	// lacks, such as *url.URL, is left as it is. A pointer that only leads back
+	// to itself has no value.
+	rv := reflect.ValueOf(v)
+	seen := map[uintptr]bool{}
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() || seen[rv.Pointer()] {
+			return "", false
+		}
+		seen[rv.Pointer()] = true
+		elem := rv.Elem().Interface()
+		if losesMethod[fmt.Formatter](v, elem) || losesMethod[error](v, elem) || losesMethod[fmt.Stringer](v, elem) {
+			break
+		}
+		v, rv = elem, reflect.ValueOf(elem)
+	}
+
 	// A key without a value, such as "port:" in YAML, has nothing to parse.
 	if !ok || v == nil {
 		return "", false
@@ -261,10 +288,6 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// Only a list of scalars has a form a flag can decode: a []byte marshals to
 	// a string and a slice of structs to objects, and both would carry the
 	// internal prefix into a flag that cannot strip it.
-	rv := reflect.ValueOf(v)
-	if rv.Kind() == reflect.Pointer && rv.IsNil() {
-		return "", false
-	}
 	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
 		if b, err := marshalList(v); err == nil {
 			if _, err := serializedListElements(string(b)); err == nil {
