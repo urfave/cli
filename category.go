@@ -1,6 +1,8 @@
 package cli
 
-import "slices"
+import (
+	"slices"
+)
 
 // CommandCategories interface allows for category manipulation
 type CommandCategories interface {
@@ -29,15 +31,13 @@ func newCommandCategories(cmd *Command) CommandCategories {
 }
 
 func (c *commandCategories) AddCommand(category string, command *Command) {
-	for _, commandCategory := range []*commandCategory(*c) {
-		if commandCategory.name == category {
-			commandCategory.commands = append(commandCategory.commands, command)
+	for _, cat := range *c {
+		if cat.name == category {
+			cat.commands = append(cat.commands, command)
 			return
 		}
 	}
-	newVal := append(*c,
-		&commandCategory{name: category, commands: []*Command{command}})
-	*c = newVal
+	*c = append(*c, &commandCategory{name: category, commands: []*Command{command}})
 }
 
 func (c *commandCategories) Categories() []CommandCategory {
@@ -93,36 +93,27 @@ func newFlagCategories() FlagCategories {
 	}
 }
 
+// newFlagCategoriesFromFlags sorts the visible flags into their categories. If
+// no flag has one, there are no categories at all.
 func newFlagCategoriesFromFlags(fs []Flag) FlagCategories {
 	fc := newFlagCategories()
-
-	var categorized bool
-
-	for _, fl := range fs {
-		if cf, ok := fl.(CategorizableFlag); ok {
-			visible := false
-			if vf, ok := fl.(VisibleFlag); ok {
-				visible = vf.IsVisible()
-			}
-			if cat := cf.GetCategory(); cat != "" && visible {
-				fc.AddFlag(cat, fl)
-				categorized = true
-			}
-		}
+	categorized := false
+	for _, f := range visibleFlags(fs) {
+		categorized = categorized || categoryOf(f) != ""
 	}
-
 	if categorized {
-		for _, fl := range fs {
-			if cf, ok := fl.(CategorizableFlag); ok && cf.GetCategory() != "" {
-				continue
-			}
-			if vf, ok := fl.(VisibleFlag); ok && vf.IsVisible() {
-				fc.AddFlag("", fl)
-			}
+		for _, f := range visibleFlags(fs) {
+			fc.AddFlag(categoryOf(f), f)
 		}
 	}
-
 	return fc
+}
+
+func categoryOf(f Flag) string {
+	if cf, ok := f.(CategorizableFlag); ok {
+		return cf.GetCategory()
+	}
+	return ""
 }
 
 func (f *defaultFlagCategories) AddFlag(category string, fl Flag) {
@@ -134,18 +125,10 @@ func (f *defaultFlagCategories) AddFlag(category string, fl Flag) {
 }
 
 func (f *defaultFlagCategories) VisibleCategories() []VisibleFlagCategory {
-	catNames := []string{}
-	for name := range f.m {
-		catNames = append(catNames, name)
+	ret := []VisibleFlagCategory{}
+	for _, name := range sortedKeys(f.m) {
+		ret = append(ret, f.m[name])
 	}
-
-	slices.Sort(catNames)
-
-	ret := make([]VisibleFlagCategory, len(catNames))
-	for i, name := range catNames {
-		ret[i] = f.m[name]
-	}
-
 	return ret
 }
 
@@ -167,21 +150,11 @@ func (fc *defaultVisibleFlagCategory) Name() string {
 }
 
 func (fc *defaultVisibleFlagCategory) Flags() []Flag {
-	vfNames := []string{}
-	for flName, fl := range fc.m {
-		if vf, ok := fl.(VisibleFlag); ok {
-			if vf.IsVisible() {
-				vfNames = append(vfNames, flName)
-			}
+	ret := []Flag{}
+	for _, text := range sortedKeys(fc.m) {
+		if f := fc.m[text]; isVisible(f) {
+			ret = append(ret, f)
 		}
 	}
-
-	slices.Sort(vfNames)
-
-	ret := make([]Flag, len(vfNames))
-	for i, flName := range vfNames {
-		ret[i] = fc.m[flName]
-	}
-
 	return ret
 }

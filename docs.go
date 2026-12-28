@@ -8,14 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-func prefixFor(name string) (prefix string) {
+// prefixFor returns the dashes in front of a flag. A name with one character is
+// short, no matter how many bytes it has.
+func prefixFor(name string) string {
 	if utf8.RuneCountInString(name) == 1 {
-		prefix = "-"
-	} else {
-		prefix = "--"
+		return "-"
 	}
-
-	return prefix
+	return "--"
 }
 
 // Returns the placeholder, if any, and the unquoted usage string.

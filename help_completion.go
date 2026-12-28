@@ -158,7 +158,7 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 	// that problem, so ignore it like the other hidden flags.
 	if lastArg == "-"+cur && utf8.RuneCountInString(cur) == 1 {
 		for _, flag := range known {
-			if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() && isCompleteFlag(lastArg, []Flag{flag}, false) {
+			if isHidden(flag) && isCompleteFlag(lastArg, []Flag{flag}, false) {
 				continue
 			}
 			if slices.Contains(flag.Names(), cur) {
@@ -167,7 +167,7 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 		}
 	}
 	for _, flag := range flags {
-		if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() {
+		if isHidden(flag) {
 			continue
 		}
 
@@ -177,12 +177,9 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 		}
 
 		for _, name := range completionNames(flag, lastArg) {
-			// this will get total count utf8 letters in flag name
-			// reuse this count to generate single - or -- in flag completion
-			count := min(utf8.RuneCountInString(name), 2)
 			// match if last argument matches this flag and it is not repeated
 			if strings.HasPrefix(name, cur) && cur != name {
-				flagCompletion := completionEscapeName(fmt.Sprintf("%s%s", strings.Repeat("-", count), name))
+				flagCompletion := completionEscapeName(prefixFor(name) + name)
 				if usage != "" {
 					flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)
 				}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
 	"strings"
 )
 
@@ -128,7 +127,7 @@ func (i *MapBase[T, C, VC]) serialize() (string, error) {
 		return "null", nil
 	}
 	b := []byte{'{'}
-	for n, k := range slices.Sorted(maps.Keys(*i.dict)) {
+	for n, k := range sortedKeys(*i.dict) {
 		if n > 0 {
 			b = append(b, ',')
 		}
@@ -160,7 +159,7 @@ func (i *MapBase[T, C, VC]) Get() any {
 
 func (i MapBase[T, C, VC]) ToString(t map[string]T) string {
 	var defaultVals []string
-	for _, k := range slices.Sorted(maps.Keys(t)) {
+	for _, k := range sortedKeys(t) {
 		defaultVals = append(defaultVals, k+i.elems.config.mapKeyValueSeparator()+i.elems.format(t[k]))
 	}
 	return strings.Join(defaultVals, ", ")

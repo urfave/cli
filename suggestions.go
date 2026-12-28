@@ -120,61 +120,53 @@ func (cmd *Command) flagSuggestion(err error) string {
 	return fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion) + "\n\n"
 }
 
-func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
-	distance := 0.0
-	suggestion := ""
+// closest is the name that is most similar to another one. If several are, it is
+// the first of them.
+type closest struct {
+	name       string
+	similarity float64
+}
 
-	consider := func(flag Flag) {
-		if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() {
-			return
+func (c *closest) consider(names []string, provided string) {
+	for _, name := range names {
+		if s := jaroWinkler(name, provided); s > c.similarity {
+			*c = closest{name, s}
 		}
-		for _, name := range flag.Names() {
-			newDistance := jaroWinkler(name, provided)
-			if newDistance > distance {
-				distance = newDistance
-				suggestion = name
+	}
+}
+
+func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
+	var best closest
+	consider := func(flags ...Flag) {
+		for _, flag := range flags {
+			if !isHidden(flag) {
+				best.consider(flag.Names(), provided)
 			}
 		}
 	}
 
 	// Score help after the first flag to preserve the order used to break ties.
-	if len(flags) > 0 {
-		consider(flags[0])
-		flags = flags[1:]
-	}
+	first := min(1, len(flags))
+	consider(flags[:first]...)
 	if !hideHelp && HelpFlag != nil {
 		consider(HelpFlag)
 	}
-	for _, flag := range flags {
-		consider(flag)
-	}
-
-	if len(suggestion) == 0 {
+	consider(flags[first:]...)
+	if best.name == "" {
 		return ""
 	}
-
-	// Use the same rune-counting rule that drives the help output
-	// (prefixFor) so that a single-rune name is suggested as a short flag
-	// regardless of how many bytes that rune is encoded in.
-	return prefixFor(suggestion) + suggestion
+	return prefixFor(best.name) + best.name
 }
 
 // suggestCommand takes a list of commands and a provided string to suggest a
 // command name. The help command is one of the commands unless it is hidden,
 // and then it must not be suggested, as it does not exist.
-func suggestCommand(commands []*Command, provided string) (suggestion string) {
-	distance := 0.0
+func suggestCommand(commands []*Command, provided string) string {
+	var best closest
 	for _, command := range commands {
-		for _, name := range command.Names() {
-			newDistance := jaroWinkler(name, provided)
-			if newDistance > distance {
-				distance = newDistance
-				suggestion = name
-			}
-		}
+		best.consider(command.Names(), provided)
 	}
-
-	return suggestion
+	return best.name
 }
 
 // matchCommandPrefix returns the command that PrefixMatchCommands runs for

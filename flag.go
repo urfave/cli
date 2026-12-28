@@ -221,10 +221,24 @@ type LocalFlag interface {
 	IsLocal() bool
 }
 
+// isVisible reports whether help lists the flag. It leaves out a flag that does
+// not say so, because it is no VisibleFlag.
+func isVisible(f Flag) bool {
+	vf, ok := f.(VisibleFlag)
+	return ok && vf.IsVisible()
+}
+
+// isHidden reports whether the flag must not be suggested. Unlike help,
+// suggestions have a flag that is no VisibleFlag.
+func isHidden(f Flag) bool {
+	vf, ok := f.(VisibleFlag)
+	return ok && !vf.IsVisible()
+}
+
 func visibleFlags(fl []Flag) []Flag {
 	var visible []Flag
 	for _, f := range fl {
-		if vf, ok := f.(VisibleFlag); ok && vf.IsVisible() {
+		if isVisible(f) {
 			visible = append(visible, f)
 		}
 	}
