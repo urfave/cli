@@ -172,6 +172,29 @@ func TestCompletionAfterFlag(t *testing.T) {
 	}
 }
 
+// A value can start with a dash. What comes after it is the same as after any
+// other value.
+func TestCompletionAfterFlagValue(t *testing.T) {
+	for _, value := range []string{"a", "-", "-x", "-f", "--fo"} {
+		t.Run(value, func(t *testing.T) {
+			newCmd := func() *Command {
+				return &Command{
+					Name:     "parent",
+					HideHelp: true,
+					Flags:    []Flag{&StringFlag{Name: "file", Aliases: []string{"f"}}, &BoolFlag{Name: "force"}},
+					Commands: []*Command{{Name: "sub"}},
+				}
+			}
+			assert.Equal(t, "sub\n", tabComplete(t, newCmd(), "--file", value))
+			assert.Equal(t, "--force\n", tabComplete(t, newCmd(), "--file", value, "--fo"))
+
+			cmd := &Command{HideHelp: true, Commands: []*Command{newCmd()}}
+			assert.Equal(t, "sub\n", tabComplete(t, cmd, "parent", "-f", value))
+			assert.Equal(t, "--force\n", tabComplete(t, cmd, "parent", "--fo"))
+		})
+	}
+}
+
 func TestCompletionAfterShortFlag(t *testing.T) {
 	// "-c" is a flag of its own, and "--config" must not be offered as its value.
 	// A hidden flag that takes no value is ignored.

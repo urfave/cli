@@ -132,6 +132,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		err = p.parse()
 	}
 	cmd.parsedArgs = &stringSliceArgs{p.args}
+	cmd.lastArgIsValue = p.lastIsValue
 
 	if cmd.completing() {
 		return cmd.complete(ctx, &p)

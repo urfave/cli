@@ -187,6 +187,8 @@ type Command struct {
 	// after which only positional arguments are accepted and nothing is
 	// suggested. The request is still a completion, never a command run.
 	shellCompletionPastDoubleDash bool
+	// whether the last argument is the value of the flag before it
+	lastArgIsValue bool
 	// the version flag that setup added to the root command, if any
 	versionFlag Flag
 	// the help flag that setup added, if any

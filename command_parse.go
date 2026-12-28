@@ -24,6 +24,9 @@ type parser struct {
 	// the arguments that are no flags of cmd
 	args []string
 
+	// whether the last argument is the value of the flag before it
+	lastIsValue bool
+
 	// what firstCommand returns, once it is known
 	first    *Command
 	firstErr error
@@ -188,6 +191,7 @@ func (p *parser) parseFlag(token string) error {
 		case isLast && len(p.rest) > 1:
 			v = p.rest[1]
 			p.rest = p.rest[1:]
+			p.lastIsValue = len(p.rest) == 1
 		case cmd.completing():
 			p.keepRest()
 			return nil

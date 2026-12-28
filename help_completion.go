@@ -103,7 +103,7 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 		lastArg = words.Get(words.Len() - 2)
 	}
 
-	if strings.HasPrefix(lastArg, "-") && lastArg != completionFlag {
+	if strings.HasPrefix(lastArg, "-") && lastArg != completionFlag && !cmd.lastArgIsValue {
 		tracef("printing flag suggestion for flag[%v] on command %[2]q", lastArg, cmd.Name)
 		flags := cmd.allFlags()
 		known := flags
