@@ -188,26 +188,6 @@ func flagNamesInUse(flags []Flag, names []string) bool {
 	return false
 }
 
-func (cmd *Command) hideHelp() bool {
-	for c := cmd; c != nil; c = c.parent {
-		if c.HideHelp {
-			return true
-		}
-	}
-
-	return false
-}
-
-func (cmd *Command) hideHelpCommand() bool {
-	for c := cmd; c != nil; c = c.parent {
-		if c.HideHelpCommand {
-			return true
-		}
-	}
-
-	return false
-}
-
 func (cmd *Command) ensureHelp() {
 	helpCommand := buildHelpCommand(true)
 

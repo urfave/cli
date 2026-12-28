@@ -440,7 +440,7 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 		return nil
 	}
 
-	commandNotFound := findCommandNotFound(cmd)
+	commandNotFound := cmd.commandNotFound()
 	if commandNotFound == nil {
 		errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
 

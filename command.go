@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 )
 
 const (
@@ -283,29 +282,6 @@ func (cmd *Command) allFlags() []Flag {
 	return flags
 }
 
-// useShortOptionHandling traverses Lineage() for *any* ancestors
-// with UseShortOptionHandling
-func (cmd *Command) useShortOptionHandling() bool {
-	for _, pCmd := range cmd.Lineage() {
-		if pCmd.UseShortOptionHandling {
-			return true
-		}
-	}
-
-	return false
-}
-
-// suggestEnabled reports whether cmd or one of its ancestors sets Suggest.
-func (cmd *Command) suggestEnabled() bool {
-	for _, pCmd := range cmd.Lineage() {
-		if pCmd.Suggest {
-			return true
-		}
-	}
-
-	return false
-}
-
 func (cmd *Command) suggestFlagFromError(err error, commandName string) (string, error) {
 	fl, parseErr := flagFromError(err)
 	if parseErr != nil {
@@ -429,38 +405,11 @@ func (cmd *Command) appendCommand(aCmd *Command) {
 	}
 }
 
-func (cmd *Command) handleExitCoder(ctx context.Context, err error) error {
-	if err == nil {
-		return nil
-	}
-
-	if cmd.parent != nil {
-		return cmd.parent.handleExitCoder(ctx, err)
-	}
-
-	if cmd.ExitErrHandler != nil {
-		cmd.ExitErrHandler(ctx, cmd, err)
-		return err
-	}
-
-	HandleExitCoder(err)
-	return err
-}
-
 func (cmd *Command) argsWithDefaultCommand(oldArgs Args) Args {
 	rawArgs := append([]string{cmd.DefaultCommand}, oldArgs.Slice()...)
 	newArgs := &stringSliceArgs{v: rawArgs}
 
 	return newArgs
-}
-
-// Root returns the Command at the root of the graph
-func (cmd *Command) Root() *Command {
-	if cmd.parent == nil {
-		return cmd
-	}
-
-	return cmd.parent.Root()
 }
 
 func (cmd *Command) set(fName string, f Flag, val string) error {
@@ -640,16 +589,6 @@ func (cmd *Command) checkRequiredArguments() requiredArgumentsErr {
 	return nil
 }
 
-func (cmd *Command) onInvalidFlag(ctx context.Context, name string) {
-	for cmd != nil {
-		if cmd.InvalidFlagAccessHandler != nil {
-			cmd.InvalidFlagAccessHandler(ctx, cmd, name)
-			break
-		}
-		cmd = cmd.parent
-	}
-}
-
 // NumFlags returns the number of flags set
 func (cmd *Command) NumFlags() int {
 	count := 0
@@ -659,30 +598,6 @@ func (cmd *Command) NumFlags() int {
 		}
 	}
 	return count // cmd.flagSet.NFlag()
-}
-
-// sliceFlagSeparator returns the SliceFlagSeparator of the nearest command in
-// the lineage, starting at cmd, that sets one.
-func (cmd *Command) sliceFlagSeparator() string {
-	for c := cmd; c != nil; c = c.parent {
-		if c.SliceFlagSeparator != "" {
-			return c.SliceFlagSeparator
-		}
-	}
-
-	return ""
-}
-
-// mapFlagKeyValueSeparator returns the MapFlagKeyValueSeparator of the nearest
-// command in the lineage, starting at cmd, that sets one.
-func (cmd *Command) mapFlagKeyValueSeparator() string {
-	for c := cmd; c != nil; c = c.parent {
-		if c.MapFlagKeyValueSeparator != "" {
-			return c.MapFlagKeyValueSeparator
-		}
-	}
-
-	return ""
 }
 
 func (cmd *Command) setMultiValueParsingConfig(f Flag) {
@@ -766,44 +681,6 @@ func (cmd *Command) FlagNames() []string {
 	}
 
 	return names
-}
-
-// Lineage returns *this* command and all of its ancestor commands
-// in order from child to parent
-func (cmd *Command) Lineage() []*Command {
-	if cmd.parent == nil {
-		return []*Command{cmd}
-	}
-
-	depth := 1
-	for c := cmd.parent; c != nil; c = c.parent {
-		depth++
-	}
-
-	lineage := make([]*Command, 0, depth)
-	for c := cmd; c != nil; c = c.parent {
-		lineage = append(lineage, c)
-	}
-
-	return lineage
-}
-
-// FullName returns the full name of the command.
-// Includes parent commands separated by space.
-func (cmd *Command) FullName() string {
-	return strings.Join(cmd.Path(), " ")
-}
-
-// Path returns the path of command names from the root to cmd, inclusive.
-// Each element is a Command.Name. Path traverses upward via parent pointers
-// similar to Lineage. FullName() is equivalent to strings.Join(cmd.Path(), " ").
-func (cmd *Command) Path() []string {
-	lineage := cmd.Lineage()
-	path := make([]string, 0, len(lineage))
-	for _, c := range slices.Backward(lineage) {
-		path = append(path, c.Name)
-	}
-	return path
 }
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the

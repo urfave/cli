@@ -234,7 +234,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			}
 			return ctx, nil
 		}
-		if onUsageError := findOnUsageError(cmd); onUsageError != nil {
+		if onUsageError := cmd.onUsageError(); onUsageError != nil {
 			err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 			err = cmd.handleExitCoder(ctx, err)
 			return ctx, err
@@ -381,7 +381,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 	// Run ArgValidator from the nearest ancestor that sets one. The help and
 	// completion commands skip this, as they skip required arguments.
-	if validator := findArgValidator(cmd); validator != nil && !cmd.builtInHelp && !cmd.isCompletionCommand {
+	if validator := cmd.argValidator(); validator != nil && !cmd.builtInHelp && !cmd.isCompletionCommand {
 		if err := validator(ctx, cmd); err != nil {
 			deferErr = cmd.handleExitCoder(ctx, err)
 			return ctx, deferErr
@@ -430,7 +430,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 				if _, ok := err.(*errRequiredArguments); ok {
 					return cmd.handleUsageError(ctx, err)
 				}
-				if onUsageError := findOnUsageError(cmd); onUsageError != nil {
+				if onUsageError := cmd.onUsageError(); onUsageError != nil {
 					err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 				}
 				err = cmd.handleExitCoder(ctx, err)
@@ -454,7 +454,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 func (cmd *Command) handleUsageError(ctx context.Context, err error) (context.Context, error) {
 	cmd.isInError = true
-	if onUsageError := findOnUsageError(cmd); onUsageError != nil {
+	if onUsageError := cmd.onUsageError(); onUsageError != nil {
 		err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 		err = cmd.handleExitCoder(ctx, err)
 	} else {
@@ -468,15 +468,6 @@ func (cmd *Command) handleUsageError(ctx context.Context, err error) (context.Co
 		}
 	}
 	return ctx, err
-}
-
-func commandChain(cmd *Command) []*Command {
-	var cmdChain []*Command
-	for p := cmd; p != nil; p = p.parent {
-		cmdChain = append(cmdChain, p)
-	}
-	slices.Reverse(cmdChain)
-	return cmdChain
 }
 
 // printDeprecationWarnings writes a warning to the root ErrWriter for each
@@ -503,35 +494,6 @@ func printDeprecationWarnings(cmdChain []*Command) {
 			}
 		}
 	}
-}
-
-// findOnUsageError returns the OnUsageError of cmd, or of its nearest ancestor that sets one.
-func findOnUsageError(cmd *Command) OnUsageErrorFunc {
-	for c := cmd; c != nil; c = c.parent {
-		if c.OnUsageError != nil {
-			return c.OnUsageError
-		}
-	}
-	return nil
-}
-
-// findCommandNotFound returns the CommandNotFound of cmd, or of its nearest ancestor that sets one.
-func findCommandNotFound(cmd *Command) CommandNotFoundFunc {
-	for c := cmd; c != nil; c = c.parent {
-		if c.CommandNotFound != nil {
-			return c.CommandNotFound
-		}
-	}
-	return nil
-}
-
-func findArgValidator(cmd *Command) ArgValidatorFunc {
-	for c := cmd; c != nil; c = c.parent {
-		if c.ArgValidator != nil {
-			return c.ArgValidator
-		}
-	}
-	return nil
 }
 
 func runBefore(ctx context.Context, cmdChain []*Command) (context.Context, error) {

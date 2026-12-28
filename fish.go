@@ -86,18 +86,12 @@ func prepareFishCommands(binary string, parent *Command) []string {
 
 		if command.ShellComplete != nil {
 			var completion strings.Builder
-			var path []string
-			lineage := command.Lineage()
-			for i := len(lineage) - 2; i >= 0; i-- {
-				path = append(path, lineage[i].Name)
-			}
-
 			fmt.Fprintf(&completion,
 				"complete -c %s -n '%s' -xa '(%s %s %s 2>/dev/null)'",
 				binary,
 				fishCommandHelper(binary, command),
 				binary,
-				strings.Join(path, " "),
+				strings.Join(command.Path()[1:], " "),
 				completionFlag,
 			)
 			completions = append(completions, completion.String())
@@ -212,15 +206,8 @@ func fishCommandHelper(binary string, command *Command) string {
 
 func commandAncestry(command *Command) string {
 	var ancestry []string
-	ancestors := command.Lineage()
-	for i := len(ancestors) - 2; i >= 0; i-- {
-		ancestry = append(
-			ancestry,
-			fmt.Sprintf(
-				"__fish_seen_subcommand_from %s",
-				strings.Join(ancestors[i].Names(), " "),
-			),
-		)
+	for _, c := range commandChain(command)[1:] {
+		ancestry = append(ancestry, "__fish_seen_subcommand_from "+strings.Join(c.Names(), " "))
 	}
 	return strings.Join(ancestry, "; and ")
 }
