@@ -327,13 +327,6 @@ func (cmd *Command) appendCommand(aCmd *Command) {
 	}
 }
 
-func (cmd *Command) argsWithDefaultCommand(oldArgs Args) Args {
-	rawArgs := append([]string{cmd.DefaultCommand}, oldArgs.Slice()...)
-	newArgs := &stringSliceArgs{v: rawArgs}
-
-	return newArgs
-}
-
 func (cmd *Command) set(fName string, f Flag, val string) error {
 	// A persistent flag's Sources value is replaced by this one (see
 	// FlagBase.Set), so the ancestor that read it no longer counts it as set
@@ -347,6 +340,29 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 	cmd.setMultiValueParsingConfig(f)
 	if err := f.Set(fName, val); err != nil {
 		return fmt.Errorf("invalid value %q for flag -%s: %v", val, fName, err)
+	}
+	return nil
+}
+
+// isBuiltin reports whether cmd is the help or completion command. They print
+// something about the program, so they must work without its required flags and
+// arguments, and whatever its checks say about the command line.
+func (cmd *Command) isBuiltin() bool {
+	return cmd.builtInHelp || cmd.isCompletionCommand
+}
+
+// checkFlagGroups checks the mutually exclusive flags of cmd and its ancestors,
+// whose persistent flags cmd inherits.
+func (cmd *Command) checkFlagGroups() error {
+	if cmd.isBuiltin() {
+		return nil
+	}
+	for c := cmd; c != nil; c = c.parent {
+		for _, grp := range c.MutuallyExclusiveFlags {
+			if err := grp.check(cmd); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -365,7 +381,7 @@ func (cmd *Command) checkAllRequiredFlags() requiredFlagsErr {
 	// The help and completion commands are allowed to run without
 	// enforcement of required flags, since they do not invoke user
 	// actions that depend on those flag values.
-	if cmd.builtInHelp || cmd.isCompletionCommand {
+	if cmd.isBuiltin() {
 		return nil
 	}
 	for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
@@ -400,7 +416,7 @@ func (cmd *Command) checkRequiredArguments() requiredArgumentsErr {
 	// The help and completion commands are allowed to run without
 	// enforcement of required arguments, since they do not invoke user
 	// actions that depend on those argument values.
-	if cmd.builtInHelp || cmd.isCompletionCommand {
+	if cmd.isBuiltin() {
 		return nil
 	}
 

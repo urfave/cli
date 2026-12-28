@@ -509,8 +509,9 @@ func DefaultPrintHelp(out io.Writer, templ string, data any) {
 	HelpPrinterCustom(out, templ, data, customFuncs)
 }
 
-func checkVersion(cmd *Command) bool {
-	if cmd.versionFlag == nil || !cmd.versionFlag.IsSet() {
+// checkVersion reports whether the version flag asks for the version.
+func (cmd *Command) checkVersion() bool {
+	if cmd.parent != nil || cmd.HideVersion || cmd.versionFlag == nil || !cmd.versionFlag.IsSet() {
 		return false
 	}
 	// --version=false does not ask for the version, as --help=false does
@@ -519,35 +520,32 @@ func checkVersion(cmd *Command) bool {
 	return !isBool || v
 }
 
-func checkShellCompleteFlag(c *Command, arguments []string) (bool, []string) {
-	if (c.parent == nil && !c.EnableShellCompletion) || (c.parent != nil && !c.Root().shellCompletion) {
-		return false, arguments
+// takeCompletionFlag removes the flag that the completion scripts add as the
+// last argument, and records whether this run of the root command is a
+// completion request. A script always adds it at the end, maybe after a flag
+// that still needs its value, so the parser can't be the one to find it.
+func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
+	cmd.shellCompletion = false
+	cmd.shellCompletionPastDoubleDash = false
+
+	last := len(osArgs) - 1
+	if !cmd.EnableShellCompletion || last < 0 || osArgs[last] != completionFlag {
+		return osArgs
 	}
+	cmd.shellCompletion = true
 
-	if len(arguments) == 0 {
-		return false, arguments
-	}
-
-	pos := len(arguments) - 1
-	lastArg := arguments[pos]
-
-	if lastArg != completionFlag {
-		return false, arguments
-	}
-
-	// If the token being completed is preceded by a "--", only positional
-	// arguments are accepted after it, so nothing will be suggested.
+	// If the token being completed, which is the one before the flag, is
+	// preceded by a "--", only positional arguments are accepted after it, so
+	// nothing will be suggested.
 	// https://unix.stackexchange.com/a/11382
-	// Note: The token being completed is at position pos-1 (immediately before completionFlag).
-	// A "--" at exactly that position is the token being completed, not a
-	// separator, so completing "--" itself still suggests flags.
+	// A "--" that is itself the token being completed is no separator, so
+	// completing "--" still suggests flags.
 	// The request is still recognized as a completion so that the command
 	// action is never executed (https://github.com/urfave/cli/issues/1993).
-	if pos >= 1 && slices.Contains(arguments[:pos-1], "--") {
-		c.shellCompletionPastDoubleDash = true
+	if last >= 1 && slices.Contains(osArgs[:last-1], "--") {
+		cmd.shellCompletionPastDoubleDash = true
 	}
-
-	return true, arguments[:pos]
+	return osArgs[:last]
 }
 
 func shouldRunCompletion(cmd *Command) bool {

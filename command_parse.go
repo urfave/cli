@@ -266,7 +266,7 @@ func (cmd *Command) matchesCommandPrefix(arg string, resolve func(string) (*Comm
 		return false
 	}
 	// Help and version flags on this command take precedence over dispatch.
-	if cmd.checkHelp() || (cmd.parent == nil && !cmd.HideVersion && checkVersion(cmd)) {
+	if cmd.checkHelp() || cmd.checkVersion() {
 		return false
 	}
 	// The flags after an ambiguous prefix are not for this command either.
