@@ -118,8 +118,7 @@ func (cmd *Command) setupCommandGraph() {
 
 func (cmd *Command) setupFlagGroups() {
 	for _, grp := range cmd.MutuallyExclusiveFlags {
-		grp.propagateCategory()
-		grp.propagateStringer()
+		grp.setup()
 	}
 }
 

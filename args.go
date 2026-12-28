@@ -132,7 +132,7 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	tracef("calling arg %[1]q parse with args %[2]q", a.Name, s)
 
 	if a.Required && len(s) == 0 {
-		return s, &errRequiredArguments{missingArguments: []string{a.Name}}
+		return s, &errRequired{"argument", []string{a.Name}}
 	}
 
 	var vc VC

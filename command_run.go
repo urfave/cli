@@ -352,7 +352,7 @@ func (cmd *Command) execute(ctx context.Context) (context.Context, error) {
 	}
 
 	// Before and the flag actions can still set a required flag.
-	if err := cmd.checkAllRequiredFlags(); err != nil {
+	if err := cmd.checkRequiredFlags(); err != nil {
 		return ctx, cmd.handleUsageError(ctx, err)
 	}
 	if err := cmd.checkRequiredArguments(); err != nil {
@@ -361,7 +361,7 @@ func (cmd *Command) execute(ctx context.Context) (context.Context, error) {
 
 	if err := cmd.parseArguments(); err != nil {
 		// A value that does not parse prints nothing by itself.
-		if _, missing := err.(*errRequiredArguments); !missing && cmd.onUsageError() == nil {
+		if _, missing := err.(*errRequired); !missing && cmd.onUsageError() == nil {
 			return ctx, cmd.handleExitCoder(ctx, err)
 		}
 		return ctx, cmd.handleUsageError(ctx, err)

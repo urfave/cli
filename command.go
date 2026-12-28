@@ -280,13 +280,8 @@ func (cmd *Command) HasName(name string) bool {
 func (cmd *Command) VisibleCategories() []CommandCategory {
 	ret := []CommandCategory{}
 	for _, category := range newCommandCategories(cmd).Categories() {
-		if visible := func() CommandCategory {
-			if len(category.VisibleCommands()) > 0 {
-				return category
-			}
-			return nil
-		}(); visible != nil {
-			ret = append(ret, visible)
+		if len(category.VisibleCommands()) > 0 {
+			ret = append(ret, category)
 		}
 	}
 	return ret
@@ -359,7 +354,7 @@ func (cmd *Command) checkFlagGroups() error {
 	}
 	for c := cmd; c != nil; c = c.parent {
 		for _, grp := range c.MutuallyExclusiveFlags {
-			if err := grp.check(cmd); err != nil {
+			if err := grp.check(); err != nil {
 				return err
 			}
 		}
@@ -367,76 +362,45 @@ func (cmd *Command) checkFlagGroups() error {
 	return nil
 }
 
-func (cmd *Command) checkRequiredFlag(f Flag) (bool, string) {
-	if rf, ok := f.(RequiredFlag); ok && rf.IsRequired() {
-		flagName := firstName(f)
-		if !f.IsSet() {
-			return false, flagName
-		}
-	}
-	return true, ""
-}
-
-func (cmd *Command) checkAllRequiredFlags() requiredFlagsErr {
-	// The help and completion commands are allowed to run without
-	// enforcement of required flags, since they do not invoke user
-	// actions that depend on those flag values.
+// checkRequiredFlags reports the required flags that are not set, those of cmd
+// before those of its ancestors.
+func (cmd *Command) checkRequiredFlags() error {
 	if cmd.isBuiltin() {
 		return nil
 	}
-	for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
-		if err := pCmd.checkRequiredFlags(); err != nil {
-			return err
+	for c := cmd; c != nil; c = c.parent {
+		if c.SkipFlagParsing {
+			continue
+		}
+		var missing []string
+		for _, f := range c.appliedFlags {
+			if rf, ok := f.(RequiredFlag); ok && rf.IsRequired() && !f.IsSet() {
+				missing = append(missing, firstName(f))
+			}
+		}
+		if len(missing) > 0 {
+			return &errRequired{"flag", missing}
 		}
 	}
 	return nil
 }
 
-func (cmd *Command) checkRequiredFlags() requiredFlagsErr {
-	if cmd.SkipFlagParsing {
-		return nil
-	}
-
-	missingFlags := []string{}
-
-	for _, f := range cmd.appliedFlags {
-		if ok, name := cmd.checkRequiredFlag(f); !ok {
-			missingFlags = append(missingFlags, name)
-		}
-	}
-
-	if len(missingFlags) != 0 {
-		return &errRequiredFlags{missingFlags: missingFlags}
-	}
-
-	return nil
-}
-
-func (cmd *Command) checkRequiredArguments() requiredArgumentsErr {
-	// The help and completion commands are allowed to run without
-	// enforcement of required arguments, since they do not invoke user
-	// actions that depend on those argument values.
+func (cmd *Command) checkRequiredArguments() error {
 	if cmd.isBuiltin() {
 		return nil
 	}
-
-	missingArguments := []string{}
 	// This count-based precheck relies on required single-value arguments
 	// being declared before optional or multi-value arguments, as documented.
 	// Argument.Parse remains the backstop for unsupported orderings.
-	providedArguments := cmd.Args().Len()
-
-	for index, arg := range cmd.Arguments {
-		requiredArg, ok := arg.(requiredArgument)
-		if ok && requiredArg.required() && index >= providedArguments {
-			missingArguments = append(missingArguments, requiredArg.name())
+	var missing []string
+	for _, arg := range cmd.Arguments[min(cmd.NArg(), len(cmd.Arguments)):] {
+		if ra, ok := arg.(requiredArgument); ok && ra.required() {
+			missing = append(missing, ra.name())
 		}
 	}
-
-	if len(missingArguments) != 0 {
-		return &errRequiredArguments{missingArguments: missingArguments}
+	if len(missing) > 0 {
+		return &errRequired{"argument", missing}
 	}
-
 	return nil
 }
 
@@ -448,7 +412,7 @@ func (cmd *Command) NumFlags() int {
 			count++
 		}
 	}
-	return count // cmd.flagSet.NFlag()
+	return count
 }
 
 func (cmd *Command) setMultiValueParsingConfig(f Flag) {
@@ -473,39 +437,25 @@ func (cmd *Command) Set(name, value string) error {
 
 // IsSet determines if the flag was actually set
 func (cmd *Command) IsSet(name string) bool {
-	fl := cmd.lookupFlag(name)
-	if fl == nil {
-		return false
-	}
-
-	return fl.IsSet()
+	f := cmd.lookupFlag(name)
+	return f != nil && f.IsSet()
 }
 
 // LocalFlagNames returns a slice of flag names used in this
 // command.
 func (cmd *Command) LocalFlagNames() []string {
 	names := []string{}
-
-	// Check the flags which have been set via env or file
 	for _, f := range cmd.allFlags() {
-		if f.IsSet() {
-			names = append(names, f.Names()...)
+		if !f.IsSet() {
+			continue
+		}
+		for _, name := range f.Names() {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
 		}
 	}
-
-	// Sort out the duplicates since flag could be set via multiple
-	// paths
-	m := map[string]struct{}{}
-	uniqNames := []string{}
-
-	for _, name := range names {
-		if _, ok := m[name]; !ok {
-			m[name] = struct{}{}
-			uniqNames = append(uniqNames, name)
-		}
-	}
-
-	return uniqNames
+	return names
 }
 
 // FlagNames returns the names of the flags that are set on this command
@@ -514,10 +464,8 @@ func (cmd *Command) LocalFlagNames() []string {
 // by it is set.
 func (cmd *Command) FlagNames() []string {
 	names := []string{}
-
-	lineage := cmd.Lineage()
-	for _, pCmd := range slices.Backward(lineage) {
-		for _, f := range pCmd.allFlags() {
+	for _, c := range commandChain(cmd) {
+		for _, f := range c.allFlags() {
 			if !f.IsSet() {
 				continue
 			}
@@ -530,7 +478,6 @@ func (cmd *Command) FlagNames() []string {
 			}
 		}
 	}
-
 	return names
 }
 

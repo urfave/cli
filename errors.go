@@ -53,36 +53,18 @@ func (m *multiError) Unwrap() []error {
 	return m.Errors()
 }
 
-type requiredFlagsErr interface {
-	error
+// errRequired is the error for flags or arguments that are required and not set.
+type errRequired struct {
+	what    string // "flag" or "argument"
+	missing []string
 }
 
-type errRequiredFlags struct {
-	missingFlags []string
-}
-
-func (e *errRequiredFlags) Error() string {
-	if len(e.missingFlags) == 1 {
-		return fmt.Sprintf("Required flag %q not set", e.missingFlags[0])
+func (e *errRequired) Error() string {
+	plural := ""
+	if len(e.missing) != 1 {
+		plural = "s"
 	}
-	joinedMissingFlags := strings.Join(e.missingFlags, ", ")
-	return fmt.Sprintf("Required flags %q not set", joinedMissingFlags)
-}
-
-type requiredArgumentsErr interface {
-	error
-}
-
-type errRequiredArguments struct {
-	missingArguments []string
-}
-
-func (e *errRequiredArguments) Error() string {
-	if len(e.missingArguments) == 1 {
-		return fmt.Sprintf("Required argument %q not set", e.missingArguments[0])
-	}
-	joinedMissingArguments := strings.Join(e.missingArguments, ", ")
-	return fmt.Sprintf("Required arguments %q not set", joinedMissingArguments)
+	return fmt.Sprintf("Required %s%s %q not set", e.what, plural, strings.Join(e.missing, ", "))
 }
 
 type mutuallyExclusiveGroup struct {
