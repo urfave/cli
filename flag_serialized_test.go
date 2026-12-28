@@ -219,6 +219,16 @@ func TestMapFlagSerializedNotFinite(t *testing.T) {
 	assert.Equal(t, map[string]float64{"a": math.Inf(1), "b": math.Inf(-1), "c": 1.5}, got.Value())
 }
 
+// Serialize writes any list of bytes in base64.
+func TestSliceFlagSerializedBytes(t *testing.T) {
+	list := NewSliceBase[plainByte, NoConfig, anyTextValue[plainByte]](1, 2)
+	assert.Equal(t, slPfx()+`"AQI="`, list.Serialize())
+
+	got := NewSliceBase[plainByte, NoConfig, anyTextValue[plainByte]]()
+	require.NoError(t, got.Set(list.Serialize()))
+	assert.Equal(t, []plainByte{1, 2}, got.Value())
+}
+
 // The parser of an element of an interface type can return nil.
 func TestNilElement(t *testing.T) {
 	list := NewSliceBase[any, NoConfig, anyTextValue[any]]()

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"reflect"
 	"strings"
 )
 
@@ -66,10 +67,10 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 }
 
 func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
-	// JSON has a []uint8 as a base64 string. Arrays from value sources still
-	// need the element parser below.
+	// JSON has a list of bytes as a base64 string. Arrays from value sources
+	// still need the element parser below.
 	var parsed []T
-	if _, ok := any(parsed).([]uint8); ok {
+	if isBytes(reflect.ValueOf(parsed)) {
 		if tok := compactJSON(s); isString(tok) {
 			err := decodeScalar(tok, &parsed)
 			return parsed, err
