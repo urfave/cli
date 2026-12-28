@@ -248,8 +248,9 @@ func (cmd *Command) resolveHelpFlag() Flag {
 }
 
 func (cmd *Command) checkDuplicateFlagNames() error {
-	seen := map[string]struct{}{}
-	for _, fl := range cmd.allFlags() {
+	flags := cmd.allFlags()
+	seen := make(flagNameSet, 2*len(flags))
+	for _, fl := range flags {
 		// Go flags from other packages (AllowExtFlags) can't be renamed
 		// by the user, so a user flag with the same name wins instead.
 		if _, ok := fl.(*extFlag); ok {
@@ -415,13 +416,16 @@ func (cmd *Command) NumFlags() int {
 	return count
 }
 
-func (cmd *Command) setMultiValueParsingConfig(f Flag) {
-	if cf, ok := f.(multiValueParsingConfigSetter); ok {
-		cf.setMultiValueParsingConfig(multiValueParsingConfig{
-			SliceFlagSeparator:        cmd.sliceFlagSeparator(),
-			DisableSliceFlagSeparator: cmd.DisableSliceFlagSeparator,
-			MapFlagKeyValueSeparator:  cmd.mapFlagKeyValueSeparator(),
-		})
+func (cmd *Command) setMultiValueParsingConfig(flags ...Flag) {
+	config := multiValueParsingConfig{
+		SliceFlagSeparator:        cmd.sliceFlagSeparator(),
+		DisableSliceFlagSeparator: cmd.DisableSliceFlagSeparator,
+		MapFlagKeyValueSeparator:  cmd.mapFlagKeyValueSeparator(),
+	}
+	for _, f := range flags {
+		if cf, ok := f.(multiValueParsingConfigSetter); ok {
+			cf.setMultiValueParsingConfig(config)
+		}
 	}
 }
 

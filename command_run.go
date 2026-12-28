@@ -258,6 +258,8 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 // value that does not parse, like one on the command line.
 func (cmd *Command) readSources(flags ...Flag) error {
 	for _, f := range flags {
+		// Not before the loop: if an earlier flag fails, this one keeps what a
+		// command that shares it has set, and help shows that.
 		cmd.setMultiValueParsingConfig(f)
 		wasSet := f.IsSet()
 		if err := f.PostParse(); err != nil && !cmd.completing() {

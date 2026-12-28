@@ -114,6 +114,7 @@ func prepareFishFlags(binary string, owner *Command) []string {
 		}
 	}
 	completions := []string{}
+	condition := fishCommandHelper(binary, owner)
 	for _, f := range flags {
 		// Without an option, the rule would apply to the arguments.
 		if len(f.Names()) == 0 {
@@ -124,7 +125,7 @@ func prepareFishFlags(binary string, owner *Command) []string {
 		fmt.Fprintf(completion,
 			"complete -c %s -n '%s'",
 			binary,
-			fishCommandHelper(binary, owner),
+			condition,
 		)
 
 		fishAddFileFlag(f, completion)

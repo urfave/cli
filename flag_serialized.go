@@ -80,12 +80,12 @@ func appendScalar(b []byte, v reflect.Value) ([]byte, error) {
 		return append(b, "null"...), nil
 	}
 
-	iface := v.Interface()
+	receiver := v
 	if v.CanAddr() {
 		// a method can have a pointer receiver
-		iface = v.Addr().Interface()
+		receiver = v.Addr()
 	}
-	switch m := iface.(type) {
+	switch m := receiver.Interface().(type) {
 	case jsonMarshaler:
 		text, err := m.MarshalJSON()
 		if err != nil {
@@ -411,11 +411,13 @@ func decodeScalar(tok string, p any) error {
 	case !isNumber(tok):
 		what = "bool"
 	}
-	mismatch := fmt.Errorf("json: cannot unmarshal %s into Go value of type %s", what, v.Type())
+	mismatch := func() error {
+		return fmt.Errorf("json: cannot unmarshal %s into Go value of type %s", what, v.Type())
+	}
 
 	if u, ok := p.(encoding.TextUnmarshaler); ok {
 		if !isString(tok) {
-			return mismatch
+			return mismatch()
 		}
 		return u.UnmarshalText([]byte(text))
 	}
@@ -462,12 +464,12 @@ func decodeScalar(tok string, p any) error {
 	case what == "string" && isBytes(v):
 		b, err := base64.StdEncoding.DecodeString(text)
 		if err != nil {
-			return fmt.Errorf("%w: %w", mismatch, err)
+			return fmt.Errorf("%w: %w", mismatch(), err)
 		}
 		v.SetBytes(b)
 		return nil
 	}
-	return mismatch
+	return mismatch()
 }
 
 // scalarSourceText returns the comma-joined text of a list from a map or

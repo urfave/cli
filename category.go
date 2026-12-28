@@ -97,12 +97,13 @@ func newFlagCategories() FlagCategories {
 // no flag has one, there are no categories at all.
 func newFlagCategoriesFromFlags(fs []Flag) FlagCategories {
 	fc := newFlagCategories()
+	fs = visibleFlags(fs)
 	categorized := false
-	for _, f := range visibleFlags(fs) {
+	for _, f := range fs {
 		categorized = categorized || categoryOf(f) != ""
 	}
 	if categorized {
-		for _, f := range visibleFlags(fs) {
+		for _, f := range fs {
 			fc.AddFlag(categoryOf(f), f)
 		}
 	}

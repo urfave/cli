@@ -164,8 +164,9 @@ func (p *parser) parseFlag(token string) error {
 
 	// Every flag of a group has to exist before any of them is set. Otherwise
 	// the error for a group with an undefined flag would depend on the others.
+	flags := make([]Flag, len(names))
 	for i, n := range names {
-		if findFlag(cmd.appliedFlags, n) != nil {
+		if flags[i] = findFlag(cmd.appliedFlags, n); flags[i] != nil {
 			continue
 		}
 		if cmd.completing() || i == 0 && cmd.DefaultCommand != "" {
@@ -176,7 +177,7 @@ func (p *parser) parseFlag(token string) error {
 	}
 
 	for i, n := range names {
-		f := findFlag(cmd.appliedFlags, n)
+		f := flags[i]
 		isLast := i == len(names)-1
 		v := "true"
 		switch {

@@ -42,7 +42,7 @@ func isPersistent(f Flag) bool {
 
 // persistentFlags yields each persistent flag of an ancestor of cmd with the
 // command that defines it, from the parent up to the root. Whether cmd accepts
-// the flag is another question: see inherits.
+// the flag is another question: see inheritedFlags.
 func (cmd *Command) persistentFlags() iter.Seq2[*Command, Flag] {
 	return func(yield func(*Command, Flag) bool) {
 		for owner := cmd.parent; owner != nil; owner = owner.parent {
@@ -55,48 +55,51 @@ func (cmd *Command) persistentFlags() iter.Seq2[*Command, Flag] {
 	}
 }
 
-// inherits reports whether cmd accepts f, a persistent flag of one of its
-// ancestors: cmd must have no flag with any of its names.
-func (cmd *Command) inherits(f Flag) bool {
-	own := cmd.allFlags()
-	return !slices.ContainsFunc(f.Names(), func(name string) bool { return findFlag(own, name) != nil })
+// inheritedFlags returns the persistent flags of its ancestors that cmd, whose
+// own flags are own, accepts: those that share no name with a flag of cmd. If
+// ancestors share a name, the nearest one's flag comes first and is the one
+// that findFlag returns.
+func (cmd *Command) inheritedFlags(own []Flag) []Flag {
+	taken := newFlagNameSet(own)
+	var current *Command
+	var inherited, nearer []Flag
+	for owner, f := range cmd.persistentFlags() {
+		if owner != current {
+			current, nearer = owner, inherited
+		}
+		// cmd or a nearer ancestor can share a flag with owner. List it once,
+		// so that its action runs once.
+		if !taken.hasAny(f.Names()) && !hasFlag(own, f) && !hasFlag(nearer, f) {
+			inherited = append(inherited, f)
+		}
+	}
+	return inherited
 }
 
 // initAppliedFlags collects the flags that the parser accepts for cmd: its own
-// and the ones it inherits. If ancestors share a name, the nearest one's flag
-// comes first and is the one that findFlag returns.
+// and the ones it inherits.
 func (cmd *Command) initAppliedFlags() {
 	cmd.setFlags = map[Flag]struct{}{}
-	cmd.appliedFlags = cmd.allFlags()
-
-	var current *Command
-	var nearer []Flag
-	for owner, f := range cmd.persistentFlags() {
-		if owner != current {
-			current, nearer = owner, cmd.appliedFlags
-		}
-		// cmd or a nearer ancestor can share a flag with owner. Apply it once,
-		// so that its action runs once.
-		if cmd.inherits(f) && !hasFlag(nearer, f) {
-			tracef("applying flag=%[1]q of command=%[2]q (cmd=%[3]q)", f.Names(), owner.Name, cmd.Name)
-			cmd.appliedFlags = append(cmd.appliedFlags, f)
-		}
-	}
+	own := cmd.allFlags()
+	cmd.appliedFlags = append(own, cmd.inheritedFlags(own)...)
 }
 
 // lookupFlag returns the flag that the name means in cmd, for code that reads
 // or sets a flag by name. If there is none, it calls InvalidFlagAccessHandler.
 func (cmd *Command) lookupFlag(name string) Flag {
+	own := cmd.allFlags()
+	if f := findFlag(own, name); f != nil {
+		return f
+	}
 	// The parser gives cmd the persistent flags of its ancestors, even past
 	// an intermediate command with a local flag of the same name.
 	for _, f := range cmd.persistentFlags() {
-		if slices.Contains(f.Names(), name) && cmd.inherits(f) {
+		if names := f.Names(); slices.Contains(names, name) && !newFlagNameSet(own).hasAny(names) {
 			return f
 		}
 	}
-
 	// Local flags of ancestors can be read too, but not set by the parser.
-	for c := cmd; c != nil; c = c.parent {
+	for c := cmd.parent; c != nil; c = c.parent {
 		if f := findFlag(c.allFlags(), name); f != nil {
 			return f
 		}
@@ -111,9 +114,10 @@ func (cmd *Command) VisiblePersistentFlags() []Flag {
 	// Help lists a flag only if each of its names means that flag here. The
 	// completion command accepts the flags, but has no use for them.
 	own := cmd.allFlags()
+	inherited := cmd.inheritedFlags(own)
 	applies := func(f Flag) bool {
 		return !cmd.isCompletionCommand && !hasFlag(own, f) &&
-			!slices.ContainsFunc(f.Names(), func(name string) bool { return cmd.lookupFlag(name) != f })
+			!slices.ContainsFunc(f.Names(), func(name string) bool { return findFlag(inherited, name) != f })
 	}
 	// Unlike the parser, help starts at the root.
 	var flags []Flag
