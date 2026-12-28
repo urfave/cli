@@ -1722,6 +1722,22 @@ func TestRunFromAction(t *testing.T) {
 	}
 }
 
+// A command that an action ran is a root command again in a run of its own.
+func TestRunAfterRunFromAction(t *testing.T) {
+	inner := &Command{Name: "inner", Action: printArgs, Commands: []*Command{{Name: "sub", Action: printArgs}}}
+	assert.Equal(t, "", mustRun(t, &Command{Action: func(ctx context.Context, _ *Command) error {
+		inner.Writer = io.Discard
+		return inner.Run(ctx, []string{"inner"})
+	}}))
+	assert.Equal(t, "app inner", inner.FullName())
+
+	assert.Equal(t, "inner []", mustRun(t, inner))
+	assert.Equal(t, "inner sub []", mustRun(t, inner, "sub"))
+
+	// The parent that lists a command stays.
+	assert.Equal(t, "inner sub []", mustRun(t, inner.Command("sub")))
+}
+
 func TestRunWithoutProgramName(t *testing.T) {
 	for _, name := range []string{"", "app"} {
 		for _, completion := range []bool{false, true} {

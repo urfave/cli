@@ -192,6 +192,13 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 // prepare sets up cmd, and the whole graph if cmd is its root, and resets the
 // state of the last run. It returns the arguments to parse.
 func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Context, []string, error) {
+	running, isNested := ctx.Value(commandContextKey).(*Command)
+	if !isNested && cmd.parent != nil && !slices.Contains(cmd.parent.Commands, cmd) {
+		// An action ran cmd with its context before. This run is not part of
+		// that one.
+		cmd.parent = nil
+	}
+
 	cmd.setupDefaults(osArgs)
 
 	if cmd.StopOnNthArg != nil && *cmd.StopOnNthArg < 0 {
@@ -201,8 +208,8 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 	// An action can pass its context on to run its own command or an ancestor
 	// again, as in cmd.Root().Run(ctx, args). That command keeps the parent it
 	// has, since a link to the running command would close a loop.
-	if v, ok := ctx.Value(commandContextKey).(*Command); ok && !slices.Contains(v.Lineage(), cmd) {
-		cmd.parent = v
+	if isNested && !slices.Contains(running.Lineage(), cmd) {
+		cmd.parent = running
 	}
 	isRoot := cmd.parent == nil
 
