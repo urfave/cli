@@ -84,8 +84,7 @@ func (e *extFlag) TakesValue() bool {
 }
 
 func (e *extFlag) IsBoolFlag() bool {
-	bf, ok := e.f.Value.(boolFlag)
-	return ok && bf.IsBoolFlag()
+	return isBoolFlag(e.f.Value)
 }
 
 func (e *extFlag) IsDefaultVisible() bool {

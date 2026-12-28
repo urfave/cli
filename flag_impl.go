@@ -87,11 +87,7 @@ func (f *FlagBase[T, C, V]) GetValue() string {
 	// Format through a value created with the flag's Config, so that e.g.
 	// IntegerConfig.Base is honored, and given its parsing config, so that a
 	// map flag's default shows the command's key-value separator
-	cv := v.Create(f.Value, new(T), f.Config)
-	if cs, ok := cv.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
-		cs.setMultiValueParsingConfig(*f.multiValueConfig)
-	}
-	if tv, ok := cv.(interface{ ToString(T) string }); ok {
+	if tv, ok := f.newValue(nil).(interface{ ToString(T) string }); ok {
 		return tv.ToString(f.Value)
 	}
 	return v.ToString(f.Value)
@@ -174,9 +170,9 @@ func (f *FlagBase[T, C, V]) setMultiValueParsingConfig(c multiValueParsingConfig
 	}
 }
 
-// newValue creates the flag's value holding the default Value.
-func (f *FlagBase[T, C, V]) newValue() Value {
-	dest := f.Destination
+// newValue creates a value that holds the default Value and stores what it
+// parses in dest, unless that is nil.
+func (f *FlagBase[T, C, V]) newValue(dest *T) Value {
 	if dest == nil {
 		dest = new(T)
 	}
@@ -207,7 +203,7 @@ func (f *FlagBase[T, C, V]) getTypedValue() T {
 }
 
 func (f *FlagBase[T, C, V]) PreParse() error {
-	f.value = f.newValue()
+	f.value = f.newValue(f.Destination)
 	// flag state is per-run: a Command that is run again (tests, REPL,
 	// embedded use) must not carry one run's flags into the next
 	f.count = 0
@@ -275,7 +271,7 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 		if f.Destination != nil {
 			saved = *f.Destination
 		}
-		value := f.newValue()
+		value := f.newValue(f.Destination)
 		if err := value.Set(val); err != nil {
 			if f.Destination != nil {
 				*f.Destination = saved
@@ -383,8 +379,7 @@ func (f *FlagBase[T, C, V]) TakesValue() bool {
 	if f.Destination != nil {
 		*p = *f.Destination
 	}
-	bf, ok := f.creator.Create(f.Value, p, f.Config).(boolFlag)
-	return !ok || !bf.IsBoolFlag()
+	return !isBoolFlag(f.creator.Create(f.Value, p, f.Config))
 }
 
 // takesFile returns true if the flag's value is a file path, for shell completion
@@ -475,8 +470,7 @@ func (f *FlagBase[T, C, VC]) IsBoolFlag() bool {
 	if f.value == nil {
 		return !f.TakesValue()
 	}
-	bf, ok := f.value.(boolFlag)
-	return ok && bf.IsBoolFlag()
+	return isBoolFlag(f.value)
 }
 
 // Count returns the number of times this flag has been invoked

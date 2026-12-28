@@ -170,11 +170,7 @@ func ShowCommandHelpAndExit(ctx context.Context, cmd *Command, command string, c
 
 // DefaultShowCommandHelp is the default implementation of ShowCommandHelp.
 func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName string) error {
-	for _, subCmd := range cmd.Commands {
-		if !subCmd.HasName(commandName) {
-			continue
-		}
-
+	if subCmd := cmd.Command(commandName); subCmd != nil {
 		tmpl := SubcommandHelpTemplate
 		if len(subCmd.VisibleCommands()) == 0 {
 			tmpl = CommandHelpTemplate
@@ -183,31 +179,21 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 		return nil
 	}
 
-	commandNotFound := cmd.commandNotFound()
-	if commandNotFound == nil {
-		errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
-
-		if cmd.suggestEnabled() {
-			// Hidden commands must not be suggested, as in shell completion.
-			var commands []*Command
-			for _, subCmd := range cmd.Commands {
-				if !subCmd.Hidden {
-					commands = append(commands, subCmd)
-				}
-			}
-			// SuggestCommand returns a bare command name, so word the hint
-			// the same way flagSuggestion does for flags.
-			if suggestion := SuggestCommand(commands, commandName); suggestion != "" {
-				errMsg += ". " + fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion)
-			}
-		}
-
-		return Exit(errMsg, 3)
+	if commandNotFound := cmd.commandNotFound(); commandNotFound != nil {
+		commandNotFound(ctx, cmd, commandName)
+		return nil
 	}
 
-	commandNotFound(ctx, cmd, commandName)
-
-	return nil
+	errMsg := fmt.Sprintf("No help topic for '%v'", commandName)
+	if cmd.suggestEnabled() {
+		// Hidden commands must not be suggested, as in shell completion.
+		// SuggestCommand returns a bare command name, so word the hint
+		// the same way flagSuggestion does for flags.
+		if suggestion := SuggestCommand(visibleCommands(cmd.Commands), commandName); suggestion != "" {
+			errMsg += ". " + fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion)
+		}
+	}
+	return Exit(errMsg, 3)
 }
 
 // ShowSubcommandHelpAndExit prints help for the given subcommand via ShowSubcommandHelp and exits with exit code.

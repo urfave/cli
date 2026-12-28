@@ -107,11 +107,7 @@ func prepareFishFlags(binary string, owner *Command) []string {
 	// a subcommand also accepts the persistent flags of its ancestors, which
 	// its help lists as global options, unless it skips flag parsing
 	if !owner.SkipFlagParsing {
-		for _, fl := range owner.VisiblePersistentFlags() {
-			if !hasFlag(flags, fl) {
-				flags = append(flags, fl)
-			}
-		}
+		flags = append(flags, owner.VisiblePersistentFlags()...)
 	}
 	completions := []string{}
 	condition := fishCommandHelper(binary, owner)

@@ -101,11 +101,9 @@ func offset(input string, fixed int) int {
 // to find that offset we find the length of all the rows and use the max
 // to calculate the offset
 func offsetCommands(cmds []*Command, fixed int) int {
-	max := 0
+	longest := 0
 	for _, cmd := range cmds {
-		if n := utf8.RuneCountInString(strings.Join(cmd.Names(), ", ")); n > max {
-			max = n
-		}
+		longest = max(longest, utf8.RuneCountInString(strings.Join(cmd.Names(), ", ")))
 	}
-	return max + fixed
+	return longest + fixed
 }

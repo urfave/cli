@@ -58,11 +58,7 @@ func (f *genericValue) String() string {
 }
 
 func (f *genericValue) IsBoolFlag() bool {
-	if f.val == nil {
-		return false
-	}
-	bf, ok := f.val.(boolFlag)
-	return ok && bf.IsBoolFlag()
+	return isBoolFlag(f.val)
 }
 
 // Generic looks up the value of a local GenericFlag, returns

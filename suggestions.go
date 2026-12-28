@@ -169,6 +169,17 @@ func suggestCommand(commands []*Command, provided string) string {
 	return best.name
 }
 
+// nameWithPrefix returns the first name or alias of cmd that starts with
+// prefix, or "" if there is none.
+func (cmd *Command) nameWithPrefix(prefix string) string {
+	for _, name := range cmd.Names() {
+		if strings.HasPrefix(name, prefix) {
+			return name
+		}
+	}
+	return ""
+}
+
 // matchCommandPrefix returns the command that PrefixMatchCommands runs for
 // prefix, which is not itself the name or alias of a command. It returns nil if
 // no name or alias starts with prefix, and an error if those of several
@@ -185,12 +196,9 @@ func matchCommandPrefix(commands []*Command, prefix string) (*Command, error) {
 			if command.Hidden != hidden {
 				continue
 			}
-			for _, name := range command.Names() {
-				if strings.HasPrefix(name, prefix) {
-					match = command
-					names = append(names, name)
-					break
-				}
+			if name := command.nameWithPrefix(prefix); name != "" {
+				match = command
+				names = append(names, name)
 			}
 		}
 		if len(names) == 1 {

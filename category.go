@@ -66,13 +66,17 @@ func (c *commandCategory) Name() string {
 }
 
 func (c *commandCategory) VisibleCommands() []*Command {
-	var ret []*Command
-	for _, command := range c.commands {
+	return visibleCommands(c.commands)
+}
+
+func visibleCommands(commands []*Command) []*Command {
+	var visible []*Command
+	for _, command := range commands {
 		if !command.Hidden {
-			ret = append(ret, command)
+			visible = append(visible, command)
 		}
 	}
-	return ret
+	return visible
 }
 
 // FlagCategories interface allows for category manipulation

@@ -205,8 +205,9 @@ func (p *parser) parseFlag(token string) error {
 	return nil
 }
 
-func isBoolFlag(f Flag) bool {
-	bf, ok := f.(boolFlag)
+// isBoolFlag reports whether v, a flag or the value of one, needs no argument.
+func isBoolFlag(v any) bool {
+	bf, ok := v.(boolFlag)
 	return ok && bf.IsBoolFlag()
 }
 
@@ -224,9 +225,7 @@ func (p *parser) matchesCommandPrefix(arg string) bool {
 	if !cmd.PrefixMatchCommands || cmd.completing() {
 		return false
 	}
-	hasPrefix := func(child *Command) bool {
-		return slices.ContainsFunc(child.Names(), func(name string) bool { return strings.HasPrefix(name, arg) })
-	}
+	hasPrefix := func(child *Command) bool { return child.nameWithPrefix(arg) != "" }
 	// The suggestion may be a fuzzy match. Only a literal name or alias prefix
 	// hands the remaining flags to a child.
 	if !slices.ContainsFunc(cmd.Commands, hasPrefix) {

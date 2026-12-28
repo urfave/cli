@@ -101,31 +101,20 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	} else if cmd.parent != nil {
 		args = cmd.Args().Slice()
 	}
-	argsLen := len(args)
-	lastArg := ""
+	words := &stringSliceArgs{args}
+	lastArg := words.Get(words.Len() - 1)
 	// os.Args and the arguments passed to Run retain the completion marker,
 	// but a child's parsed arguments have already had it removed.
-	if argsLen > 0 {
-		lastArg = args[argsLen-1]
-		if lastArg == completionFlag && argsLen > 1 {
-			lastArg = args[argsLen-2]
-		}
-	}
-
 	if lastArg == completionFlag {
-		lastArg = ""
+		lastArg = words.Get(words.Len() - 2)
 	}
 
-	if strings.HasPrefix(lastArg, "-") {
+	if strings.HasPrefix(lastArg, "-") && lastArg != completionFlag {
 		tracef("printing flag suggestion for flag[%v] on command %[2]q", lastArg, cmd.Name)
 		flags := cmd.allFlags()
 		known := flags
 		if !cmd.SkipFlagParsing {
-			for _, fl := range cmd.VisiblePersistentFlags() {
-				if !hasFlag(flags, fl) {
-					flags = append(flags, fl)
-				}
-			}
+			flags = append(flags, cmd.VisiblePersistentFlags()...)
 			// The parser also accepts persistent flags that are not suggested:
 			// hidden ones, and those with a name taken by a nearer flag.
 			known = slices.Concat(flags, cmd.appliedFlags)
@@ -236,10 +225,7 @@ func isCompleteFlag(arg string, flags []Flag, allowGroup bool) bool {
 	if hasValue && value == "" {
 		return false
 	}
-	for _, flag := range flags {
-		if !slices.Contains(flag.Names(), name) {
-			continue
-		}
+	if flag := findFlag(flags, name); flag != nil {
 		if hasValue {
 			return true
 		}
@@ -263,10 +249,7 @@ func isCompleteFlag(arg string, flags []Flag, allowGroup bool) bool {
 }
 
 func printCommandSuggestions(commands []*Command, writer io.Writer) {
-	for _, command := range commands {
-		if command.Hidden {
-			continue
-		}
+	for _, command := range visibleCommands(commands) {
 		name := completionEscapeName(command.Name)
 		if usage := completionUsage(command.Usage); len(usage) > 0 {
 			_, _ = fmt.Fprintf(writer, "%s:%s\n", name, usage)

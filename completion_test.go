@@ -146,6 +146,8 @@ func TestCompletionAfterFlag(t *testing.T) {
 		{name: "short alias of a flag without its value", word: "-f"},
 		{name: "flag that starts a longer one", word: "--debug", want: "--debug-level\nsub\n"},
 		{name: "start of a flag", word: "--verb", want: "--verbose\n"},
+		// The user can type the flag that the scripts add.
+		{name: "completion flag", word: completionFlag, want: "sub\n"},
 	}
 	for _, tt := range tests {
 		newCmd := func() *Command {
