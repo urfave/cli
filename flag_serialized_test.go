@@ -207,6 +207,18 @@ func TestMapValueSourceMarshalers(t *testing.T) {
 	}
 }
 
+// JSON has no form for these floats, so they are written as text.
+func TestMapFlagSerializedNotFinite(t *testing.T) {
+	dict := NewMapBase[float64, NoConfig, floatValue[float64]](map[string]float64{"a": math.Inf(1), "b": math.Inf(-1), "c": 1.5, "d": math.NaN()})
+	assert.Equal(t, slPfx()+`{"a":"+Inf","b":"-Inf","c":1.5,"d":"NaN"}`, dict.Serialize())
+
+	got := NewMapBase[float64, NoConfig, floatValue[float64]](nil)
+	require.NoError(t, got.Set(dict.Serialize()))
+	assert.True(t, math.IsNaN(got.Value()["d"]))
+	delete(got.Value(), "d")
+	assert.Equal(t, map[string]float64{"a": math.Inf(1), "b": math.Inf(-1), "c": 1.5}, got.Value())
+}
+
 // The parser of an element of an interface type can return nil.
 func TestNilElement(t *testing.T) {
 	list := NewSliceBase[any, NoConfig, anyTextValue[any]]()

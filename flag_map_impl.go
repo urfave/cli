@@ -96,8 +96,8 @@ func (i *MapBase[T, C, VC]) deserialize(s string) (map[string]T, error) {
 	for n, tok := range values {
 		var elem T
 		err := decodeScalar(tok, &elem)
-		if text, textErr := tokenText(tok); err != nil && textErr == nil && isString(tok) && !isScalarType[T]() {
-			// Serialize wrote the text of an element that is not a scalar.
+		if text, textErr := tokenText(tok); err != nil && textErr == nil && isString(tok) && (!isScalarType[T]() || isNotFinite(text)) {
+			// Serialize wrote the text of an element that JSON has no form for.
 			elem, err = i.elems.parseExact(text)
 		}
 		if err != nil {
@@ -127,21 +127,19 @@ func (i *MapBase[T, C, VC]) serialize() (string, error) {
 	if i.dict == nil || *i.dict == nil {
 		return "null", nil
 	}
+	keys := sortedKeys(*i.dict)
+	nested := func(n int) string { return i.elems.toString((*i.dict)[keys[n]]) }
 	b := []byte{'{'}
-	for n, k := range sortedKeys(*i.dict) {
+	for n, k := range keys {
 		if n > 0 {
 			b = append(b, ',')
 		}
 		b = append(appendString(b, k), ':')
 		// T can be any type of the user
-		next, err := appendScalar(b, reflect.ValueOf((*i.dict)[k]))
-		if err == errNested {
-			next, err = appendString(b, i.elems.toString((*i.dict)[k])), nil
-		}
-		if err != nil {
+		var err error
+		if b, err = appendElement(b, reflect.ValueOf((*i.dict)[k]), n, nested); err != nil {
 			return "", err
 		}
-		b = next
 	}
 	return string(append(b, '}')), nil
 }

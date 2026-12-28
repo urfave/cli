@@ -158,6 +158,21 @@ func isEndless(v reflect.Value) bool {
 	return false
 }
 
+// appendElement appends the JSON of v, an element of a list or a map. What JSON
+// has no form for becomes a string that the flag's own parser reads: a float
+// that is not finite, and an array or an object if nested is not nil, which
+// returns the text of the element with the index i.
+func appendElement(b []byte, v reflect.Value, i int, nested func(i int) string) ([]byte, error) {
+	next, err := appendScalar(b, v)
+	switch {
+	case err == errNotFinite && v.CanFloat():
+		return appendString(b, fmt.Sprint(v.Float())), nil
+	case err == errNested && nested != nil:
+		return appendString(b, nested(i)), nil
+	}
+	return next, err
+}
+
 func appendFloat(b []byte, f float64, bits int) ([]byte, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return nil, errNotFinite
@@ -174,6 +189,12 @@ func appendFloat(b []byte, f float64, bits int) ([]byte, error) {
 	}
 	text := strconv.FormatFloat(f, format, -1, bits)
 	return append(b, strings.Replace(text, "e-0", "e-", 1)...), nil
+}
+
+// isNotFinite reports whether text is what appendElement writes for a float that
+// is not finite.
+func isNotFinite(text string) bool {
+	return text == "NaN" || text == "+Inf" || text == "-Inf"
 }
 
 // isBytes reports whether JSON has the list v as one base64 string, as a list
@@ -221,17 +242,10 @@ func serializeList(list any, nested func(i int) string) (string, error) {
 		if elem.Kind() == reflect.Interface {
 			elem = elem.Elem()
 		}
-		next, err := appendScalar(b, elem)
-		switch {
-		case err == errNotFinite && elem.CanFloat():
-			// the flag's own parser reads it
-			next = appendString(b, fmt.Sprint(elem.Float()))
-		case err == errNested && nested != nil:
-			next = appendString(b, nested(i))
-		case err != nil:
+		var err error
+		if b, err = appendElement(b, elem, i, nested); err != nil {
 			return "", err
 		}
-		b = next
 	}
 	return string(append(b, ']')), nil
 }
