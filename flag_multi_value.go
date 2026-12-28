@@ -62,7 +62,7 @@ func (m *multiValue[T, C, VC]) parseExact(text string) (T, error) {
 		var zero T
 		return zero, err
 	}
-	return m.element.Get().(T), nil
+	return typedValue[T](m.element.Get()), nil
 }
 
 // format returns the text of one element for help. An empty element is quoted,

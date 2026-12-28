@@ -186,13 +186,18 @@ func (f *FlagBase[T, C, V]) getTypedValue() T {
 	if generic, ok := f.value.(*genericValue); ok {
 		value = generic.val
 	}
-	// A GenericFlag or TextFlag without a value returns a nil interface,
-	// which has no dynamic type for the assertion below.
-	if value == nil && isInterface[T]() {
+	return typedValue[T](value)
+}
+
+// typedValue returns v, which the Get method of a [Value] returned, as a T. If T
+// is an interface type, v can be nil, as for a GenericFlag or TextFlag without a
+// value. It has no dynamic type for the assertion then.
+func typedValue[T any](v any) T {
+	if v == nil && isInterface[T]() {
 		var zero T
 		return zero
 	}
-	return value.(T)
+	return v.(T)
 }
 
 func (f *FlagBase[T, C, V]) PreParse() error {

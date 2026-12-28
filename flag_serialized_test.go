@@ -206,3 +206,24 @@ func TestMapValueSourceMarshalers(t *testing.T) {
 		})
 	}
 }
+
+// The parser of an element of an interface type can return nil.
+func TestNilElement(t *testing.T) {
+	list := NewSliceBase[any, NoConfig, anyTextValue[any]]()
+	require.NoError(t, list.Set("null"))
+	assert.Equal(t, []any{nil}, list.Value())
+
+	dict := NewMapBase[any, NoConfig, anyTextValue[any]](nil)
+	require.NoError(t, dict.Set("a=null"))
+	assert.Equal(t, map[string]any{"a": nil}, dict.Value())
+
+	arg := &ArgumentBase[any, NoConfig, anyTextValue[any]]{Name: "arg", Value: 1}
+	_, err := arg.Parse([]string{"null"})
+	require.NoError(t, err)
+	assert.Nil(t, arg.Get())
+
+	args := &ArgumentsBase[any, NoConfig, anyTextValue[any]]{Name: "args", Max: -1}
+	_, err = args.Parse([]string{"null"})
+	require.NoError(t, err)
+	assert.Equal(t, []any{nil}, args.Get())
+}
