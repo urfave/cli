@@ -19,28 +19,6 @@ type boolFlag interface {
 	IsBoolFlag() bool
 }
 
-type multiValueParsingConfig struct {
-	// SliceFlagSeparator is used to customize the separator for SliceFlag, the default is ","
-	SliceFlagSeparator string
-	// DisableSliceFlagSeparator is used to disable SliceFlagSeparator, the default is false
-	DisableSliceFlagSeparator bool
-	// MapFlagKeyValueSeparator is used to customize the separator for MapFlag, the default is "="
-	MapFlagKeyValueSeparator string
-}
-
-// mapKeyValueSeparator returns the separator between a map flag's keys and values
-func (c multiValueParsingConfig) mapKeyValueSeparator() string {
-	if c.MapFlagKeyValueSeparator == "" {
-		return defaultMapFlagKeyValueSeparator
-	}
-	return c.MapFlagKeyValueSeparator
-}
-
-type multiValueParsingConfigSetter interface {
-	// configuration of parsing
-	setMultiValueParsingConfig(c multiValueParsingConfig)
-}
-
 // ValueCreator is responsible for creating a flag.Value emulation
 // as well as custom formatting
 //
