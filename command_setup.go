@@ -50,14 +50,17 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	}
 
 	if cmd.AllowExtFlags {
-		// add global flags added by other packages
+		// add global flags added by other packages, except for test flags and
+		// flags whose name a flag of this command or a persistent flag of an
+		// ancestor already has, as that flag wins. An ancestor's Go flags are
+		// persistent too.
+		taken := flagNameSet{}
+		taken.addFlags(cmd.allFlags())
+		for _, f := range cmd.persistentFlags() {
+			taken.add(f.Names())
+		}
 		flag.VisitAll(func(f *flag.Flag) {
-			// skip test flags, and flags whose name a flag of this command
-			// or a persistent flag of an ancestor already has, as that flag
-			// wins. An ancestor's Go flags are persistent too.
-			if !strings.HasPrefix(f.Name, ignoreFlagPrefix) &&
-				!flagNamesInUse(cmd.allFlags(), []string{f.Name}) &&
-				!cmd.hasPersistentFlagNameOnAncestor(f.Name) {
+			if !strings.HasPrefix(f.Name, ignoreFlagPrefix) && !taken.containsAny([]string{f.Name}) {
 				cmd.Flags = append(cmd.Flags, &extFlag{f: f, set: flag.CommandLine.Set})
 			}
 		})
@@ -176,18 +179,6 @@ func (cmd *Command) setupSubcommand() {
 	}
 }
 
-func flagNamesInUse(flags []Flag, names []string) bool {
-	for _, name := range names {
-		for _, fl := range flags {
-			if slices.Contains(fl.Names(), name) {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
 func (cmd *Command) ensureHelp() {
 	helpCommand := buildHelpCommand(true)
 
@@ -261,21 +252,10 @@ func (taken flagNameSet) containsAny(names []string) bool {
 // from ancestors (excluding an ancestor's own auto-added help flag).
 func (cmd *Command) collectHelpConflictNames(taken flagNameSet) {
 	taken.addFlags(cmd.allFlags())
-	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
-		for _, fl := range pCmd.allFlags() {
-			if fl == pCmd.helpFlag {
-				continue
-			}
-			pfl, ok := fl.(LocalFlag)
-			if !ok || pfl.IsLocal() {
-				continue
-			}
-			// If a nearer flag shadows any name, don't reserve the
-			// other aliases of this flag.
-			names := fl.Names()
-			if taken.containsAny(names) {
-				continue
-			}
+	for owner, f := range cmd.persistentFlags() {
+		// If a nearer flag shadows any name, don't reserve the other aliases
+		// of this flag.
+		if names := f.Names(); f != owner.helpFlag && !taken.containsAny(names) {
 			taken.add(names)
 		}
 	}

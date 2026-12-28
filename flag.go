@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -384,10 +383,6 @@ func firstName(fl Flag) string {
 		return names[0]
 	}
 	return ""
-}
-
-func hasFlag(flags []Flag, fl Flag) bool {
-	return slices.Contains(flags, fl)
 }
 
 func flagSplitMultiValues(val string, sliceSeparator string, disableSliceSeparator bool) []string {

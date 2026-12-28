@@ -23,25 +23,6 @@ func flagFromError(err error) (string, error) {
 	return trimmed, nil
 }
 
-func (cmd *Command) initAppliedFlags() {
-	cmd.setFlags = map[Flag]struct{}{}
-	cmd.appliedFlags = cmd.allFlags()
-
-	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
-		// cmd or a nearer ancestor can share a flag with pCmd. Apply it once,
-		// so that its action runs once.
-		nearer := cmd.appliedFlags
-		for _, fl := range pCmd.allFlags() {
-			if !cmd.inherits(fl) || hasFlag(nearer, fl) {
-				continue
-			}
-
-			tracef("applying as persistent flag=%[1]q (cmd=%[2]q)", fl.Names(), cmd.Name)
-			cmd.appliedFlags = append(cmd.appliedFlags, fl)
-		}
-	}
-}
-
 func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Command, error)) (Args, error) {
 	tracef("parsing flags from arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
 
@@ -140,7 +121,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 			_, flagVal, _ = strings.Cut(rargs[0], "=")
 		}
 
-		f := cmd.lookupAppliedFlag(flagName)
+		f := findFlag(cmd.appliedFlags, flagName)
 		// found a flag matching given flagName
 		if f != nil {
 			tracef("Trying flag type (fName=%[1]q) (type=%[2]T)", flagName, f)
@@ -202,7 +183,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 		// otherwise a group holding an unknown flag is reported by whichever
 		// of its flags happens to be examined first
 		for index, c := range flagName {
-			if sf := cmd.lookupAppliedFlag(string(c)); sf == nil {
+			if sf := findFlag(cmd.appliedFlags, string(c)); sf == nil {
 				if index == 0 && cmd.DefaultCommand != "" {
 					posArgs = append(posArgs, rargs...)
 					return &stringSliceArgs{posArgs}, nil
@@ -220,7 +201,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 		// try to split the flags
 		for index, c := range flagName {
 			// the check above has already found every flag of the group
-			sf := cmd.lookupAppliedFlag(string(c))
+			sf := findFlag(cmd.appliedFlags, string(c))
 			if fb, ok := sf.(boolFlag); ok && fb.IsBoolFlag() {
 				// the value after "=" belongs to the last flag of the group,
 				// so a bool flag before it is just set

@@ -175,8 +175,13 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	var rargs Args = &stringSliceArgs{v: osArgs}
 	var args Args = &stringSliceArgs{rargs.Tail()}
 
+	var inherited []Flag
+	for _, f := range cmd.persistentFlags() {
+		inherited = append(inherited, f)
+	}
 	for _, f := range cmd.allFlags() {
-		if cmd.hasPersistentFlagOnAncestor(f) {
+		// An ancestor that shares the flag has set it up and may have set it.
+		if hasFlag(inherited, f) {
 			continue
 		}
 		if err := f.PreParse(); err != nil {
