@@ -1392,6 +1392,19 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 	}
 }
 
+func TestRunReadArgsFromStdinKeepsArguments(t *testing.T) {
+	args := append(make([]string, 0, 4), "app", "a")
+	var out bytes.Buffer
+	require.NoError(t, (&Command{
+		ReadArgsFromStdin: true,
+		Reader:            strings.NewReader("b c"),
+		Writer:            &out,
+		Action:            printArgs,
+	}).Run(t.Context(), args))
+	assert.Equal(t, `app ["a" "b" "c"]`, out.String())
+	assert.Equal(t, []string{"app", "a", "", ""}, args[:4])
+}
+
 func TestRunReadArgsFromStdinPreservesInputAfterTerminator(t *testing.T) {
 	tests := []struct {
 		name    string

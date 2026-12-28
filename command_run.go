@@ -219,7 +219,7 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 			if err != nil {
 				return ctx, nil, err
 			}
-			osArgs = append(osArgs, args...)
+			osArgs = slices.Concat(osArgs, args) // osArgs is the caller's
 		}
 	}
 
