@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
-	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -172,18 +169,6 @@ func DefaultShowRootCommandHelp(cmd *Command) error {
 	HelpPrinterCustom(cmd.rootWriter(), tmpl, cmd.Root(), customAppData())
 
 	return nil
-}
-
-func cliArgContains(flagName string, args []string) bool {
-	for name := range strings.SplitSeq(flagName, ",") {
-		name = strings.TrimSpace(name)
-		count := min(utf8.RuneCountInString(name), 2)
-		flag := fmt.Sprintf("%s%s", strings.Repeat("-", count), name)
-		if slices.Contains(args, flag) {
-			return true
-		}
-	}
-	return false
 }
 
 // ShowCommandHelpAndExit exits with code after showing help via ShowCommandHelp.

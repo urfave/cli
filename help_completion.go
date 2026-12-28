@@ -181,7 +181,7 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 			// reuse this count to generate single - or -- in flag completion
 			count := min(utf8.RuneCountInString(name), 2)
 			// match if last argument matches this flag and it is not repeated
-			if strings.HasPrefix(name, cur) && cur != name /* && !cliArgContains(name, os.Args)*/ {
+			if strings.HasPrefix(name, cur) && cur != name {
 				flagCompletion := completionEscapeName(fmt.Sprintf("%s%s", strings.Repeat("-", count), name))
 				if usage != "" {
 					flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)

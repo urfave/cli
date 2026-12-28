@@ -66,10 +66,6 @@ func (c *commandCategory) Name() string {
 }
 
 func (c *commandCategory) VisibleCommands() []*Command {
-	if c.commands == nil {
-		c.commands = []*Command{}
-	}
-
 	var ret []*Command
 	for _, command := range c.commands {
 		if !command.Hidden {

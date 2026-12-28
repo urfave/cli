@@ -53,30 +53,26 @@ func prefixedNames(names []string, placeholder string) string {
 	return prefixed.String()
 }
 
-func envFormat(envVars []string, prefix, sep, suffix string) string {
-	if len(envVars) > 0 {
-		return fmt.Sprintf(" [%s%s%s]", prefix, strings.Join(envVars, sep), suffix)
+// envHint names the variables the way the user's shell does: as %NAME% in
+// cmd.exe, and as $NAME in other shells, which on Windows means PowerShell.
+func envHint(envVars []string, goos, psHome string) string {
+	switch {
+	case len(envVars) == 0:
+		return ""
+	case goos == "windows" && psHome == "":
+		return " [%" + strings.Join(envVars, "%, %") + "%]"
 	}
-	return ""
-}
-
-func defaultEnvFormat(envVars []string) string {
-	return envFormat(envVars, "$", ", $", "")
+	return " [$" + strings.Join(envVars, ", $") + "]"
 }
 
 func withEnvHint(envVars []string, str string) string {
-	envText := ""
-	if runtime.GOOS != "windows" || os.Getenv("PSHOME") != "" {
-		envText = defaultEnvFormat(envVars)
-	} else {
-		envText = envFormat(envVars, "%", "%, %", "%")
-	}
+	hint := envHint(envVars, runtime.GOOS, os.Getenv("PSHOME"))
 	// A flag with no usage text: the hint starts the usage column, so it
 	// must not add a space in front of it.
 	if strings.HasSuffix(str, "\t") {
-		envText = strings.TrimPrefix(envText, " ")
+		hint = strings.TrimPrefix(hint, " ")
 	}
-	return str + envText
+	return str + hint
 }
 
 func withFileHint(filePath, str string) string {
@@ -85,10 +81,6 @@ func withFileHint(filePath, str string) string {
 		fileText = fmt.Sprintf(" [%s]", filePath)
 	}
 	return str + fileText
-}
-
-func formatDefault(format string) string {
-	return " (default: " + format + ")"
 }
 
 func (f *FlagBase[T, C, V]) onlyOnce() bool { return f.OnlyOnce }
@@ -117,9 +109,9 @@ func stringifyFlag(f Flag) string {
 	if rf, ok := f.(RequiredFlag); !ok || !rf.IsRequired() {
 		if df.IsDefaultVisible() {
 			if s := df.GetDefaultText(); s != "" {
-				defaultValueString = fmt.Sprintf(formatDefault("%s"), s)
+				defaultValueString = " (default: " + s + ")"
 			} else if df.TakesValue() && df.GetValue() != "" {
-				defaultValueString = fmt.Sprintf(formatDefault("%s"), df.GetValue())
+				defaultValueString = " (default: " + df.GetValue() + ")"
 			}
 		}
 	}

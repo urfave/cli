@@ -312,7 +312,7 @@ func printableValue(v any) string {
 	return fmt.Sprint(rv.Interface())
 }
 
-func renderFishCompletion(w io.Writer, data *fishCommandCompletionTemplate) error {
+func renderFishCompletion(data *fishCommandCompletionTemplate) (string, error) {
 	name := data.Command.Name
 	var b strings.Builder
 	b.WriteString("# " + name + " fish shell completion\n\n" +
@@ -331,7 +331,5 @@ func renderFishCompletion(w io.Writer, data *fishCommandCompletionTemplate) erro
 	for _, c := range data.Completions {
 		b.WriteString(c + "\n")
 	}
-
-	_, err := io.WriteString(w, b.String())
-	return err
+	return b.String(), nil
 }

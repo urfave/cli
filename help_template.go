@@ -188,12 +188,15 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 	_ = w.Flush()
 }
 
-func renderFishCompletion(w io.Writer, data *fishCommandCompletionTemplate) error {
-	const name = "cli"
-	t, err := template.New(name).Parse(FishCompletionTemplate)
+func renderFishCompletion(data *fishCommandCompletionTemplate) (string, error) {
+	t, err := template.New("cli").Parse(FishCompletionTemplate)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	return t.ExecuteTemplate(w, name, data)
+	var w strings.Builder
+	if err := t.Execute(&w, data); err != nil {
+		return "", err
+	}
+	return w.String(), nil
 }

@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -16,20 +14,6 @@ func (cmd *Command) ToFishCompletion() (string, error) {
 	// the parent links that are otherwise only set up by Run
 	cmd.setupCommandGraph()
 
-	var w bytes.Buffer
-	if err := cmd.writeFishCompletionTemplate(&w); err != nil {
-		return "", err
-	}
-	return w.String(), nil
-}
-
-type fishCommandCompletionTemplate struct {
-	Command     *Command
-	Completions []string
-	AllCommands []string
-}
-
-func (cmd *Command) writeFishCompletionTemplate(w io.Writer) error {
 	// Add global flags
 	completions := prepareFishFlags(cmd.Name, cmd)
 
@@ -56,11 +40,17 @@ func (cmd *Command) writeFishCompletionTemplate(w io.Writer) error {
 		toplevelCommandNames = append(toplevelCommandNames, child.Names()...)
 	}
 
-	return renderFishCompletion(w, &fishCommandCompletionTemplate{
+	return renderFishCompletion(&fishCommandCompletionTemplate{
 		Command:     cmd,
 		Completions: completions,
 		AllCommands: toplevelCommandNames,
 	})
+}
+
+type fishCommandCompletionTemplate struct {
+	Command     *Command
+	Completions []string
+	AllCommands []string
 }
 
 func prepareFishCommands(binary string, parent *Command) []string {

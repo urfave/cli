@@ -251,3 +251,11 @@ func TestFlagEnvHinter(t *testing.T) {
 	f.Sources = EnvVars("APP_FLAG", "OLD_FLAG")
 	assert.Equal(t, "env: [APP_FLAG OLD_FLAG], str: --flag string\t", f.String())
 }
+
+func TestEnvHint(t *testing.T) {
+	vars := []string{"APP_A", "APP_B"}
+	assert.Equal(t, " [$APP_A, $APP_B]", envHint(vars, "linux", ""))
+	assert.Equal(t, " [%APP_A%, %APP_B%]", envHint(vars, "windows", ""))
+	assert.Equal(t, " [$APP_A, $APP_B]", envHint(vars, "windows", `C:\Program Files\PowerShell\7`), "PowerShell")
+	assert.Empty(t, envHint(nil, "windows", ""))
+}

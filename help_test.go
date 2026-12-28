@@ -634,28 +634,6 @@ func TestVersionPrinter(t *testing.T) {
 	assert.Equal(t, "v1.2.3", mustRun(t, &Command{Version: "1.2.3"}, "--version"))
 }
 
-func TestCliArgContains(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want bool
-	}{
-		{name: ""},
-		{name: "f"},
-		{name: "f", args: []string{"g", "foo", "f"}},
-		{name: "f", args: []string{"-f", "foo", "f"}, want: true},
-		{name: "f", args: []string{"g", "-f", "f"}, want: true},
-		{name: "fh", args: []string{"g", "f", "--fh"}, want: true},
-		{name: "fhg", args: []string{"-fhg", "f", "fh"}},
-		{name: "fhg", args: []string{"--fhg", "f", "fh"}, want: true},
-	}
-	for _, tt := range tests {
-		t.Run(fmt.Sprint(tt.name, tt.args), func(t *testing.T) {
-			assert.Equal(t, tt.want, cliArgContains(tt.name, tt.args))
-		})
-	}
-}
-
 func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {
 	cmd := &Command{
 		Name:      "app",
