@@ -106,6 +106,24 @@ func TestCategoriesOfFlags(t *testing.T) {
 		assert.Equal(t, []string{": help name", "format: json", "net: host port"}, visible(cmd))
 	})
 
+	t.Run("case-insensitive category and flag order", func(t *testing.T) {
+		cmd := &Command{Flags: []Flag{
+			&StringFlag{Name: "aaa", Category: "Zebra"},
+			&StringFlag{Name: "Zulu", Category: "apple"},
+			&StringFlag{Name: "apple", Category: "apple"},
+		}}
+		assert.Equal(t, []string{"apple: apple Zulu", "Zebra: aaa"}, visible(cmd))
+	})
+
+	t.Run("flags sorted by name, also with a one-letter name", func(t *testing.T) {
+		cmd := &Command{Flags: []Flag{
+			&StringFlag{Name: "zap", Category: "net"},
+			&StringFlag{Name: "b", Aliases: []string{"bravo"}, Category: "net"},
+			&StringFlag{Name: "apple", Category: "net"},
+		}}
+		assert.Equal(t, []string{"net: apple b zap"}, visible(cmd))
+	})
+
 	t.Run("visible flag without CategorizableFlag", func(t *testing.T) {
 		cmd := &Command{Flags: []Flag{
 			&visibleStubFlag{stubFlag{name: "custom"}},
@@ -113,7 +131,7 @@ func TestCategoriesOfFlags(t *testing.T) {
 		}}
 		out := mustRun(t, cmd, "--help")
 		assert.Contains(t, out, "stub:custom")
-		assert.Equal(t, []string{": help custom", "net: port"}, visible(cmd))
+		assert.Equal(t, []string{": custom help", "net: port"}, visible(cmd))
 	})
 
 	t.Run("no categories", func(t *testing.T) {

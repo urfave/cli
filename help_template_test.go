@@ -98,35 +98,17 @@ func TestHelpTemplateDefaultFuncs(t *testing.T) {
 	}
 }
 
-func TestHelpTemplateParseError(t *testing.T) {
-	t.Setenv("CLI_TEMPLATE_ERROR_DEBUG", "true")
-
+func TestHelpNindentFunc(t *testing.T) {
 	tests := []struct {
-		name  string
-		templ *string
+		spaces      int
+		input, want string
 	}{
-		{"helpNameTemplate", &helpNameTemplate},
-		{"argsTemplate", &argsTemplate},
-		{"usageTemplate", &usageTemplate},
-		{"descriptionTemplate", &descriptionTemplate},
-		{"visibleCommandTemplate", &visibleCommandTemplate},
-		{"copyrightTemplate", &copyrightTemplate},
-		{"versionTemplate", &versionTemplate},
-		{"visibleFlagCategoryTemplate", &visibleFlagCategoryTemplate},
-		{"visibleGlobalFlagCategoryTemplate", &visibleFlagCategoryTemplate},
-		{"visibleFlagTemplate", &visibleFlagTemplate},
-		{"visiblePersistentFlagTemplate", &visiblePersistentFlagTemplate},
-		{"authorsTemplate", &authorsTemplate},
-		{"visibleCommandCategoryTemplate", &visibleCommandCategoryTemplate},
+		{0, "foo", "\nfoo"},
+		{0, "foo\n", "\nfoo\n"},
+		{2, "foo", "\n  foo"},
+		{3, "foo\n", "\n   foo\n   "},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			errOut := captureErrWriter(t)
-			swap(t, tt.templ, "{{junk")
-
-			DefaultPrintHelpCustom(io.Discard, "", nil, nil)
-			assert.Contains(t, errOut.String(), "CLI TEMPLATE ERROR: ")
-			assert.Contains(t, errOut.String(), "template: "+tt.name+":1:")
-		})
+		assert.Equal(t, tt.want, nindent(tt.spaces, tt.input))
 	}
 }

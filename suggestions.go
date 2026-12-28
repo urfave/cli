@@ -104,61 +104,80 @@ func jaroWinkler(left, right string) float64 {
 	return jaroDist + 0.1*prefixMatch*(1.0-jaroDist)
 }
 
-func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
-	distance := 0.0
-	suggestion := ""
+// flagSuggestion returns the text that suggests another flag if err reports an
+// undefined one, or "" if there is nothing to suggest.
+func (cmd *Command) flagSuggestion(err error) string {
+	name, ok := err.(undefinedFlagError)
+	if !ok || !cmd.suggestEnabled() {
+		return ""
+	}
+	// Suggest from the flags the parser accepts, which include flags in
+	// mutually exclusive groups and persistent flags of ancestors.
+	suggestion := SuggestFlag(cmd.appliedFlags, string(name), cmd.hideHelp())
+	if suggestion == "" {
+		return ""
+	}
+	return fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion) + "\n\n"
+}
 
-	consider := func(flag Flag) {
-		if vf, ok := flag.(VisibleFlag); ok && !vf.IsVisible() {
-			return
+// closest is the name that is most similar to another one. If several are, it is
+// the first of them.
+type closest struct {
+	name       string
+	similarity float64
+}
+
+func (c *closest) consider(names []string, provided string) {
+	for _, name := range names {
+		if s := jaroWinkler(name, provided); s > c.similarity {
+			*c = closest{name, s}
 		}
-		for _, name := range flag.Names() {
-			newDistance := jaroWinkler(name, provided)
-			if newDistance > distance {
-				distance = newDistance
-				suggestion = name
+	}
+}
+
+func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
+	var best closest
+	consider := func(flags ...Flag) {
+		for _, flag := range flags {
+			if !isHidden(flag) {
+				best.consider(flag.Names(), provided)
 			}
 		}
 	}
 
 	// Score help after the first flag to preserve the order used to break ties.
-	if len(flags) > 0 {
-		consider(flags[0])
-		flags = flags[1:]
-	}
+	first := min(1, len(flags))
+	consider(flags[:first]...)
 	if !hideHelp && HelpFlag != nil {
 		consider(HelpFlag)
 	}
-	for _, flag := range flags {
-		consider(flag)
-	}
-
-	if len(suggestion) == 0 {
+	consider(flags[first:]...)
+	if best.name == "" {
 		return ""
 	}
-
-	// Use the same rune-counting rule that drives the help output
-	// (prefixFor) so that a single-rune name is suggested as a short flag
-	// regardless of how many bytes that rune is encoded in.
-	return prefixFor(suggestion) + suggestion
+	return prefixFor(best.name) + best.name
 }
 
 // suggestCommand takes a list of commands and a provided string to suggest a
 // command name. The help command is one of the commands unless it is hidden,
 // and then it must not be suggested, as it does not exist.
-func suggestCommand(commands []*Command, provided string) (suggestion string) {
-	distance := 0.0
+func suggestCommand(commands []*Command, provided string) string {
+	var best closest
 	for _, command := range commands {
-		for _, name := range command.Names() {
-			newDistance := jaroWinkler(name, provided)
-			if newDistance > distance {
-				distance = newDistance
-				suggestion = name
-			}
+		best.consider(command.Names(), provided)
+	}
+	return best.name
+}
+
+// nameWithPrefix returns the first name or alias of cmd that starts with
+// prefix, or "" if there is none.
+func (cmd *Command) nameWithPrefix(prefix string) string {
+	for _, name := range cmd.Names() {
+		if strings.HasPrefix(name, prefix) {
+			return name
 		}
 	}
-
-	return suggestion
+	return ""
 }
 
 // matchCommandPrefix returns the command that PrefixMatchCommands runs for
@@ -177,12 +196,9 @@ func matchCommandPrefix(commands []*Command, prefix string) (*Command, error) {
 			if command.Hidden != hidden {
 				continue
 			}
-			for _, name := range command.Names() {
-				if strings.HasPrefix(name, prefix) {
-					match = command
-					names = append(names, name)
-					break
-				}
+			if name := command.nameWithPrefix(prefix); name != "" {
+				match = command
+				names = append(names, name)
 			}
 		}
 		if len(names) == 1 {

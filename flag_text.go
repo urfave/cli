@@ -77,11 +77,5 @@ func (t *textValue) String() string {
 
 // Text looks up the value of a local TextFlag, returns nil if not found
 func (cmd *Command) Text(name string) TextMarshalUnmarshaler {
-	if v, ok := cmd.Value(name).(TextMarshalUnmarshaler); ok {
-		tracef("text available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
-		return v
-	}
-
-	tracef("text NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)
-	return nil
+	return valueAs[TextMarshalUnmarshaler](cmd.Value(name))
 }

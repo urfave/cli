@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 
@@ -143,33 +141,14 @@ func TestCompletionCommandUnknown(t *testing.T) {
 }
 
 func TestCompletionCommandShellOrder(t *testing.T) {
-	// Building the subcommands from the shellCompletions map would list them
-	// in a random order.
-	for range 10 {
-		var shells []string
-		for _, sub := range buildCompletionCommand("app", "completion").Commands {
-			shells = append(shells, sub.Name)
-		}
-		assert.Equal(t, []string{"bash", "zsh", "fish", "pwsh"}, shells)
+	var shells []string
+	for _, sub := range buildCompletionCommand("app", "completion").Commands {
+		shells = append(shells, sub.Name)
 	}
-
-	// Each of them has a script.
-	assert.ElementsMatch(t, completionShells, slices.Collect(maps.Keys(shellCompletions)))
+	assert.Equal(t, []string{"bash", "zsh", "fish", "pwsh"}, shells)
 }
 
 func TestCompletionCommandErrors(t *testing.T) {
-	t.Run("the script cannot be rendered", func(t *testing.T) {
-		codes := captureExit(t)
-		swap(t, &completionShells, []string{"broken"})
-		swap(t, &shellCompletions, map[string]renderCompletion{
-			"broken": func(*Command, string) (string, error) { return "", errors.New("no script") },
-		})
-
-		_, err := run(t, &Command{EnableShellCompletion: true}, "completion", "broken")
-		assert.EqualError(t, err, "no script")
-		assert.Equal(t, []int{1}, *codes)
-	})
-
 	t.Run("the script cannot be written", func(t *testing.T) {
 		codes := captureExit(t)
 		r, w := io.Pipe()

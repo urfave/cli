@@ -75,6 +75,10 @@ func TestHelpTopic(t *testing.T) {
 		{"group -h help", "command: app group help"},
 		{"group sub help help", "command: app group sub help"},
 		{"group sub -h help", "command: app group sub help"},
+		{"-h help leaf", "command: app leaf"},
+		{"-h help group sub", "command: app group sub"},
+		{"-h group help sub", "command: app group sub"},
+		{"-h help nope", "command: app help"},
 
 		// Arguments that do not name a command are ignored.
 		{"--help nope", "root: app"},
@@ -89,6 +93,140 @@ func TestHelpTopic(t *testing.T) {
 				return errors.New("the action ran")
 			})
 			assert.Equal(t, tt.want, mustRun(t, cmd, strings.Fields(tt.args)...))
+		})
+	}
+}
+
+// An abbreviation that runs a command shows its help too.
+func TestHelpTopicPrefixMatch(t *testing.T) {
+	swap(t, &HelpPrinter, printHelpTopic)
+
+	newCommand := func() *Command {
+		return &Command{
+			PrefixMatchCommands: true,
+			Commands: []*Command{
+				{Name: "delete", PrefixMatchCommands: true, Commands: []*Command{{Name: "branch"}, {Name: "bridge"}}},
+				{Name: "describe", Aliases: []string{"show"}},
+			},
+		}
+	}
+	for args, want := range map[string]string{
+		"help des":      "command: app describe",
+		"help sh":       "command: app describe",
+		"--help des":    "command: app describe",
+		"help del":      "subcommand: app delete",
+		"help del bra":  "command: app delete branch",
+		"help del br":   "subcommand: app delete",
+		"help del nope": "subcommand: app delete",
+		"--help de":     "root: app",
+		"--help nope":   "root: app",
+		"help help":     "command: app help",
+		"--help hel sh": "command: app describe",
+		// The flags after the name are not for the root command.
+		"--help del --force": "subcommand: app delete",
+		"--help de --force":  "root: app",
+	} {
+		t.Run(args, func(t *testing.T) {
+			assert.Equal(t, want, mustRun(t, newCommand(), strings.Fields(args)...))
+		})
+	}
+
+	t.Run("version", func(t *testing.T) {
+		cmd := newCommand()
+		cmd.Version = "1.0"
+		assert.Equal(t, "app version 1.0\n", mustRun(t, cmd, "--version", "del", "--force"))
+	})
+
+	t.Run("ambiguous", func(t *testing.T) {
+		codes := captureExit(t)
+		_, err := run(t, newCommand(), "help", "de")
+		assert.EqualError(t, err, `Command "de" is ambiguous: it matches delete, describe`)
+		assert.Equal(t, []int{3}, *codes)
+	})
+
+	t.Run("custom matcher", func(t *testing.T) {
+		captureExit(t)
+		cmd := newCommand()
+		cmd.SuggestCommandFunc = func(_ []*Command, name string) string {
+			assert.Equal(t, "help", name)
+			return name
+		}
+		_, err := run(t, cmd, "help", "des")
+		assert.EqualError(t, err, "No help topic for 'des'")
+	})
+}
+
+// A ShowCommandHelp function gets the name from the command line, or the full
+// name of an abbreviated command.
+func TestHelpTopicName(t *testing.T) {
+	var got string
+	swap(t, &ShowCommandHelp, func(_ context.Context, _ *Command, name string) error {
+		got = name
+		return nil
+	})
+	for arg, want := range map[string]string{"rm": "rm", "remove": "remove", "rem": "remove", "nope": "nope"} {
+		mustRun(t, &Command{
+			PrefixMatchCommands: true,
+			Commands:            []*Command{{Name: "remove", Aliases: []string{"rm"}}},
+		}, "help", arg)
+		assert.Equal(t, want, got)
+	}
+}
+
+func TestVersionOfCommandRunByAction(t *testing.T) {
+	inner := &Command{Name: "inner", Version: "1.2", Action: failAction}
+	outer := &Command{Version: "3.4", Action: func(ctx context.Context, _ *Command) error {
+		return inner.Run(ctx, []string{"inner", "--version"})
+	}}
+	assert.Equal(t, "inner version 1.2\n", mustRun(t, outer))
+}
+
+// A ShowCommandHelp function can run a command, such as a pager, whose own
+// arguments have nothing to do with the help flag.
+func TestHelpFlagWithCommandRunByShowCommandHelp(t *testing.T) {
+	captureExit(t)
+	swap(t, &ShowCommandHelp, func(ctx context.Context, cmd *Command, name string) error {
+		if cmd.Name != "app" {
+			return DefaultShowCommandHelp(ctx, cmd, name)
+		}
+		pager := &Command{Name: "pager", Commands: []*Command{{Name: "sub"}}}
+		return pager.Run(ctx, []string{"pager", "help", "nope"})
+	})
+	_, err := run(t, &Command{Name: "app", Commands: []*Command{{Name: "leaf"}}}, "--help", "leaf")
+	assert.EqualError(t, err, "No help topic for 'nope'")
+}
+
+// The parent of a command that an action runs does not list it.
+func TestHelpOfCommandRunByAction(t *testing.T) {
+	swap(t, &HelpPrinter, printHelpTopic)
+
+	for _, tt := range []struct {
+		args    []string
+		sub     []*Command
+		want    string
+		wantErr string
+	}{
+		{args: []string{"--help"}, want: "command: app inner"},
+		{args: []string{"help"}, want: "command: app inner"},
+		{args: []string{"--help"}, sub: []*Command{{Name: "sub"}}, want: "subcommand: app inner"},
+		{args: []string{"sub", "--help"}, sub: []*Command{{Name: "sub"}}, want: "command: app inner sub"},
+		{args: []string{"--bad"}, want: "command: app inner", wantErr: "flag provided but not defined: -bad"},
+		{args: []string{"--bad"}, sub: []*Command{{Name: "sub"}}, want: "subcommand: app inner", wantErr: "flag provided but not defined: -bad"},
+	} {
+		t.Run(strings.Join(tt.args, " ")+" "+tt.want, func(t *testing.T) {
+			inner := &Command{Name: "inner", Commands: tt.sub}
+			out := mustRun(t, &Command{
+				CommandNotFound: func(_ context.Context, _ *Command, name string) { t.Errorf("command %q not found", name) },
+				Action: func(ctx context.Context, _ *Command) error {
+					err := inner.Run(ctx, append([]string{"inner"}, tt.args...))
+					if tt.wantErr == "" {
+						return err
+					}
+					assert.EqualError(t, err, tt.wantErr)
+					return nil
+				},
+			})
+			assert.Equal(t, tt.want, out)
 		})
 	}
 }
@@ -420,6 +558,31 @@ func TestHelpExtraInfo(t *testing.T) {
 	})
 }
 
+// The default help does not use ExtraInfo, on any command.
+func TestHelpExtraInfoDefaultTemplates(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"help", "leaf"}, {"help", "group"}} {
+		cmd := newHelpTestCommand(noop)
+		cmd.ExtraInfo = func() map[string]string { return map[string]string{"a": "b"} }
+		cmd.Command("leaf").ExtraInfo = cmd.ExtraInfo
+		cmd.Command("group").ExtraInfo = cmd.ExtraInfo
+
+		assert.Equal(t, mustRun(t, newHelpTestCommand(noop), args...), mustRun(t, cmd, args...))
+	}
+}
+
+// Run returns the usage error, not the error of a custom ShowRootCommandHelp.
+func TestHelpWhenShowRootCommandHelpFails(t *testing.T) {
+	calls := 0
+	swap(t, &ShowRootCommandHelp, func(*Command) error {
+		calls++
+		return errors.New("no help")
+	})
+
+	_, err := run(t, &Command{}, "--undefined")
+	assert.EqualError(t, err, "flag provided but not defined: -undefined")
+	assert.Equal(t, 1, calls)
+}
+
 func TestHelpAndVersionFromSources(t *testing.T) {
 	const version = "app version 1.2.3\n"
 	invalid := func(env, flag string) string {
@@ -583,6 +746,14 @@ func TestVersionFlagHidden(t *testing.T) {
 	}
 }
 
+func TestVersionFlagNil(t *testing.T) {
+	swap(t, &VersionFlag, nil)
+
+	assert.Equal(t, "app []", mustRun(t, &Command{Version: "1.2.3", Action: printArgs}))
+	_, err := run(t, &Command{Version: "1.2.3"}, "--version")
+	assert.EqualError(t, err, "flag provided but not defined: -version")
+}
+
 func TestVersionFlagCustomAlias(t *testing.T) {
 	swap(t, &VersionFlag, Flag(&BoolFlag{Name: "version", Aliases: []string{"V"}}))
 	var verbose bool
@@ -607,28 +778,6 @@ func TestVersionPrinter(t *testing.T) {
 	swap(t, &VersionPrinter, func(cmd *Command) { fmt.Fprint(cmd.Writer, "v", cmd.Version) })
 
 	assert.Equal(t, "v1.2.3", mustRun(t, &Command{Version: "1.2.3"}, "--version"))
-}
-
-func TestCliArgContains(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want bool
-	}{
-		{name: ""},
-		{name: "f"},
-		{name: "f", args: []string{"g", "foo", "f"}},
-		{name: "f", args: []string{"-f", "foo", "f"}, want: true},
-		{name: "f", args: []string{"g", "-f", "f"}, want: true},
-		{name: "fh", args: []string{"g", "f", "--fh"}, want: true},
-		{name: "fhg", args: []string{"-fhg", "f", "fh"}},
-		{name: "fhg", args: []string{"--fhg", "f", "fh"}, want: true},
-	}
-	for _, tt := range tests {
-		t.Run(fmt.Sprint(tt.name, tt.args), func(t *testing.T) {
-			assert.Equal(t, tt.want, cliArgContains(tt.name, tt.args))
-		})
-	}
 }
 
 func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {

@@ -9,8 +9,14 @@ import (
 )
 
 func TestFishCompletionTemplateError(t *testing.T) {
-	swap(t, &FishCompletionTemplate, "{{something")
+	for template, wantErr := range map[string]string{
+		"{{something":      `function "something" not defined`,
+		"{{.Command.Age}}": "can't evaluate field Age",
+	} {
+		swap(t, &FishCompletionTemplate, template)
 
-	_, err := (&Command{Name: "greet"}).ToFishCompletion()
-	assert.ErrorContains(t, err, `function "something" not defined`)
+		script, err := (&Command{Name: "greet"}).ToFishCompletion()
+		assert.ErrorContains(t, err, wantErr)
+		assert.Empty(t, script)
+	}
 }

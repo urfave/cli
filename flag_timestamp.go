@@ -22,10 +22,9 @@ type TimestampConfig struct {
 
 // timestampValue wrap to satisfy golang's flag interface.
 type timestampValue struct {
-	timestamp  *time.Time
-	hasBeenSet bool
-	layouts    []string
-	location   *time.Location
+	timestamp *time.Time
+	layouts   []string
+	location  *time.Location
 }
 
 var _ ValueCreator[time.Time, TimestampConfig] = timestampValue{}
@@ -89,7 +88,6 @@ func (t *timestampValue) Set(value string) error {
 	if t.timestamp != nil {
 		*t.timestamp = timestamp
 	}
-	t.hasBeenSet = true
 	return nil
 }
 
@@ -145,11 +143,5 @@ func (t *timestampValue) Get() any {
 
 // Timestamp gets the timestamp from a flag name
 func (cmd *Command) Timestamp(name string) time.Time {
-	if v, ok := cmd.Value(name).(time.Time); ok {
-		tracef("time.Time available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
-		return v
-	}
-
-	tracef("time.Time NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)
-	return time.Time{}
+	return valueAs[time.Time](cmd.Value(name))
 }

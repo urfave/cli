@@ -370,10 +370,8 @@ func TestCompletionPowershell(t *testing.T) {
 
 	dir := t.TempDir()
 
-	script, err := shellCompletions["pwsh"](&Command{}, "myapp")
-	require.NoError(t, err)
 	scriptPath := filepath.Join(dir, "myapp.ps1")
-	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o644))
+	require.NoError(t, os.WriteFile(scriptPath, []byte(pwshScript), 0o644))
 
 	binDir := filepath.Join(dir, "bin")
 	exe := "myapp"

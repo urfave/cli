@@ -35,14 +35,25 @@ type BoolWithInverseFlag struct {
 	InversePrefix    string                                      `json:"invPrefix"`        // The prefix used to indicate a negative value. Default: `env` becomes `no-env`
 
 	// unexported fields for internal use
-	count      int   // number of times the flag has been set
-	hasBeenSet bool  // whether the flag has been set from env or file
-	fromSource bool  // whether the current value came from Sources
-	applied    bool  // whether the flag has been applied to a flag set already
-	value      Value // value representing this flag's value
-	pset       bool
-	nset       bool
-	stringer   FlagStringFunc // optional per-flag override of FlagStringer
+	flag     BoolFlag       // parses and holds the value, see value
+	inverted bool           // whether the inverse name set the value
+	stringer FlagStringFunc // optional per-flag override of FlagStringer
+}
+
+// value returns the flag that holds the value of bif and does everything that
+// is the same for a flag without an inverse. The caller can change the fields
+// of bif at any time, as with any other flag, so it gets them again.
+func (bif *BoolWithInverseFlag) value() *BoolFlag {
+	f := &bif.flag
+	f.Name = bif.Name
+	f.Sources = bif.Sources
+	f.Value = bif.Value
+	f.Destination = bif.Destination
+	f.Config = bif.Config
+	f.OnlyOnce = bif.OnlyOnce
+	f.Validator = bif.Validator
+	f.ValidateDefaults = bif.ValidateDefaults
+	return f
 }
 
 // SetStringer overrides the [FlagStringFunc] used by this flag's String
@@ -60,27 +71,22 @@ func (bif *BoolWithInverseFlag) SetStringer(s FlagStringFunc) {
 }
 
 func (bif *BoolWithInverseFlag) IsSet() bool {
-	return bif.hasBeenSet
+	return bif.flag.IsSet()
 }
 
 func (bif *BoolWithInverseFlag) isFromSource() bool {
-	return bif.fromSource
+	return bif.flag.isFromSource()
 }
 
 func (bif *BoolWithInverseFlag) resetSource() (bool, error) {
-	if (bif.hasBeenSet && !bif.fromSource) || !bif.Sources.canDependOnFlag() {
-		return false, nil
-	}
-	if !bif.fromSource {
-		return true, nil
-	}
-	bif.Config.uncount(bif.count)
-	return true, bif.PreParse()
+	return bif.value().resetSource()
 }
 
 func (bif *BoolWithInverseFlag) Get() any {
-	if bif.value != nil {
-		return bif.value.Get()
+	// This must not write to bif, as value does, because an action can read a
+	// flag from several goroutines.
+	if v := bif.flag.value; v != nil {
+		return v.Get()
 	}
 	return bif.Value
 }
@@ -102,71 +108,31 @@ func (bif *BoolWithInverseFlag) inversePrefix() string {
 }
 
 func (bif *BoolWithInverseFlag) PreParse() error {
-	dest := bif.Destination
-	if dest == nil {
-		dest = new(bool)
-	}
-	*dest = bif.Value
-	// flag state is per-run, see FlagBase.PreParse
-	bif.count = 0
-	bif.hasBeenSet = false
-	bif.fromSource = false
-	bif.pset = false
-	bif.nset = false
-	bif.value = &boolValue{
-		destination: dest,
-		count:       bif.Config.Count,
-	}
-
-	// Validate the default value. Set validates every other value, including
-	// one from Sources.
-	if bif.Validator != nil && bif.ValidateDefaults {
-		if err := bif.Validator(bif.value.Get().(bool)); err != nil {
-			return err
-		}
-	}
-	bif.applied = true
-	return nil
+	bif.inverted = false
+	return bif.value().PreParse()
 }
 
 func (bif *BoolWithInverseFlag) PostParse() error {
-	tracef("postparse (flag=%[1]q)", bif.Name)
-
-	if !bif.hasBeenSet {
-		if val, source, found := bif.Sources.LookupWithSource(); found {
-			val = cmp.Or(strings.TrimSpace(scalarSourceText(val)), "false")
-			if err := bif.Set(bif.Name, val); err != nil {
-				return fmt.Errorf(
-					"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
-					val, bif.Value, source, bif.Name, err,
-				)
-			}
-
-			bif.hasBeenSet = true
-			bif.fromSource = true
-		}
-	}
-
-	return nil
+	return bif.value().PostParse()
 }
 
 func (bif *BoolWithInverseFlag) Set(name, val string) error {
-	if !bif.applied {
+	f := bif.value()
+	if !f.applied {
 		if err := bif.PreParse(); err != nil {
 			return err
 		}
 	}
-
-	positive := slices.Contains(append([]string{bif.Name}, bif.Aliases...), name)
-	if !bif.fromSource {
-		if bif.count > 0 && bif.OnlyOnce {
-			return fmt.Errorf("can't duplicate this flag")
-		}
-		if (positive && bif.nset) || (!positive && bif.pset) {
-			return bif.errBothSet()
-		}
+	if err := f.checkOnlyOnce(); err != nil {
+		return err
 	}
-	if !positive {
+
+	inverted := name != bif.Name && !slices.Contains(bif.Aliases, name)
+	if f.hasBeenSet && !f.fromSource && inverted != bif.inverted {
+		return bif.errBothSet()
+	}
+
+	if inverted {
 		// the inverse name sets the opposite of its value, so
 		// --no-env=false is the same as --env=true
 		v, err := strconv.ParseBool(val)
@@ -175,24 +141,12 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		}
 		val = strconv.FormatBool(!v)
 	}
-	if err := bif.value.Set(val); err != nil {
+
+	if err := f.setValue(val); err != nil {
 		return err
 	}
-
-	// Only a successful Set replaces the source value (see FlagBase.Set).
-	if bif.fromSource {
-		bif.fromSource = false
-		bif.Config.uncount(bif.count)
-		bif.count = 0
-	}
-	bif.pset, bif.nset = positive, !positive
-	bif.count++
-	bif.hasBeenSet = true
-
-	if bif.Validator != nil {
-		return bif.Validator(bif.value.Get().(bool))
-	}
-	return nil
+	bif.inverted = inverted
+	return f.validate()
 }
 
 // errBothSet reports that both the flag and its inverse were set, with the
@@ -234,30 +188,14 @@ func (bif *BoolWithInverseFlag) String() string {
 	}
 	out := fs(bif)
 
-	i := strings.Index(out, "\t")
-
-	// single character flags are prefixed with `-` instead of `--`
-	prefix := prefixFor(bif.Name)
-
-	// Guard against a FlagStringer that returns a string without a tab (e.g.
-	// a custom stringer or the default stringer when the flag does not
-	// implement DocGenerationFlag). In that case treat the entire output as
-	// the tab-delimited suffix so the slice never goes out of bounds.
-	if i < 0 {
-		i = 0
-	}
-
-	var aliasParts []string
+	names := []string{prefixFor(bif.Name) + "[" + bif.inversePrefix() + "]" + bif.Name}
 	for _, alias := range bif.Aliases {
-		aliasParts = append(aliasParts, prefixFor(alias)+alias)
+		names = append(names, prefixFor(alias)+alias)
 	}
 
-	names := fmt.Sprintf("%s[%s]%s", prefix, bif.inversePrefix(), bif.Name)
-	if len(aliasParts) > 0 {
-		names = names + ", " + strings.Join(aliasParts, ", ")
-	}
-
-	return fmt.Sprintf("%s%s", names, out[i:])
+	// These names replace the ones before the tab. A custom FlagStringer can
+	// return text without a tab, which then all follows the names.
+	return strings.Join(names, ", ") + out[max(0, strings.Index(out, "\t")):]
 }
 
 // IsBoolFlag returns whether the flag doesn't need to accept args
@@ -267,7 +205,7 @@ func (bif *BoolWithInverseFlag) IsBoolFlag() bool {
 
 // Count returns the number of times this flag has been invoked
 func (bif *BoolWithInverseFlag) Count() int {
-	return bif.count
+	return bif.flag.Count()
 }
 
 // GetDefaultText returns the default text for this flag

@@ -146,6 +146,8 @@ func TestCompletionAfterFlag(t *testing.T) {
 		{name: "short alias of a flag without its value", word: "-f"},
 		{name: "flag that starts a longer one", word: "--debug", want: "--debug-level\nsub\n"},
 		{name: "start of a flag", word: "--verb", want: "--verbose\n"},
+		// The user can type the flag that the scripts add.
+		{name: "completion flag", word: completionFlag, want: "sub\n"},
 	}
 	for _, tt := range tests {
 		newCmd := func() *Command {
@@ -166,6 +168,29 @@ func TestCompletionAfterFlag(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, tabComplete(t, newCmd(), tt.word))
 			assert.Equal(t, tt.want, tabComplete(t, &Command{HideHelp: true, Commands: []*Command{newCmd()}}, "parent", tt.word))
+		})
+	}
+}
+
+// A value can start with a dash. What comes after it is the same as after any
+// other value.
+func TestCompletionAfterFlagValue(t *testing.T) {
+	for _, value := range []string{"a", "-", "-x", "-f", "--fo"} {
+		t.Run(value, func(t *testing.T) {
+			newCmd := func() *Command {
+				return &Command{
+					Name:     "parent",
+					HideHelp: true,
+					Flags:    []Flag{&StringFlag{Name: "file", Aliases: []string{"f"}}, &BoolFlag{Name: "force"}},
+					Commands: []*Command{{Name: "sub"}},
+				}
+			}
+			assert.Equal(t, "sub\n", tabComplete(t, newCmd(), "--file", value))
+			assert.Equal(t, "--force\n", tabComplete(t, newCmd(), "--file", value, "--fo"))
+
+			cmd := &Command{HideHelp: true, Commands: []*Command{newCmd()}}
+			assert.Equal(t, "sub\n", tabComplete(t, cmd, "parent", "-f", value))
+			assert.Equal(t, "--force\n", tabComplete(t, cmd, "parent", "--fo"))
 		})
 	}
 }
@@ -270,6 +295,67 @@ func TestCompletionSubcommand(t *testing.T) {
 	}
 }
 
+func TestCompletionAbbreviatedSubcommand(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"del", "--fo"}, want: "--force\n"},
+		{args: []string{"del", "x"}, want: "leaf\n"},
+		{args: []string{"--verbose", "del", "--fo"}, want: "--force\n"},
+		{args: []string{"del", "le", "--de"}, want: "--deep\n"},
+		// A flag that does not parse, or asks for help, changes nothing.
+		{args: []string{"--help", "del", "x", "--count=abc", "--fo"}, want: "--force\n"},
+		// The last word is the one being completed.
+		{args: []string{"del"}, want: "delete\ndescribe\n"},
+		// An ambiguous abbreviation is no error here.
+		{args: []string{"de", "--ver"}, want: "--verbose\n"},
+		{args: []string{"nope", "--ver"}, want: "--verbose\n"},
+		{args: []string{"--", "del", "--fo"}},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			assert.Equal(t, tt.want, tabComplete(t, &Command{
+				PrefixMatchCommands: true,
+				HideHelpCommand:     true,
+				Flags:               []Flag{&BoolFlag{Name: "verbose", Local: true}, &IntFlag{Name: "count"}},
+				Action:              failAction,
+				Commands: []*Command{
+					{
+						Name:                "delete",
+						PrefixMatchCommands: true,
+						HideHelpCommand:     true,
+						Flags:               []Flag{&BoolFlag{Name: "force", Local: true}},
+						Commands:            []*Command{{Name: "leaf", Flags: []Flag{&BoolFlag{Name: "deep"}}}},
+					},
+					{Name: "describe"},
+				},
+			}, tt.args...))
+		})
+	}
+}
+
+// A help or version flag before the subcommand prints nothing.
+func TestCompletionAfterHelpOrVersionFlag(t *testing.T) {
+	t.Setenv("APP_HELP", "true")
+	for _, tt := range []struct {
+		args []string
+		help Flag
+	}{
+		{args: []string{"--help", "sub", "--fo"}, help: HelpFlag},
+		{args: []string{"--version", "sub", "--fo"}, help: HelpFlag},
+		{args: []string{"sub", "--fo"}, help: &BoolFlag{Name: "help", Local: true, Sources: EnvVars("APP_HELP")}},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			swap(t, &HelpFlag, tt.help)
+			assert.Equal(t, "--force\n", tabComplete(t, &Command{
+				Version:  "1.2.3",
+				Commands: []*Command{{Name: "sub", Flags: []Flag{&BoolFlag{Name: "force"}}, Action: failAction}},
+			}, tt.args...))
+		})
+	}
+}
+
 func TestCompletionInheritedFlags(t *testing.T) {
 	newCommand := func(name string, subcommands ...*Command) *Command {
 		return &Command{
@@ -357,7 +443,7 @@ func TestCompletionInheritedFlags(t *testing.T) {
 		}{
 			{"--verbose", "child\n"},
 			{"--output=json", "child\n"},
-			{"-c", ""},
+			{"-c", "--config\n"}, // nested does not accept the -c of the root
 		} {
 			cmd := &Command{
 				HideHelp: true,

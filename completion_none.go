@@ -2,10 +2,7 @@
 
 package cli
 
-// completionSupported is true unless built with the urfave_cli_no_completion tag.
+// completionSupported tells the tests which build they run in.
 const completionSupported = false
 
-// buildCompletionCommand is not used with the urfave_cli_no_completion tag.
-func buildCompletionCommand(_, _ string) *Command {
-	return nil
-}
+func (cmd *Command) setupCompletion() {}

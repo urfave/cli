@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"slices"
 	"unicode"
 )
 
@@ -19,4 +20,14 @@ func lexicographicCompare(a, b string) int {
 	}
 
 	return cmp.Compare(a, b)
+}
+
+// sortedKeys returns the keys of m in the order of compare.
+func sortedKeys[T any](m map[string]T, compare func(a, b string) int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, compare)
+	return keys
 }

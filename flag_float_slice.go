@@ -1,5 +1,7 @@
 package cli
 
+import "slices"
+
 type (
 	FloatSlice       = SliceBase[float64, NoConfig, floatValue[float64]]
 	Float32Slice     = SliceBase[float32, NoConfig, floatValue[float32]]
@@ -18,17 +20,17 @@ var (
 // FloatSlice looks up the value of a local FloatSliceFlag, returns
 // nil if not found
 func (cmd *Command) FloatSlice(name string) []float64 {
-	return getNumberSlice[float64](cmd, name)
+	return slices.Clone(valueAs[[]float64](cmd.Value(name)))
 }
 
 // Float32Slice looks up the value of a local Float32Slice, returns
 // nil if not found
 func (cmd *Command) Float32Slice(name string) []float32 {
-	return getNumberSlice[float32](cmd, name)
+	return slices.Clone(valueAs[[]float32](cmd.Value(name)))
 }
 
 // Float64Slice looks up the value of a local Float64SliceFlag, returns
 // nil if not found
 func (cmd *Command) Float64Slice(name string) []float64 {
-	return getNumberSlice[float64](cmd, name)
+	return slices.Clone(valueAs[[]float64](cmd.Value(name)))
 }

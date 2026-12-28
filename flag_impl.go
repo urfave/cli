@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 )
@@ -20,28 +19,6 @@ type boolFlag interface {
 	IsBoolFlag() bool
 }
 
-type multiValueParsingConfig struct {
-	// SliceFlagSeparator is used to customize the separator for SliceFlag, the default is ","
-	SliceFlagSeparator string
-	// DisableSliceFlagSeparator is used to disable SliceFlagSeparator, the default is false
-	DisableSliceFlagSeparator bool
-	// MapFlagKeyValueSeparator is used to customize the separator for MapFlag, the default is "="
-	MapFlagKeyValueSeparator string
-}
-
-// mapKeyValueSeparator returns the separator between a map flag's keys and values
-func (c multiValueParsingConfig) mapKeyValueSeparator() string {
-	if c.MapFlagKeyValueSeparator == "" {
-		return defaultMapFlagKeyValueSeparator
-	}
-	return c.MapFlagKeyValueSeparator
-}
-
-type multiValueParsingConfigSetter interface {
-	// configuration of parsing
-	setMultiValueParsingConfig(c multiValueParsingConfig)
-}
-
 // ValueCreator is responsible for creating a flag.Value emulation
 // as well as custom formatting
 //
@@ -50,12 +27,6 @@ type multiValueParsingConfigSetter interface {
 type ValueCreator[T any, C any] interface {
 	Create(T, *T, C) Value
 	ToString(T) string
-}
-
-// isNil reports whether v is nil or holds a nil pointer.
-func isNil(v any) bool {
-	rv := reflect.ValueOf(v)
-	return v == nil || (rv.Kind() == reflect.Pointer && rv.IsNil())
 }
 
 // NoConfig is for flags which dont need a custom configuration
@@ -91,36 +62,30 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 
 	// unexported fields for internal use
 	count      int            // number of times the flag has been set
-	hasBeenSet bool           // whether the flag has been set from env or file
+	hasBeenSet bool           // whether the flag has been set, by the command line or from Sources
 	fromSource bool           // whether the current value came from Sources
-	applied    bool           // whether the flag has been applied to a flag set already
-	creator    VC             // value creator for this flag type
+	applied    bool           // whether PreParse has succeeded
 	value      Value          // value representing this flag's value
 	stringer   FlagStringFunc // optional per-flag override of FlagStringer
 
-	multiValueConfig *multiValueParsingConfig // last parsing config passed to value
+	multiValueConfig multiValueParsingConfig // how the command wants value to be parsed
 
 	// text of the default Value of an interface type, as of a TextFlag or
-	// GenericFlag, which parsing changes in place
-	savedDefault    string
-	hasSavedDefault bool
+	// GenericFlag, which parsing changes in place; nil if not saved
+	savedDefault *string
 }
 
 // GetValue returns the flags value as string representation and an empty
 // string if the flag takes no value at all.
 func (f *FlagBase[T, C, V]) GetValue() string {
-	if f.hasSavedDefault {
-		return f.savedDefault
+	if f.savedDefault != nil {
+		return *f.savedDefault
 	}
 	var v V
 	// Format through a value created with the flag's Config, so that e.g.
 	// IntegerConfig.Base is honored, and given its parsing config, so that a
 	// map flag's default shows the command's key-value separator
-	cv := v.Create(f.Value, new(T), f.Config)
-	if cs, ok := cv.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
-		cs.setMultiValueParsingConfig(*f.multiValueConfig)
-	}
-	if tv, ok := cv.(interface{ ToString(T) string }); ok {
+	if tv, ok := f.newValue(nil).(interface{ ToString(T) string }); ok {
 		return tv.ToString(f.Value)
 	}
 	return v.ToString(f.Value)
@@ -128,124 +93,87 @@ func (f *FlagBase[T, C, V]) GetValue() string {
 
 // TypeName returns the type of the flag.
 func (f *FlagBase[T, C, V]) TypeName() string {
-	ty := reflect.TypeOf(f.Value)
-	if ty == nil {
-		return ""
+	name, key := typeName(f.Value)
+	if k, _ := kindOf(f.Value); k != kindMap {
+		return name
 	}
-	// convert the typename to generic type
-	convertToGenericType := func(name string) string {
-		switch name {
-		case "float32", "float64":
-			return "float"
-		case "int8", "int16", "int32", "int64":
-			return "int"
-		case "uint8", "uint16", "uint32", "uint64", "uintptr":
-			return "uint"
-		}
-		return strings.ToLower(name)
-	}
-
-	switch ty.Kind() {
-	// if it is a Slice, then return the slice's inner type. Will nested slices be used in the future?
-	case reflect.Slice:
-		elemType := ty.Elem()
-		return convertToGenericType(elemType.Name())
-	// if it is a Map, then return the map's key and value types.
-	case reflect.Map:
-		keyType := ty.Key()
-		valueType := ty.Elem()
-		var mvc multiValueParsingConfig
-		if f.multiValueConfig != nil {
-			mvc = *f.multiValueConfig
-		}
-		return convertToGenericType(keyType.Name()) + mvc.mapKeyValueSeparator() + convertToGenericType(valueType.Name())
-	default:
-		return convertToGenericType(ty.Name())
-	}
+	return key + f.multiValueConfig.mapKeyValueSeparator() + name
 }
 
 // PostParse populates the flag given the flag set and environment
 func (f *FlagBase[T, C, V]) PostParse() error {
 	tracef("postparse (flag=%[1]q)", f.Name)
-
-	if !f.hasBeenSet {
-		// reflect.TypeOf yields nil when T is an interface type (e.g.
-		// GenericFlag) and the value is nil, so the kind has to be
-		// derived defensively.
-		kind := reflect.Invalid
-		if ty := reflect.TypeOf(f.Value); ty != nil {
-			kind = ty.Kind()
-		}
-
-		// An empty value is a value only for a string, and reads as false
-		// for a bool. Any other kind has nothing to parse from it, so an
-		// empty source is skipped: it neither marks the flag as set nor
-		// hides a later source in the chain.
-		emptyIsValue := kind == reflect.String || kind == reflect.Bool
-
-		// No bool, number, duration or timestamp can contain surrounding
-		// whitespace, such as the newline a file usually ends in, so it is
-		// dropped from a source's value for those and for slices of them.
-		// Strings keep it unless StringConfig.TrimSpace is set. Maps keep it
-		// too, as their values can be strings, but a value of only whitespace
-		// counts as empty. A custom flag that doesn't parse its slice or map
-		// with SliceBase or MapBase gets the value unchanged.
-		_, isTime := any(f.Value).(time.Time)
-		_, isMultiValue := f.value.(multiValueParsingConfigSetter)
-		trimSpace := (kind >= reflect.Bool && kind <= reflect.Float64) || isTime ||
-			(isMultiValue && kind == reflect.Slice && reflect.TypeOf(f.Value).Elem().Kind() != reflect.String)
-		skipBlank := isMultiValue && kind == reflect.Map
-
-		for _, source := range f.Sources.Chain {
-			val, found := source.Lookup()
-			if kind != reflect.Slice && kind != reflect.Array {
-				val = scalarSourceText(val)
-			}
-			if trimSpace {
-				val = strings.TrimSpace(val)
-			}
-			if !found || (val == "" && !emptyIsValue) || (skipBlank && strings.TrimSpace(val) == "") {
-				continue
-			}
-
-			if val == "" && kind == reflect.Bool {
-				val = "false"
-			}
-			if err := f.Set(f.Name, val); err != nil {
-				return fmt.Errorf(
-					"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
-					scalarSourceText(val), f.Value, source, f.Name, err,
-				)
-			}
-
-			f.hasBeenSet = true
-			f.fromSource = true
-			break
-		}
+	if f.hasBeenSet {
+		return nil
 	}
 
+	k, elem := kindOf(f.Value)
+
+	// An empty value is a value only for a string, and reads as false for a
+	// bool. Any other kind has nothing to parse from it, so an empty source is
+	// skipped: it neither marks the flag as set nor hides a later source in
+	// the chain.
+	emptyIsValue := k == kindString || k == kindBool
+
+	// No bool, number, duration or timestamp can contain surrounding
+	// whitespace, such as the newline a file usually ends in, so it is dropped
+	// from a source's value for those and for slices of them. Strings keep it
+	// unless StringConfig.TrimSpace is set. For maps see trimMapText. A custom
+	// flag that doesn't parse its slice or map with SliceBase or MapBase gets
+	// the value unchanged.
+	_, isTime := any(f.Value).(time.Time)
+	_, isMultiValue := f.value.(multiValueParsingConfigSetter)
+	trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
+	isMap := isMultiValue && k == kindMap
+
+	for _, source := range f.Sources.Chain {
+		val, found := source.Lookup()
+		if k != kindSlice && k != kindArray {
+			val = scalarSourceText(val)
+		}
+		if trimSpace {
+			val = strings.TrimSpace(val)
+		} else if isMap {
+			val = f.multiValueConfig.trimMapText(val)
+		}
+		if !found || val == "" && !emptyIsValue {
+			continue
+		}
+
+		if val == "" && k == kindBool {
+			val = "false"
+		}
+		if err := f.Set(f.Name, val); err != nil {
+			return fmt.Errorf(
+				"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
+				scalarSourceText(val), f.Value, source, f.Name, err,
+			)
+		}
+		f.fromSource = true
+		return nil
+	}
 	return nil
 }
 
 // pass configuration of parsing to value
 func (f *FlagBase[T, C, V]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	tracef("setMultiValueParsingConfig %T, %+v", f.value, f.value)
-	f.multiValueConfig = &c
+	f.multiValueConfig = c
 	if cf, ok := f.value.(multiValueParsingConfigSetter); ok {
 		cf.setMultiValueParsingConfig(c)
 	}
 }
 
-// newValue creates the flag's value holding the default Value.
-func (f *FlagBase[T, C, V]) newValue() Value {
-	dest := f.Destination
+// newValue creates a value that holds the default Value and stores what it
+// parses in dest, unless that is nil.
+func (f *FlagBase[T, C, V]) newValue(dest *T) Value {
 	if dest == nil {
 		dest = new(T)
 	}
-	value := f.creator.Create(f.Value, dest, f.Config)
+	var vc V
+	value := vc.Create(f.Value, dest, f.Config)
 	// Command.Set can supply the separators before the first value exists.
-	if cf, ok := value.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
-		cf.setMultiValueParsingConfig(*f.multiValueConfig)
+	if cf, ok := value.(multiValueParsingConfigSetter); ok {
+		cf.setMultiValueParsingConfig(f.multiValueConfig)
 	}
 	return value
 }
@@ -257,34 +185,34 @@ func (f *FlagBase[T, C, V]) getTypedValue() T {
 	}
 	// A GenericFlag's Getter may expose a payload rather than a cli.Value.
 	if generic, ok := f.value.(*genericValue); ok {
-		var typed T
-		if generic.val != nil {
-			typed = any(generic.val).(T)
-		}
-		return typed
+		value = generic.val
 	}
-	// A TextFlag without a destination returns a nil interface, which has
-	// no dynamic type for the assertion below.
-	if value == nil && reflect.TypeFor[T]().Kind() == reflect.Interface {
+	return typedValue[T](value)
+}
+
+// typedValue returns v, which the Get method of a [Value] returned, as a T. If T
+// is an interface type, v can be nil, as for a GenericFlag or TextFlag without a
+// value. It has no dynamic type for the assertion then.
+func typedValue[T any](v any) T {
+	if v == nil && isInterface[T]() {
 		var zero T
 		return zero
 	}
-	return value.(T)
+	return v.(T)
 }
 
 func (f *FlagBase[T, C, V]) PreParse() error {
-	f.value = f.newValue()
+	f.value = f.newValue(f.Destination)
 	// flag state is per-run: a Command that is run again (tests, REPL,
 	// embedded use) must not carry one run's flags into the next
 	f.count = 0
 	f.hasBeenSet = false
 	f.fromSource = false
-	f.hasSavedDefault = false
+	f.savedDefault = nil
 
-	// Validate the default value. Set validates every other value, including
-	// one from Sources.
-	if f.Validator != nil && f.ValidateDefaults {
-		if err := f.Validator(f.getTypedValue()); err != nil {
+	// Set validates every other value, including one from Sources.
+	if f.ValidateDefaults {
+		if err := f.validate(); err != nil {
 			return err
 		}
 	}
@@ -294,26 +222,44 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 
 // Set applies given value from string
 func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
-	tracef("apply (flag=%[1]q)", f.Name)
-
-	// TODO move this phase into a separate flag initialization function
-	// if flag has been applied previously then it would have already been set
-	// from env or file. So no need to apply the env set again. However
-	// lots of units tests prior to persistent flags assumed that the
-	// flag can be applied to different flag sets multiple times while still
-	// keeping the env set.
+	// A flag can be set without a command that runs PreParse.
 	if !f.applied {
 		if err := f.PreParse(); err != nil {
 			return err
 		}
-		f.applied = true
 	}
+	if err := f.checkOnlyOnce(); err != nil {
+		return err
+	}
+	if err := f.setValue(val); err != nil {
+		return err
+	}
+	return f.validate()
+}
 
+func (f *FlagBase[T, C, V]) checkOnlyOnce() error {
+	// The command line can override a value from Sources.
+	if f.OnlyOnce && f.count > 0 && !f.fromSource {
+		return fmt.Errorf("can't duplicate this flag")
+	}
+	return nil
+}
+
+func (f *FlagBase[T, C, V]) validate() error {
+	if f.Validator == nil {
+		return nil
+	}
+	return f.Validator(f.getTypedValue())
+}
+
+// setValue parses val and records that the flag is set. If val does not parse,
+// nothing changes.
+func (f *FlagBase[T, C, V]) setValue(val string) error {
 	// save the text of the default before the first value changes it; on
 	// later calls GetValue returns the saved text
-	if reflect.TypeFor[T]().Kind() == reflect.Interface {
-		f.savedDefault = f.GetValue()
-		f.hasSavedDefault = true
+	if isInterface[T]() {
+		text := f.GetValue()
+		f.savedDefault = &text
 	}
 
 	// A successful override replaces the source value, even for OnlyOnce
@@ -324,7 +270,7 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 		if f.Destination != nil {
 			saved = *f.Destination
 		}
-		value := f.newValue()
+		value := f.newValue(f.Destination)
 		if err := value.Set(val); err != nil {
 			if f.Destination != nil {
 				*f.Destination = saved
@@ -339,21 +285,11 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 			u.uncount(f.count)
 		}
 		f.count = 0
-	} else {
-		if f.count == 1 && f.OnlyOnce {
-			return fmt.Errorf("can't duplicate this flag")
-		}
-		if err := f.value.Set(val); err != nil {
-			return err
-		}
+	} else if err := f.value.Set(val); err != nil {
+		return err
 	}
 	f.count++
 	f.hasBeenSet = true
-	if f.Validator != nil {
-		if err := f.Validator(f.getTypedValue()); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -402,13 +338,13 @@ func (f *FlagBase[T, C, V]) resetSource() (bool, error) {
 	if !f.fromSource {
 		return true, nil
 	}
-	// see Set for both
+	// see setValue for both
 	if u, ok := any(&f.Config).(interface{ uncount(int) }); ok {
 		u.uncount(f.count)
 	}
-	saved := f.hasSavedDefault
+	saved := f.savedDefault
 	err := f.PreParse()
-	f.hasSavedDefault = saved
+	f.savedDefault = saved
 	return true, err
 }
 
@@ -459,8 +395,8 @@ func (f *FlagBase[T, C, V]) TakesValue() bool {
 	if f.Destination != nil {
 		*p = *f.Destination
 	}
-	bf, ok := f.creator.Create(f.Value, p, f.Config).(boolFlag)
-	return !ok || !bf.IsBoolFlag()
+	var vc V
+	return !isBoolFlag(vc.Create(f.Value, p, f.Config))
 }
 
 // takesFile returns true if the flag's value is a file path, for shell completion
@@ -486,6 +422,20 @@ func (f *FlagBase[T, C, V]) RunAction(ctx context.Context, cmd *Command) error {
 func (f *FlagBase[T, C, V]) SchemaType() string {
 	var zero T
 	switch any(zero).(type) {
+	case []string, []int, []int8, []int16, []int32, []int64,
+		[]uint, []uint8, []uint16, []uint32, []uint64,
+		[]float32, []float64:
+		return "array"
+	case map[string]string:
+		return "object"
+	}
+	return scalarSchemaType(zero)
+}
+
+// scalarSchemaType returns the JSON Schema type of a value that is neither a
+// slice nor a map, or "" if it is none of the types of this package's flags.
+func scalarSchemaType(v any) string {
+	switch v.(type) {
 	case bool:
 		return "boolean"
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
@@ -498,33 +448,24 @@ func (f *FlagBase[T, C, V]) SchemaType() string {
 		return "duration"
 	case time.Time:
 		return "date-time"
-	case []string, []int, []int8, []int16, []int32, []int64,
-		[]uint, []uint8, []uint16, []uint32, []uint64,
-		[]float32, []float64:
-		return "array"
-	case map[string]string:
-		return "object"
-	default:
-		return ""
 	}
+	return ""
 }
 
 // SchemaItemsType returns the JSON Schema element type for slice flags.
 func (f *FlagBase[T, C, V]) SchemaItemsType() string {
 	var zero T
-	// reflect.TypeOf yields nil when T is an interface type (e.g. GenericFlag),
-	// in which case there are no slice elements to describe.
-	t := reflect.TypeOf(zero)
-	if t != nil && t.Kind() == reflect.Slice {
-		switch t.Elem().Kind() {
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-			return "integer"
-		case reflect.Float32, reflect.Float64:
-			return "number"
-		case reflect.String:
-			return "string"
-		}
+	k, elem := kindOf(zero)
+	if k != kindSlice {
+		return ""
+	}
+	switch elem {
+	case kindInteger:
+		return "integer"
+	case kindFloat:
+		return "number"
+	case kindString:
+		return "string"
 	}
 	return ""
 }
@@ -532,12 +473,8 @@ func (f *FlagBase[T, C, V]) SchemaItemsType() string {
 // IsMultiValueFlag returns true if the value type T can take multiple
 // values from cmd line. This is true for slice and map type flags
 func (f *FlagBase[T, C, VC]) IsMultiValueFlag() bool {
-	// TBD how to specify
-	if reflect.TypeOf(f.Value) == nil {
-		return false
-	}
-	kind := reflect.TypeOf(f.Value).Kind()
-	return kind == reflect.Slice || kind == reflect.Map
+	k, _ := kindOf(f.Value)
+	return k == kindSlice || k == kindMap
 }
 
 // IsLocal returns false if flag needs to be persistent across subcommands
@@ -550,8 +487,7 @@ func (f *FlagBase[T, C, VC]) IsBoolFlag() bool {
 	if f.value == nil {
 		return !f.TakesValue()
 	}
-	bf, ok := f.value.(boolFlag)
-	return ok && bf.IsBoolFlag()
+	return isBoolFlag(f.value)
 }
 
 // Count returns the number of times this flag has been invoked

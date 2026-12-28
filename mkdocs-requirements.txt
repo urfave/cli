@@ -2,4 +2,4 @@ mkdocs-git-revision-date-localized-plugin==1.8.0
 mkdocs-material==9.8.3
 mkdocs==1.6.1
 mkdocs-redirects==1.2.3
-pygments==2.21.0
+pygments==2.21.1
