@@ -2,7 +2,6 @@ package cli
 
 import (
 	"flag"
-	"time"
 )
 
 type extFlag struct {
@@ -127,22 +126,7 @@ func (e *extFlag) GetEnvVars() []string {
 }
 
 func (e *extFlag) SchemaType() string {
-	switch e.Get().(type) {
-	case bool:
-		return "boolean"
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return "integer"
-	case float32, float64:
-		return "number"
-	case string:
-		return "string"
-	case time.Duration:
-		return "duration"
-	case time.Time:
-		return "date-time"
-	default:
-		return ""
-	}
+	return scalarSchemaType(e.Get())
 }
 
 func (e *extFlag) SchemaItemsType() string {

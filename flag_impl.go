@@ -280,10 +280,9 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 	f.fromSource = false
 	f.hasSavedDefault = false
 
-	// Validate the default value. Set validates every other value, including
-	// one from Sources.
-	if f.Validator != nil && f.ValidateDefaults {
-		if err := f.Validator(f.getTypedValue()); err != nil {
+	// Set validates every other value, including one from Sources.
+	if f.ValidateDefaults {
+		if err := f.validate(); err != nil {
 			return err
 		}
 	}
@@ -293,19 +292,39 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 
 // Set applies given value from string
 func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
-	// TODO move this phase into a separate flag initialization function
-	// if flag has been applied previously then it would have already been set
-	// from env or file. So no need to apply the env set again. However
-	// lots of units tests prior to persistent flags assumed that the
-	// flag can be applied to different flag sets multiple times while still
-	// keeping the env set.
+	// A flag can be set without a command that runs PreParse.
 	if !f.applied {
 		if err := f.PreParse(); err != nil {
 			return err
 		}
-		f.applied = true
 	}
+	if err := f.checkOnlyOnce(); err != nil {
+		return err
+	}
+	if err := f.setValue(val); err != nil {
+		return err
+	}
+	return f.validate()
+}
 
+func (f *FlagBase[T, C, V]) checkOnlyOnce() error {
+	// The command line can override a value from Sources.
+	if f.OnlyOnce && f.count > 0 && !f.fromSource {
+		return fmt.Errorf("can't duplicate this flag")
+	}
+	return nil
+}
+
+func (f *FlagBase[T, C, V]) validate() error {
+	if f.Validator == nil {
+		return nil
+	}
+	return f.Validator(f.getTypedValue())
+}
+
+// setValue parses val and records that the flag is set. If val does not parse,
+// nothing changes.
+func (f *FlagBase[T, C, V]) setValue(val string) error {
 	// save the text of the default before the first value changes it; on
 	// later calls GetValue returns the saved text
 	if reflect.TypeFor[T]().Kind() == reflect.Interface {
@@ -336,21 +355,11 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 			u.uncount(f.count)
 		}
 		f.count = 0
-	} else {
-		if f.count == 1 && f.OnlyOnce {
-			return fmt.Errorf("can't duplicate this flag")
-		}
-		if err := f.value.Set(val); err != nil {
-			return err
-		}
+	} else if err := f.value.Set(val); err != nil {
+		return err
 	}
 	f.count++
 	f.hasBeenSet = true
-	if f.Validator != nil {
-		if err := f.Validator(f.getTypedValue()); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -466,6 +475,20 @@ func (f *FlagBase[T, C, V]) RunAction(ctx context.Context, cmd *Command) error {
 func (f *FlagBase[T, C, V]) SchemaType() string {
 	var zero T
 	switch any(zero).(type) {
+	case []string, []int, []int8, []int16, []int32, []int64,
+		[]uint, []uint8, []uint16, []uint32, []uint64,
+		[]float32, []float64:
+		return "array"
+	case map[string]string:
+		return "object"
+	}
+	return scalarSchemaType(zero)
+}
+
+// scalarSchemaType returns the JSON Schema type of a value that is neither a
+// slice nor a map, or "" if it is none of the types of this package's flags.
+func scalarSchemaType(v any) string {
+	switch v.(type) {
 	case bool:
 		return "boolean"
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
@@ -478,15 +501,8 @@ func (f *FlagBase[T, C, V]) SchemaType() string {
 		return "duration"
 	case time.Time:
 		return "date-time"
-	case []string, []int, []int8, []int16, []int32, []int64,
-		[]uint, []uint8, []uint16, []uint32, []uint64,
-		[]float32, []float64:
-		return "array"
-	case map[string]string:
-		return "object"
-	default:
-		return ""
 	}
+	return ""
 }
 
 // SchemaItemsType returns the JSON Schema element type for slice flags.
