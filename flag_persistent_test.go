@@ -329,6 +329,53 @@ func TestPersistentFlagSharedWithoutNames(t *testing.T) {
 	assert.Empty(t, sub.VisiblePersistentFlags())
 }
 
+func TestPersistentFlagShadowedByIntermediateSubcommand(t *testing.T) {
+	t.Run("grandparent alias is not accepted by grandchild", func(t *testing.T) {
+		root := &Command{
+			Name:  "app",
+			Flags: []Flag{&StringFlag{Name: "env", Aliases: []string{"e"}}},
+			Commands: []*Command{{
+				Name:  "sub",
+				Flags: []Flag{&StringFlag{Name: "env"}},
+				Commands: []*Command{{
+					Name:   "leaf",
+					Action: noop,
+				}},
+			}},
+		}
+		_, err := run(t, root, "sub", "leaf", "-e", "prod")
+		require.EqualError(t, err, "flag provided but not defined: -e")
+	})
+
+	t.Run("shadowed grandparent flag is not attached to grandchild", func(t *testing.T) {
+		var gotEnv string
+		var gotNumFlags int
+		subEnv := &StringFlag{Name: "env"}
+		leaf := &Command{
+			Name: "leaf",
+			Action: func(_ context.Context, cmd *Command) error {
+				gotEnv = cmd.String("env")
+				gotNumFlags = cmd.NumFlags()
+				return nil
+			},
+		}
+		root := &Command{
+			Name:  "app",
+			Flags: []Flag{&StringFlag{Name: "env", Aliases: []string{"e"}}},
+			Commands: []*Command{{
+				Name:     "sub",
+				Flags:    []Flag{subEnv},
+				Commands: []*Command{leaf},
+			}},
+		}
+		mustRun(t, root, "--env", "a", "sub", "leaf", "--env", "b")
+
+		assert.Equal(t, "b", gotEnv)
+		assert.Equal(t, 1, gotNumFlags)
+		assert.Equal(t, []Flag{subEnv}, leaf.VisiblePersistentFlags())
+	})
+}
+
 func TestPersistentFlagReadPastLocalFlagOfSameName(t *testing.T) {
 	tests := []struct {
 		name      string

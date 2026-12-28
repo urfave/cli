@@ -546,11 +546,22 @@ func (cmd *Command) lookupFlag(name string) Flag {
 // inheritedFlag returns the persistent flag of the nearest ancestor that cmd
 // accepts by name.
 func (cmd *Command) inheritedFlag(name string) Flag {
+	taken := make(flagNameSet)
+	taken.addFlags(cmd.allFlags())
 	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
 		for _, f := range pCmd.allFlags() {
-			if slices.Contains(f.Names(), name) && cmd.inherits(f) {
+			pfl, ok := f.(LocalFlag)
+			if !ok || pfl.IsLocal() {
+				continue
+			}
+			names := f.Names()
+			if taken.containsAny(names) {
+				continue
+			}
+			if slices.Contains(names, name) {
 				return f
 			}
+			taken.add(names)
 		}
 	}
 	return nil
