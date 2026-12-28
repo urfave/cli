@@ -173,6 +173,14 @@ func TestHelpTopicName(t *testing.T) {
 	}
 }
 
+func TestVersionOfCommandRunByAction(t *testing.T) {
+	inner := &Command{Name: "inner", Version: "1.2", Action: failAction}
+	outer := &Command{Version: "3.4", Action: func(ctx context.Context, _ *Command) error {
+		return inner.Run(ctx, []string{"inner", "--version"})
+	}}
+	assert.Equal(t, "inner version 1.2\n", mustRun(t, outer))
+}
+
 // The parent of a command that an action runs does not list it.
 func TestHelpOfCommandRunByAction(t *testing.T) {
 	swap(t, &HelpPrinter, printHelpTopic)
