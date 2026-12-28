@@ -50,20 +50,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	}
 
 	if cmd.AllowExtFlags {
-		// add global flags added by other packages, except for test flags and
-		// flags whose name a flag of this command or a persistent flag of an
-		// ancestor already has, as that flag wins. An ancestor's Go flags are
-		// persistent too.
-		taken := flagNameSet{}
-		taken.addFlags(cmd.allFlags())
-		for _, f := range cmd.persistentFlags() {
-			taken.add(f.Names())
-		}
-		flag.VisitAll(func(f *flag.Flag) {
-			if !strings.HasPrefix(f.Name, ignoreFlagPrefix) && !taken.containsAny([]string{f.Name}) {
-				cmd.Flags = append(cmd.Flags, &extFlag{f: f, set: flag.CommandLine.Set})
-			}
-		})
+		cmd.addGoFlags()
 	}
 
 	for _, subCmd := range cmd.Commands {
@@ -72,29 +59,8 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 
 	cmd.ensureHelp()
 
-	if !cmd.HideVersion && isRoot {
-		tracef("appending version flag (cmd=%[1]q)", cmd.Name)
-		if !cmd.globaVersionFlagAdded {
-			taken := flagNameSet{}
-			taken.addFlags(cmd.allFlags())
-			var localVersionFlag Flag
-			if globalVersionFlag, ok := VersionFlag.(*BoolFlag); ok {
-				flag := *globalVersionFlag
-				// Drop any alias a user flag already claims (e.g. -v
-				// for --verbose) so the user flag wins but --version
-				// still works. See #2229.
-				flag.Aliases = taken.dropClashingAliases(flag.Aliases, flag.Name)
-				localVersionFlag = &flag
-			} else {
-				localVersionFlag = VersionFlag
-			}
-
-			if !taken.containsAny(localVersionFlag.Names()) {
-				cmd.appendFlag(localVersionFlag)
-				cmd.versionFlag = localVersionFlag
-				cmd.globaVersionFlagAdded = true
-			}
-		}
+	if isRoot && !cmd.HideVersion {
+		cmd.versionFlag = cmd.addBuiltinFlag(VersionFlag, newFlagNameSet(cmd.allFlags()))
 	}
 
 	if completionSupported && (isRoot && cmd.EnableShellCompletion || cmd.ConfigureShellCompletionCommand != nil) {
@@ -112,10 +78,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		}
 	}
 
-	for _, grp := range cmd.MutuallyExclusiveFlags {
-		grp.propagateCategory()
-		grp.propagateStringer()
-	}
+	cmd.setupFlagGroups()
 
 	if cmd.Metadata == nil {
 		cmd.Metadata = map[string]any{}
@@ -164,72 +127,101 @@ func (cmd *Command) setupCommandGraph() {
 		}
 		for _, subCmd := range sub.Commands {
 			subCmd.parent = sub
-			subCmd.setupSubcommand()
+			subCmd.ensureHelp()
+			subCmd.setupFlagGroups()
 		}
 		return nil
 	})
 }
 
-func (cmd *Command) setupSubcommand() {
-	cmd.ensureHelp()
-
+func (cmd *Command) setupFlagGroups() {
 	for _, grp := range cmd.MutuallyExclusiveFlags {
 		grp.propagateCategory()
 		grp.propagateStringer()
 	}
 }
 
+// ensureHelp adds the help command and the help flag to cmd, unless they are
+// hidden or it has them already.
 func (cmd *Command) ensureHelp() {
-	helpCommand := buildHelpCommand(true)
+	if cmd.hideHelp() {
+		return
+	}
 
-	if !cmd.hideHelp() {
-		if cmd.Command(helpCommand.Name) == nil {
-			if !cmd.hideHelpCommand() {
-				// Drop any alias a user command already claims (e.g. h
-				// for history) so the user command wins and help does not
-				// list it, as for the help and version flags.
-				helpCommand.Aliases = slices.DeleteFunc(helpCommand.Aliases, func(alias string) bool {
-					return cmd.Command(alias) != nil
-				})
-				tracef("appending helpCommand (cmd=%[1]q)", cmd.Name)
-				cmd.appendCommand(helpCommand)
+	if cmd.Command(helpName) == nil && !cmd.hideHelpCommand() {
+		helpCommand := buildHelpCommand()
+		// Drop any alias a user command already claims (e.g. h for history)
+		// so the user command wins and help does not list it, as for the help
+		// and version flags.
+		helpCommand.Aliases = slices.DeleteFunc(helpCommand.Aliases, func(alias string) bool {
+			return cmd.Command(alias) != nil
+		})
+		tracef("appending helpCommand (cmd=%[1]q)", cmd.Name)
+		cmd.appendCommand(helpCommand)
+	}
+
+	if HelpFlag != nil && cmd.helpFlag == nil {
+		// Besides the names of its own flags, cmd can't use those of the
+		// persistent flags it inherits, except for the help flag of an
+		// ancestor.
+		taken := newFlagNameSet(cmd.allFlags())
+		for owner, f := range cmd.persistentFlags() {
+			// If a nearer flag shadows any name, don't reserve the other
+			// aliases of this flag.
+			if names := f.Names(); f != owner.helpFlag && !taken.hasAny(names) {
+				taken.add(names)
 			}
 		}
-
-		if HelpFlag != nil {
-			if !cmd.globaHelpFlagAdded {
-				taken := flagNameSet{}
-				cmd.collectHelpConflictNames(taken)
-				var localHelpFlag Flag
-				if globalHelpFlag, ok := HelpFlag.(*BoolFlag); ok {
-					flag := *globalHelpFlag
-					// Drop any alias a user flag (including an inherited
-					// persistent flag) already claims (e.g. -h for --host)
-					// so the user flag wins but --help still works, as for
-					// the version flag.
-					flag.Aliases = taken.dropClashingAliases(flag.Aliases, flag.Name)
-					localHelpFlag = &flag
-				} else {
-					localHelpFlag = HelpFlag
-				}
-
-				if !taken.containsAny(localHelpFlag.Names()) {
-					tracef("appending HelpFlag (cmd=%[1]q)", cmd.Name)
-					cmd.appendFlag(localHelpFlag)
-					cmd.helpFlag = localHelpFlag
-					cmd.globaHelpFlagAdded = true
-				}
-			}
-		}
+		cmd.helpFlag = cmd.addBuiltinFlag(HelpFlag, taken)
 	}
 }
 
+// addBuiltinFlag adds HelpFlag or VersionFlag to cmd and returns the added
+// flag. A flag of the user wins: an alias that is taken, such as -v by
+// --verbose, is dropped (see #2229), and if the name itself is taken, or a
+// custom flag has any name that is, addBuiltinFlag adds nothing and returns nil.
+func (cmd *Command) addBuiltinFlag(builtin Flag, taken flagNameSet) Flag {
+	if bf, ok := builtin.(*BoolFlag); ok {
+		fl := *bf // each command needs its own, to hold its value and aliases
+		fl.Aliases = slices.DeleteFunc(slices.Clone(bf.Aliases), func(alias string) bool {
+			return alias != fl.Name && taken.hasAny([]string{alias})
+		})
+		builtin = &fl
+	}
+	names := builtin.Names()
+	if taken.hasAny(names) {
+		return nil
+	}
+	tracef("adding flag %[1]q (cmd=%[2]q)", names, cmd.Name)
+	cmd.appendFlag(builtin)
+	return builtin
+}
+
+// addGoFlags adds the flags that other packages define with the flag package,
+// except for test flags and flags whose name a flag of this command or a
+// persistent flag of an ancestor already has, as that flag wins. The Go flags
+// of an ancestor are persistent too.
+func (cmd *Command) addGoFlags() {
+	taken := newFlagNameSet(cmd.allFlags())
+	for _, f := range cmd.persistentFlags() {
+		taken.add(f.Names())
+	}
+	flag.VisitAll(func(f *flag.Flag) {
+		if !strings.HasPrefix(f.Name, ignoreFlagPrefix) && !taken.hasAny([]string{f.Name}) {
+			cmd.Flags = append(cmd.Flags, &extFlag{f: f, set: flag.CommandLine.Set})
+		}
+	})
+}
+
+// flagNameSet holds the names that flags have taken.
 type flagNameSet map[string]struct{}
 
-func (taken flagNameSet) addFlags(flags []Flag) {
+func newFlagNameSet(flags []Flag) flagNameSet {
+	taken := flagNameSet{}
 	for _, f := range flags {
 		taken.add(f.Names())
 	}
+	return taken
 }
 
 func (taken flagNameSet) add(names []string) {
@@ -238,40 +230,9 @@ func (taken flagNameSet) add(names []string) {
 	}
 }
 
-func (taken flagNameSet) containsAny(names []string) bool {
-	for _, name := range names {
-		if _, ok := taken[name]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// collectHelpConflictNames records the names that must not be claimed by the
-// auto-added help flag on cmd: cmd's own flags plus persistent flags inherited
-// from ancestors (excluding an ancestor's own auto-added help flag).
-func (cmd *Command) collectHelpConflictNames(taken flagNameSet) {
-	taken.addFlags(cmd.allFlags())
-	for owner, f := range cmd.persistentFlags() {
-		// If a nearer flag shadows any name, don't reserve the other aliases
-		// of this flag.
-		if names := f.Names(); f != owner.helpFlag && !taken.containsAny(names) {
-			taken.add(names)
-		}
-	}
-}
-
-// dropClashingAliases removes aliases already in use, except for the
-// flag's own primary name.
-func (taken flagNameSet) dropClashingAliases(aliases []string, selfName string) []string {
-	if len(aliases) == 0 || len(taken) == 0 {
-		return aliases
-	}
-	kept := aliases[:0:0]
-	for _, a := range aliases {
-		if _, clash := taken[a]; !clash || a == selfName {
-			kept = append(kept, a)
-		}
-	}
-	return kept
+func (taken flagNameSet) hasAny(names []string) bool {
+	return slices.ContainsFunc(names, func(name string) bool {
+		_, ok := taken[name]
+		return ok
+	})
 }

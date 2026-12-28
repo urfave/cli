@@ -63,21 +63,16 @@ var UsageCommandHelp = "Shows a list of commands or help for one command"
 // ArgsUsageCommandHelp is a short description of the arguments of the help command
 var ArgsUsageCommandHelp = "[command]"
 
-func buildHelpCommand(withAction bool) *Command {
-	cmd := &Command{
+func buildHelpCommand() *Command {
+	return &Command{
 		Name:        helpName,
 		Aliases:     []string{helpAlias},
 		Usage:       UsageCommandHelp,
 		ArgsUsage:   ArgsUsageCommandHelp,
 		HideHelp:    true,
+		Action:      helpCommandAction,
 		builtInHelp: true,
 	}
-
-	if withAction {
-		cmd.Action = helpCommandAction
-	}
-
-	return cmd
 }
 
 func helpCommandAction(ctx context.Context, cmd *Command) error {

@@ -189,13 +189,9 @@ type Command struct {
 	// after which only positional arguments are accepted and nothing is
 	// suggested. The request is still a completion, never a command run.
 	shellCompletionPastDoubleDash bool
-	// whether global help flag was added
-	globaHelpFlagAdded bool
-	// whether global version flag was added
-	globaVersionFlagAdded bool
-	// generated root version flag
+	// the version flag that setup added to the root command, if any
 	versionFlag Flag
-	// generated help flag
+	// the help flag that setup added, if any
 	helpFlag Flag
 	// whether this is a completion command
 	isCompletionCommand bool
