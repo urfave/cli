@@ -184,30 +184,14 @@ func (bif *BoolWithInverseFlag) String() string {
 	}
 	out := fs(bif)
 
-	i := strings.Index(out, "\t")
-
-	// single character flags are prefixed with `-` instead of `--`
-	prefix := prefixFor(bif.Name)
-
-	// Guard against a FlagStringer that returns a string without a tab (e.g.
-	// a custom stringer or the default stringer when the flag does not
-	// implement DocGenerationFlag). In that case treat the entire output as
-	// the tab-delimited suffix so the slice never goes out of bounds.
-	if i < 0 {
-		i = 0
-	}
-
-	var aliasParts []string
+	names := []string{prefixFor(bif.Name) + "[" + bif.inversePrefix() + "]" + bif.Name}
 	for _, alias := range bif.Aliases {
-		aliasParts = append(aliasParts, prefixFor(alias)+alias)
+		names = append(names, prefixFor(alias)+alias)
 	}
 
-	names := fmt.Sprintf("%s[%s]%s", prefix, bif.inversePrefix(), bif.Name)
-	if len(aliasParts) > 0 {
-		names = names + ", " + strings.Join(aliasParts, ", ")
-	}
-
-	return fmt.Sprintf("%s%s", names, out[i:])
+	// These names replace the ones before the tab. A custom FlagStringer can
+	// return text without a tab, which then all follows the names.
+	return strings.Join(names, ", ") + out[max(0, strings.Index(out, "\t")):]
 }
 
 // IsBoolFlag returns whether the flag doesn't need to accept args

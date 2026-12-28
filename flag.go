@@ -11,7 +11,6 @@ const defaultPlaceholder = "value"
 const (
 	defaultSliceFlagSeparator       = ","
 	defaultMapFlagKeyValueSeparator = "="
-	disableSliceFlagSeparator       = false
 )
 
 const (

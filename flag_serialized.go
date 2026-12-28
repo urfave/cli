@@ -308,9 +308,9 @@ func splitList(s string) ([]string, error) {
 	return elems, nil
 }
 
-// splitDict splits a JSON object into its keys and the tokens of its values.
+// splitDict splits a compact JSON object into its keys and the tokens of its
+// values.
 func splitDict(s string) (keys, values []string, err error) {
-	s = compactJSON(s)
 	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
 		return nil, nil, fmt.Errorf("%q is not a JSON object", s)
 	}

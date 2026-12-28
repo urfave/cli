@@ -62,26 +62,24 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 
 	// unexported fields for internal use
 	count      int            // number of times the flag has been set
-	hasBeenSet bool           // whether the flag has been set from env or file
+	hasBeenSet bool           // whether the flag has been set, by the command line or from Sources
 	fromSource bool           // whether the current value came from Sources
-	applied    bool           // whether the flag has been applied to a flag set already
-	creator    VC             // value creator for this flag type
+	applied    bool           // whether PreParse has succeeded
 	value      Value          // value representing this flag's value
 	stringer   FlagStringFunc // optional per-flag override of FlagStringer
 
-	multiValueConfig *multiValueParsingConfig // last parsing config passed to value
+	multiValueConfig multiValueParsingConfig // how the command wants value to be parsed
 
 	// text of the default Value of an interface type, as of a TextFlag or
-	// GenericFlag, which parsing changes in place
-	savedDefault    string
-	hasSavedDefault bool
+	// GenericFlag, which parsing changes in place; nil if not saved
+	savedDefault *string
 }
 
 // GetValue returns the flags value as string representation and an empty
 // string if the flag takes no value at all.
 func (f *FlagBase[T, C, V]) GetValue() string {
-	if f.hasSavedDefault {
-		return f.savedDefault
+	if f.savedDefault != nil {
+		return *f.savedDefault
 	}
 	var v V
 	// Format through a value created with the flag's Config, so that e.g.
@@ -99,72 +97,66 @@ func (f *FlagBase[T, C, V]) TypeName() string {
 	if k, _ := kindOf(f.Value); k != kindMap {
 		return name
 	}
-	var mvc multiValueParsingConfig
-	if f.multiValueConfig != nil {
-		mvc = *f.multiValueConfig
-	}
-	return key + mvc.mapKeyValueSeparator() + name
+	return key + f.multiValueConfig.mapKeyValueSeparator() + name
 }
 
 // PostParse populates the flag given the flag set and environment
 func (f *FlagBase[T, C, V]) PostParse() error {
 	tracef("postparse (flag=%[1]q)", f.Name)
-
-	if !f.hasBeenSet {
-		k, elem := kindOf(f.Value)
-
-		// An empty value is a value only for a string, and reads as false
-		// for a bool. Any other kind has nothing to parse from it, so an
-		// empty source is skipped: it neither marks the flag as set nor
-		// hides a later source in the chain.
-		emptyIsValue := k == kindString || k == kindBool
-
-		// No bool, number, duration or timestamp can contain surrounding
-		// whitespace, such as the newline a file usually ends in, so it is
-		// dropped from a source's value for those and for slices of them.
-		// Strings keep it unless StringConfig.TrimSpace is set. Maps keep it
-		// too, as their values can be strings, but a value of only whitespace
-		// counts as empty. A custom flag that doesn't parse its slice or map
-		// with SliceBase or MapBase gets the value unchanged.
-		_, isTime := any(f.Value).(time.Time)
-		_, isMultiValue := f.value.(multiValueParsingConfigSetter)
-		trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
-		skipBlank := isMultiValue && k == kindMap
-
-		for _, source := range f.Sources.Chain {
-			val, found := source.Lookup()
-			if k != kindSlice && k != kindArray {
-				val = scalarSourceText(val)
-			}
-			if trimSpace {
-				val = strings.TrimSpace(val)
-			}
-			if !found || (val == "" && !emptyIsValue) || (skipBlank && strings.TrimSpace(val) == "") {
-				continue
-			}
-
-			if val == "" && k == kindBool {
-				val = "false"
-			}
-			if err := f.Set(f.Name, val); err != nil {
-				return fmt.Errorf(
-					"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
-					scalarSourceText(val), f.Value, source, f.Name, err,
-				)
-			}
-
-			f.hasBeenSet = true
-			f.fromSource = true
-			break
-		}
+	if f.hasBeenSet {
+		return nil
 	}
 
+	k, elem := kindOf(f.Value)
+
+	// An empty value is a value only for a string, and reads as false for a
+	// bool. Any other kind has nothing to parse from it, so an empty source is
+	// skipped: it neither marks the flag as set nor hides a later source in
+	// the chain.
+	emptyIsValue := k == kindString || k == kindBool
+
+	// No bool, number, duration or timestamp can contain surrounding
+	// whitespace, such as the newline a file usually ends in, so it is dropped
+	// from a source's value for those and for slices of them. Strings keep it
+	// unless StringConfig.TrimSpace is set. Maps keep it too, as their values
+	// can be strings, but a value of only whitespace counts as empty. A custom
+	// flag that doesn't parse its slice or map with SliceBase or MapBase gets
+	// the value unchanged.
+	_, isTime := any(f.Value).(time.Time)
+	_, isMultiValue := f.value.(multiValueParsingConfigSetter)
+	trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
+	skipBlank := isMultiValue && k == kindMap
+
+	for _, source := range f.Sources.Chain {
+		val, found := source.Lookup()
+		if k != kindSlice && k != kindArray {
+			val = scalarSourceText(val)
+		}
+		if trimSpace {
+			val = strings.TrimSpace(val)
+		}
+		if !found || (val == "" && !emptyIsValue) || (skipBlank && strings.TrimSpace(val) == "") {
+			continue
+		}
+
+		if val == "" && k == kindBool {
+			val = "false"
+		}
+		if err := f.Set(f.Name, val); err != nil {
+			return fmt.Errorf(
+				"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
+				scalarSourceText(val), f.Value, source, f.Name, err,
+			)
+		}
+		f.fromSource = true
+		return nil
+	}
 	return nil
 }
 
 // pass configuration of parsing to value
 func (f *FlagBase[T, C, V]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	f.multiValueConfig = &c
+	f.multiValueConfig = c
 	if cf, ok := f.value.(multiValueParsingConfigSetter); ok {
 		cf.setMultiValueParsingConfig(c)
 	}
@@ -176,10 +168,11 @@ func (f *FlagBase[T, C, V]) newValue(dest *T) Value {
 	if dest == nil {
 		dest = new(T)
 	}
-	value := f.creator.Create(f.Value, dest, f.Config)
+	var vc V
+	value := vc.Create(f.Value, dest, f.Config)
 	// Command.Set can supply the separators before the first value exists.
-	if cf, ok := value.(multiValueParsingConfigSetter); ok && f.multiValueConfig != nil {
-		cf.setMultiValueParsingConfig(*f.multiValueConfig)
+	if cf, ok := value.(multiValueParsingConfigSetter); ok {
+		cf.setMultiValueParsingConfig(f.multiValueConfig)
 	}
 	return value
 }
@@ -209,7 +202,7 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 	f.count = 0
 	f.hasBeenSet = false
 	f.fromSource = false
-	f.hasSavedDefault = false
+	f.savedDefault = nil
 
 	// Set validates every other value, including one from Sources.
 	if f.ValidateDefaults {
@@ -259,8 +252,8 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 	// save the text of the default before the first value changes it; on
 	// later calls GetValue returns the saved text
 	if isInterface[T]() {
-		f.savedDefault = f.GetValue()
-		f.hasSavedDefault = true
+		text := f.GetValue()
+		f.savedDefault = &text
 	}
 
 	// A successful override replaces the source value, even for OnlyOnce
@@ -379,7 +372,8 @@ func (f *FlagBase[T, C, V]) TakesValue() bool {
 	if f.Destination != nil {
 		*p = *f.Destination
 	}
-	return !isBoolFlag(f.creator.Create(f.Value, p, f.Config))
+	var vc V
+	return !isBoolFlag(vc.Create(f.Value, p, f.Config))
 }
 
 // takesFile returns true if the flag's value is a file path, for shell completion

@@ -63,8 +63,8 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 	_ = w.Flush()
 }
 
-// helpRenderer renders the default help templates (see template.go)
-// without using text/template.
+// helpRenderer renders the default help templates (see template.go and
+// help_template.go) without using text/template.
 type helpRenderer struct {
 	strings.Builder
 	cmd  *Command

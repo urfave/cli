@@ -25,7 +25,6 @@ func (cmd *Command) parseArgsFromStdin() ([]string, error) {
 	)
 
 	st := stateSearchForToken
-	linenum := 1
 	var token strings.Builder
 	// quoted records that the current token has a quoted part. This keeps
 	// empty quoted arguments and distinguishes a quoted "--" from the terminator.
@@ -57,9 +56,6 @@ outer:
 		switch st {
 		case stateSearchForToken:
 			if unicode.IsSpace(ch) {
-				if ch == '\n' {
-					linenum++
-				}
 				if token.Len() > 0 || quoted {
 					if token.String() == "--" && !quoted {
 						// ReadRune may have buffered input past the terminator.
@@ -146,7 +142,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	}
 
 	if err != nil {
-		// "app --undefined --help" asks for help, so show it and no error.
+		// "app --help --undefined" asks for help, so show it and no error.
 		if cmd.checkHelp() {
 			ctx = context.WithValue(ctx, helpShownKey{}, true)
 			cmd.showHelp(ctx)

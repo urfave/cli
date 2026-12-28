@@ -84,7 +84,8 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 }
 
 func (i *MapBase[T, C, VC]) deserialize(s string) (map[string]T, error) {
-	if compactJSON(s) == "null" {
+	s = compactJSON(s)
+	if s == "null" {
 		return nil, nil
 	}
 	keys, values, err := splitDict(s)

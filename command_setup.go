@@ -65,8 +65,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	if cmd.Metadata == nil {
 		cmd.Metadata = map[string]any{}
 	}
-
-	cmd.setFlags = map[Flag]struct{}{}
 }
 
 // setupStreams sets each stream that the caller has not set to the one of the

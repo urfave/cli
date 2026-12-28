@@ -24,14 +24,12 @@ func (cmd *Command) completing() bool {
 // completion request. A script always adds it at the end, maybe after a flag
 // that still needs its value, so the parser can't be the one to find it.
 func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
-	cmd.shellCompletion = false
-	cmd.shellCompletionPastDoubleDash = false
-
 	last := len(osArgs) - 1
-	if !cmd.EnableShellCompletion || last < 0 || osArgs[last] != completionFlag {
+	cmd.shellCompletion = cmd.EnableShellCompletion && last >= 0 && osArgs[last] == completionFlag
+	cmd.shellCompletionPastDoubleDash = false
+	if !cmd.shellCompletion {
 		return osArgs
 	}
-	cmd.shellCompletion = true
 
 	// If the token being completed, which is the one before the flag, is
 	// preceded by a "--", only positional arguments are accepted after it, so
@@ -41,9 +39,7 @@ func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
 	// completing "--" still suggests flags.
 	// The request is still recognized as a completion so that the command
 	// action is never executed (https://github.com/urfave/cli/issues/1993).
-	if last >= 1 && slices.Contains(osArgs[:last-1], "--") {
-		cmd.shellCompletionPastDoubleDash = true
-	}
+	cmd.shellCompletionPastDoubleDash = last >= 1 && slices.Contains(osArgs[:last-1], "--")
 	return osArgs[:last]
 }
 

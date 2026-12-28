@@ -22,10 +22,9 @@ type TimestampConfig struct {
 
 // timestampValue wrap to satisfy golang's flag interface.
 type timestampValue struct {
-	timestamp  *time.Time
-	hasBeenSet bool
-	layouts    []string
-	location   *time.Location
+	timestamp *time.Time
+	layouts   []string
+	location  *time.Location
 }
 
 var _ ValueCreator[time.Time, TimestampConfig] = timestampValue{}
@@ -89,7 +88,6 @@ func (t *timestampValue) Set(value string) error {
 	if t.timestamp != nil {
 		*t.timestamp = timestamp
 	}
-	t.hasBeenSet = true
 	return nil
 }
 

@@ -98,18 +98,13 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 	//   $ app foo help / h     # subcommand on subcommand; show help for "foo"
 	//   $ app foo (no action)  # default action on subcommand; show help for "foo"
 
-	// Case 4. when executing a help command set the context to parent
-	// to allow resolution of subsequent args. This will transform
-	// $ app help foo
-	//     to
-	// $ app foo
-	// which will then be handled as case 3
+	// The help command shows the help of the command it belongs to, and its
+	// arguments name subcommands of that one.
 	if cmd.parent != nil && cmd.builtInHelp {
 		cmd = cmd.parent
 	}
 
-	// Case 4. $ app help foo
-	// foo is the command for which help needs to be shown
+	// "app help foo" and "app --help foo"
 	if firstArg != "" {
 		if !helpFromFlag || cmd.Command(firstArg) != nil {
 			// follow the args down as long as they name subcommands
@@ -125,15 +120,12 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 		}
 	}
 
-	// Case 1 & 2
-	// Special case when running help on main app itself as opposed to individual
-	// commands/subcommands
+	// The root command has its own template.
 	if cmd.parent == nil {
 		_ = ShowRootCommandHelp(cmd)
 		return nil
 	}
 
-	// Case 3, 5
 	if len(cmd.VisibleCommands()) == 0 {
 		return ShowCommandHelp(ctx, cmd.parent, cmd.Name)
 	}

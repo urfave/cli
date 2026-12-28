@@ -240,11 +240,7 @@ func (cmd *Command) resolveHelpFlag() Flag {
 	// A user flag that took the name of the help flag, such as
 	// HelpFlag itself listed in Flags (including a persistent flag on an
 	// ancestor), still shows help.
-	helpName := HelpFlag.Names()[0]
-	if helpFlag := findFlag(cmd.appliedFlags, helpName); helpFlag != nil {
-		return helpFlag
-	}
-	return findFlag(cmd.allFlags(), helpName)
+	return findFlag(cmd.appliedFlags, HelpFlag.Names()[0])
 }
 
 func (cmd *Command) checkDuplicateFlagNames() error {
