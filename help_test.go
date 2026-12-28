@@ -75,6 +75,10 @@ func TestHelpTopic(t *testing.T) {
 		{"group -h help", "command: app group help"},
 		{"group sub help help", "command: app group sub help"},
 		{"group sub -h help", "command: app group sub help"},
+		{"-h help leaf", "command: app leaf"},
+		{"-h help group sub", "command: app group sub"},
+		{"-h group help sub", "command: app group sub"},
+		{"-h help nope", "command: app help"},
 
 		// Arguments that do not name a command are ignored.
 		{"--help nope", "root: app"},
@@ -117,6 +121,7 @@ func TestHelpTopicPrefixMatch(t *testing.T) {
 		"--help de":     "root: app",
 		"--help nope":   "root: app",
 		"help help":     "command: app help",
+		"--help hel sh": "command: app describe",
 		// The flags after the name are not for the root command.
 		"--help del --force": "subcommand: app delete",
 		"--help de --force":  "root: app",

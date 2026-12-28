@@ -132,7 +132,7 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 		child, err := cmd.matchCommand(args[0])
 		switch {
 		case child != nil:
-			return showTopicHelp(ctx, cmd, child, args)
+			return showTopicHelp(ctx, cmd, child, args, helpFromFlag)
 		case helpFromFlag:
 			// not a command, so ignore it
 		case err != nil:
@@ -151,14 +151,18 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 
 // showTopicHelp shows the help of topic, the subcommand of cmd that args[0]
 // names, or of the deepest subcommand that the arguments after it name.
-func showTopicHelp(ctx context.Context, cmd, topic *Command, args []string) error {
+func showTopicHelp(ctx context.Context, cmd, topic *Command, args []string, fromFlag bool) error {
 	name := args[0]
 	for _, arg := range args[1:] {
-		next, _ := topic.matchCommand(arg)
+		parent := topic
+		if fromFlag && topic.builtInHelp {
+			parent = cmd // "app --help help foo" is the same as "app help foo"
+		}
+		next, _ := parent.matchCommand(arg)
 		if next == nil {
 			break
 		}
-		cmd, topic, name = topic, next, arg
+		cmd, topic, name = parent, next, arg
 	}
 	if !topic.HasName(name) { // an abbreviation
 		name = topic.Name
