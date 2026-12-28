@@ -824,6 +824,7 @@ func TestHelpWriteError(t *testing.T) {
 	require.NoError(t, r.CloseWithError(errors.New("closed")))
 	cmd := &Command{Writer: w}
 
+	t.Setenv("CLI_TEMPLATE_ERROR_DEBUG", "")
 	require.NoError(t, cmd.Run(t.Context(), []string{"app", "--help"}))
 	assert.Empty(t, errOut.String())
 

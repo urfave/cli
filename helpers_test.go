@@ -15,14 +15,25 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	// Panic on a template error instead of hiding it.
-	os.Setenv("CLI_TEMPLATE_REPANIC", "1")
+	// Report a template error to ErrWriter, which panics on it. A test that
+	// expects one calls captureErrWriter.
+	os.Setenv("CLI_TEMPLATE_ERROR_DEBUG", "1")
+	ErrWriter = templateErrorPanicker{}
 
 	// A test that expects an exit calls captureExit.
 	OsExiter = func(code int) { panic(fmt.Sprintf("unexpected exit with code %d", code)) }
-	ErrWriter = io.Discard
 
 	os.Exit(m.Run())
+}
+
+// templateErrorPanicker panics on a template error and discards the rest.
+type templateErrorPanicker struct{}
+
+func (templateErrorPanicker) Write(p []byte) (int, error) {
+	if bytes.HasPrefix(p, []byte("CLI TEMPLATE ERROR")) {
+		panic(string(p))
+	}
+	return len(p), nil
 }
 
 // run runs cmd as "app" with args and returns what it wrote to its Writer. It

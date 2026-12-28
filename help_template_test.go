@@ -99,8 +99,6 @@ func TestHelpTemplateDefaultFuncs(t *testing.T) {
 }
 
 func TestHelpTemplateParseError(t *testing.T) {
-	t.Setenv("CLI_TEMPLATE_ERROR_DEBUG", "true")
-
 	tests := []struct {
 		name  string
 		templ *string
