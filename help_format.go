@@ -2,6 +2,7 @@ package cli
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,11 +30,18 @@ func wrap(input string, offset int, wrapAt int) string {
 
 	padding := strings.Repeat(" ", offset)
 
+	// A tab after other text, like the one after the names of a flag, starts a
+	// column. Its width also depends on text outside of input, such as the
+	// names of the other flags.
+	hasColumn := slices.ContainsFunc(lines, func(line string) bool {
+		return strings.Contains(strings.TrimLeft(line, "\t"), "\t")
+	})
+
 	for i, line := range lines {
 		if line == "" {
 			ss = append(ss, line)
 		} else {
-			wrapped := wrapLine(line, offset, wrapAt, padding)
+			wrapped := wrapLine(line, offset, wrapAt, padding, hasColumn)
 			if i == 0 {
 				ss = append(ss, wrapped)
 			} else {
@@ -51,19 +59,27 @@ func hangingIndent(input string, offset int) string {
 	return wrap(input, offset, math.MaxInt)
 }
 
-func wrapLine(input string, offset int, wrapAt int, padding string) string {
-	// The lines that an indented line is wrapped into get its indentation too.
+func wrapLine(input string, offset int, wrapAt int, padding string, hasColumn bool) string {
+	// The lines that an indented line is wrapped into get its indentation too,
+	// unless it has a tab that goes to a column, whose width is not known here.
 	text := strings.TrimLeftFunc(input, unicode.IsSpace)
 	indentation := input[:len(input)-len(text)]
+	if hasColumn && strings.Contains(indentation, "\t") {
+		text, indentation = input, ""
+	}
 	padding += indentation
 
-	// Like offset, count runes rather than bytes.
-	lineWidth := wrapAt - offset - utf8.RuneCountInString(indentation)
+	// Like offset, count runes rather than bytes. The tabwriter that aligns the
+	// help output turns a tab at the start of a line into two spaces.
+	lineWidth := wrapAt - offset - utf8.RuneCountInString(strings.ReplaceAll(indentation, "\t", "  "))
 	if lineWidth <= 0 || utf8.RuneCountInString(text) <= lineWidth {
 		return input
 	}
 
 	words := strings.Fields(text)
+	if len(words) == 0 {
+		return input
+	}
 
 	var wrapped strings.Builder
 	wrapped.WriteString(indentation + words[0])
