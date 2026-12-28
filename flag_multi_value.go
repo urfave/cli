@@ -29,6 +29,20 @@ func (c multiValueParsingConfig) split(text string) []string {
 	return strings.Split(text, cmp.Or(c.SliceFlagSeparator, defaultSliceFlagSeparator))
 }
 
+// trimMapText prepares the text of a map from one of the Sources. A map's values
+// can be strings, so white space can be part of them, but text of nothing else
+// is empty. A separator that is white space is dropped from the end: a file with
+// one pair per line usually ends in a newline, which does not start another pair.
+func (c multiValueParsingConfig) trimMapText(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	if c.DisableSliceFlagSeparator || strings.TrimSpace(c.SliceFlagSeparator) != "" {
+		return text
+	}
+	return strings.TrimSuffix(text, c.SliceFlagSeparator)
+}
+
 type multiValueParsingConfigSetter interface {
 	// configuration of parsing
 	setMultiValueParsingConfig(c multiValueParsingConfig)

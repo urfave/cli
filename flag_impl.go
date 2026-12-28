@@ -118,14 +118,13 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 	// No bool, number, duration or timestamp can contain surrounding
 	// whitespace, such as the newline a file usually ends in, so it is dropped
 	// from a source's value for those and for slices of them. Strings keep it
-	// unless StringConfig.TrimSpace is set. Maps keep it too, as their values
-	// can be strings, but a value of only whitespace counts as empty. A custom
+	// unless StringConfig.TrimSpace is set. For maps see trimMapText. A custom
 	// flag that doesn't parse its slice or map with SliceBase or MapBase gets
 	// the value unchanged.
 	_, isTime := any(f.Value).(time.Time)
 	_, isMultiValue := f.value.(multiValueParsingConfigSetter)
 	trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
-	skipBlank := isMultiValue && k == kindMap
+	isMap := isMultiValue && k == kindMap
 
 	for _, source := range f.Sources.Chain {
 		val, found := source.Lookup()
@@ -134,8 +133,10 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		}
 		if trimSpace {
 			val = strings.TrimSpace(val)
+		} else if isMap {
+			val = f.multiValueConfig.trimMapText(val)
 		}
-		if !found || (val == "" && !emptyIsValue) || (skipBlank && strings.TrimSpace(val) == "") {
+		if !found || val == "" && !emptyIsValue {
 			continue
 		}
 

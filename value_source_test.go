@@ -218,6 +218,40 @@ func TestValueSourceFileNumberPerLine(t *testing.T) {
 	assert.Equal(t, []int{80, 443}, cmd.IntSlice("ports"))
 }
 
+// Nor does it add an empty pair to a map. Other white space is part of a value.
+func TestValueSourceFilePairPerLine(t *testing.T) {
+	tests := []struct {
+		name    string
+		cmd     Command
+		content string
+		want    map[string]string
+		wantErr string
+	}{
+		{name: "newline", cmd: Command{SliceFlagSeparator: "\n"}, content: "a=1\nb= 2 \n", want: map[string]string{"a": "1", "b": " 2 "}},
+		{name: "no newline at the end", cmd: Command{SliceFlagSeparator: "\n"}, content: "a=1\nb=2", want: map[string]string{"a": "1", "b": "2"}},
+		{name: "empty line at the end", cmd: Command{SliceFlagSeparator: "\n"}, content: "a=1\n\n", wantErr: `item "" is missing separator "="`},
+		{name: "default separator", content: "a=1,b=2\n", want: map[string]string{"a": "1", "b": "2\n"}},
+		{name: "separator that is no white space", cmd: Command{SliceFlagSeparator: ";"}, content: "a=1;", wantErr: `item "" is missing separator "="`},
+		{name: "no separator", cmd: Command{SliceFlagSeparator: "\n", DisableSliceFlagSeparator: true}, content: "a=1\n", want: map[string]string{"a": "1\n"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "labels")
+			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
+
+			cmd := tt.cmd
+			cmd.Flags = []Flag{&StringMapFlag{Name: "labels", Sources: Files(path)}}
+			_, err := run(t, &cmd)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cmd.StringMap("labels"))
+		})
+	}
+}
+
 func TestValueSourceMapLookup(t *testing.T) {
 	type name string
 	config := map[any]any{
