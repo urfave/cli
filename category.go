@@ -131,7 +131,7 @@ func (f *defaultFlagCategories) AddFlag(category string, fl Flag) {
 
 func (f *defaultFlagCategories) VisibleCategories() []VisibleFlagCategory {
 	ret := []VisibleFlagCategory{}
-	for _, name := range sortedKeys(f.m) {
+	for _, name := range sortedKeys(f.m, lexicographicCompare) {
 		ret = append(ret, f.m[name])
 	}
 	return ret
@@ -156,7 +156,7 @@ func (fc *defaultVisibleFlagCategory) Name() string {
 
 func (fc *defaultVisibleFlagCategory) Flags() []Flag {
 	ret := []Flag{}
-	for _, text := range sortedKeys(fc.m) {
+	for _, text := range sortedKeys(fc.m, lexicographicCompare) {
 		if f := fc.m[text]; isVisible(f) {
 			ret = append(ret, f)
 		}

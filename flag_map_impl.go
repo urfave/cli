@@ -127,7 +127,7 @@ func (i *MapBase[T, C, VC]) serialize() (string, error) {
 	if i.dict == nil || *i.dict == nil {
 		return "null", nil
 	}
-	keys := sortedKeys(*i.dict)
+	keys := sortedKeys(*i.dict, strings.Compare)
 	nested := func(n int) string { return i.elems.toString((*i.dict)[keys[n]]) }
 	b := []byte{'{'}
 	for n, k := range keys {
@@ -159,7 +159,7 @@ func (i *MapBase[T, C, VC]) Get() any {
 
 func (i MapBase[T, C, VC]) ToString(t map[string]T) string {
 	var defaultVals []string
-	for _, k := range sortedKeys(t) {
+	for _, k := range sortedKeys(t, strings.Compare) {
 		defaultVals = append(defaultVals, k+i.elems.config.mapKeyValueSeparator()+i.elems.format(t[k]))
 	}
 	return strings.Join(defaultVals, ", ")

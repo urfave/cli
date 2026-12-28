@@ -106,6 +106,15 @@ func TestCategoriesOfFlags(t *testing.T) {
 		assert.Equal(t, []string{": help name", "format: json", "net: host port"}, visible(cmd))
 	})
 
+	t.Run("case-insensitive category and flag order", func(t *testing.T) {
+		cmd := &Command{Flags: []Flag{
+			&StringFlag{Name: "aaa", Category: "Zebra"},
+			&StringFlag{Name: "Zulu", Category: "apple"},
+			&StringFlag{Name: "apple", Category: "apple"},
+		}}
+		assert.Equal(t, []string{"apple: apple Zulu", "Zebra: aaa"}, visible(cmd))
+	})
+
 	t.Run("visible flag without CategorizableFlag", func(t *testing.T) {
 		cmd := &Command{Flags: []Flag{
 			&visibleStubFlag{stubFlag{name: "custom"}},
