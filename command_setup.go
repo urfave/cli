@@ -45,9 +45,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		cmd.Action = helpCommandAction
 	}
 
-	if cmd.AllowExtFlags {
-		cmd.addGoFlags()
-	}
+	cmd.addGoFlags()
 
 	for _, subCmd := range cmd.Commands {
 		subCmd.parent = cmd
@@ -99,12 +97,14 @@ func inheritStream[T comparable](stream, inherited *T, parent T) {
 }
 
 func (cmd *Command) setupCommandGraph() {
+	cmd.addGoFlags()
 	_ = cmd.Walk(func(sub *Command) error {
 		// help can show a command's flags before it runs, or without running
 		// it, and a map flag's help shows the key-value separator
 		sub.setMultiValueParsingConfig(sub.allFlags()...)
 		for _, subCmd := range sub.Commands {
 			subCmd.parent = sub
+			subCmd.addGoFlags()
 			subCmd.ensureHelp()
 			subCmd.setupFlagGroups()
 		}
@@ -174,11 +174,14 @@ func (cmd *Command) addBuiltinFlag(builtin Flag, taken flagNameSet) Flag {
 	return builtin
 }
 
-// addGoFlags adds the flags that other packages define with the flag package,
-// except for test flags and flags whose name a flag of this command or a
-// persistent flag of an ancestor already has, as that flag wins. The Go flags
-// of an ancestor are persistent too.
+// addGoFlags adds, if AllowExtFlags is set, the flags that other packages define
+// with the flag package, except for test flags and flags whose name a flag of
+// this command or a persistent flag of an ancestor already has, as that flag
+// wins. The Go flags of an ancestor are persistent too.
 func (cmd *Command) addGoFlags() {
+	if !cmd.AllowExtFlags {
+		return
+	}
 	taken := newFlagNameSet(cmd.allFlags())
 	for _, f := range cmd.persistentFlags() {
 		taken.add(f.Names())

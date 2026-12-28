@@ -183,6 +183,75 @@ func TestExtFlagSubcommand(t *testing.T) {
 		}
 		mustRun(t, cmd, "--number", "5", "sub")
 	})
+
+	t.Run("shown by help before running the subcommand", func(t *testing.T) {
+		swapCommandLine(t)
+		flag.Int("ext", 2, "ext usage")
+
+		cmd := &Command{
+			Commands: []*Command{{
+				Name:          "sub",
+				AllowExtFlags: true,
+				Action:        noop,
+				Commands:      []*Command{{Name: "leaf", Action: noop}},
+			}},
+		}
+
+		subHelp := mustRun(t, cmd, "help", "sub")
+		assert.Equal(t, mustRun(t, cmd, "sub", "--help"), subHelp)
+		assert.Contains(t, subHelp, "--ext int   ext usage (default: 2)")
+
+		leafHelp := mustRun(t, cmd, "help", "sub", "leaf")
+		assert.Contains(t, leafHelp, "GLOBAL OPTIONS:\n   --ext int  ext usage (default: 2)")
+	})
+
+	t.Run("wins -h over the help flag alias", func(t *testing.T) {
+		for _, args := range [][]string{nil, {"sub"}} {
+			swapCommandLine(t)
+			human := flag.Bool("h", false, "human-readable")
+
+			cmd := &Command{
+				AllowExtFlags: len(args) == 0,
+				Action:        noop,
+				Commands: []*Command{{
+					Name:          "sub",
+					AllowExtFlags: true,
+					Action:        noop,
+				}},
+			}
+
+			out := mustRun(t, cmd, append(args, "-h")...)
+			assert.Empty(t, out)
+			assert.True(t, *human)
+
+			helpOut := mustRun(t, cmd, append(args, "--help")...)
+			assert.Contains(t, helpOut, "-h      human-readable (default: false)")
+			assert.Contains(t, helpOut, "--help  show help")
+			assert.NotContains(t, helpOut, "--help, -h")
+		}
+	})
+
+	t.Run("included in fish completion before Run", func(t *testing.T) {
+		swapCommandLine(t)
+		flag.Int("ext", 2, "ext usage")
+
+		cmd := &Command{
+			Name:          "app",
+			AllowExtFlags: true,
+			Commands:      []*Command{{Name: "sub", Action: noop}},
+		}
+		fish, err := cmd.ToFishCompletion()
+		require.NoError(t, err)
+		assert.Contains(t, fish, "-l ext")
+
+		subOnly := &Command{
+			Name:     "app",
+			Commands: []*Command{{Name: "sub", AllowExtFlags: true, Action: noop}},
+		}
+		fish, err = subOnly.ToFishCompletion()
+		require.NoError(t, err)
+		assert.Contains(t, fish, "-l ext")
+	})
 }
 
 // A flag of the command hides a Go flag that has one of its names.
