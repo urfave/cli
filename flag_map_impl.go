@@ -132,6 +132,7 @@ func (i *MapBase[T, C, VC]) serialize() (string, error) {
 			b = append(b, ',')
 		}
 		b = append(appendString(b, k), ':')
+		// T can be any type of the user
 		next, err := appendScalar(b, reflect.ValueOf((*i.dict)[k]))
 		if err == errNested {
 			next, err = appendString(b, i.elems.toString((*i.dict)[k])), nil

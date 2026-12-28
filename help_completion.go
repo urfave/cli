@@ -135,7 +135,7 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 		// or one before the cursor, as in "app --debug <TAB>". The bash, zsh and
 		// fish scripts keep only the suggestions that match the word being typed,
 		// so after a complete flag, suggest the subcommands too.
-		// As in parseFlags, only a single dash starts a group.
+		// As in parser.parseFlag, only a single dash starts a group.
 		allowGroup := cmd.useShortOptionHandling() && !strings.HasPrefix(lastArg, "--")
 		if !isCompleteFlag(lastArg, known, allowGroup) {
 			return
@@ -246,7 +246,7 @@ func isCompleteFlag(arg string, flags []Flag, allowGroup bool) bool {
 		docFlag, ok := flag.(DocGenerationFlag)
 		return ok && !docFlag.TakesValue()
 	}
-	// As in parseFlags, an exact name takes precedence over a group.
+	// As in parser.parseFlag, an exact name takes precedence over a group.
 	if !allowGroup || utf8.RuneCountInString(name) < 2 {
 		return false
 	}

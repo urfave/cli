@@ -241,6 +241,7 @@ func printableValue(v any) string {
 	case error, fmt.Stringer:
 		return fmt.Sprint(v)
 	}
+	// An author can be a pointer to any type of the user.
 	rv := reflect.ValueOf(v)
 	for rv.Kind() == reflect.Pointer && !rv.IsNil() {
 		rv = rv.Elem()
