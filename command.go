@@ -44,7 +44,9 @@ type Command struct {
 	Commands []*Command `json:"commands"`
 	// List of flags to parse
 	Flags []Flag `json:"flags"`
-	// Boolean to hide built-in help command and help flag
+	// Boolean to hide built-in help command and help flag, and to leave the help
+	// text out of usage errors. Applies to this command and all of its
+	// subcommands.
 	HideHelp bool `json:"hideHelp"`
 	// Boolean to hide the built-in help command. Applies to this command and
 	// all of its subcommands: as with HideHelp, a true value is inherited and
@@ -69,7 +71,8 @@ type Command struct {
 	After AfterFunc `json:"-"`
 	// An action to validate arguments before the command is run. If non-nil, it
 	// is called before Before and Action. If the current command does not set
-	// ArgValidator, the nearest ancestor that does is used instead.
+	// ArgValidator, the nearest ancestor that does is used instead. The built-in
+	// help and completion commands skip it.
 	// Returning a non-nil error short-circuits the command.
 	ArgValidator ArgValidatorFunc `json:"-"`
 	// The function to call when this command is invoked
@@ -164,10 +167,6 @@ type Command struct {
 	// A nil value means normal v3 flag parsing behavior (flags can appear anywhere).
 	StopOnNthArg *int `json:"stopOnNthArg"`
 
-	// categories contains the categorized commands and is populated on app startup
-	categories CommandCategories
-	// flagCategories contains the categorized flags and is populated on app startup
-	flagCategories FlagCategories
 	// flags that have been applied in current parse
 	appliedFlags []Flag
 	// flags that have been set
@@ -355,7 +354,7 @@ func (cmd *Command) HasName(name string) bool {
 // Hidden=false
 func (cmd *Command) VisibleCategories() []CommandCategory {
 	ret := []CommandCategory{}
-	for _, category := range cmd.categories.Categories() {
+	for _, category := range newCommandCategories(cmd).Categories() {
 		if visible := func() CommandCategory {
 			if len(category.VisibleCommands()) > 0 {
 				return category
@@ -382,10 +381,7 @@ func (cmd *Command) VisibleCommands() []*Command {
 
 // VisibleFlagCategories returns a slice containing all the visible flag categories with the flags they contain
 func (cmd *Command) VisibleFlagCategories() []VisibleFlagCategory {
-	if cmd.flagCategories == nil {
-		cmd.flagCategories = newFlagCategoriesFromFlags(cmd.allFlags())
-	}
-	return cmd.flagCategories.VisibleCategories()
+	return newFlagCategoriesFromFlags(cmd.allFlags()).VisibleCategories()
 }
 
 // VisibleFlags returns a slice of the Flags with Hidden=false
@@ -437,6 +433,10 @@ func (cmd *Command) appendCommand(aCmd *Command) {
 }
 
 func (cmd *Command) handleExitCoder(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+
 	if cmd.parent != nil {
 		return cmd.parent.handleExitCoder(ctx, err)
 	}
@@ -771,13 +771,27 @@ func (cmd *Command) LocalFlagNames() []string {
 	return uniqNames
 }
 
-// FlagNames returns a slice of flag names used by the this command
-// and all of its parent commands.
+// FlagNames returns the names of the flags that are set on this command
+// and all of its parent commands. If flags of different commands share a
+// name, the name is listed once, and only if the flag that this command reads
+// by it is set.
 func (cmd *Command) FlagNames() []string {
-	names := cmd.LocalFlagNames()
+	names := []string{}
 
-	if cmd.parent != nil {
-		names = append(cmd.parent.FlagNames(), names...)
+	lineage := cmd.Lineage()
+	for _, pCmd := range slices.Backward(lineage) {
+		for _, f := range pCmd.allFlags() {
+			if !f.IsSet() {
+				continue
+			}
+			for _, name := range f.Names() {
+				// Another command in the lineage can have a flag with this
+				// name, and cmd may read that flag by this name instead.
+				if !slices.Contains(names, name) && cmd.lookupFlag(name) == f {
+					names = append(names, name)
+				}
+			}
+		}
 	}
 
 	return names

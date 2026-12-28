@@ -1,26 +1,22 @@
 package cli
 
-import "unicode"
+import (
+	"cmp"
+	"unicode"
+)
 
-// lexicographicLess compares strings alphabetically considering case.
-func lexicographicLess(i, j string) bool {
-	iRunes := []rune(i)
-	jRunes := []rune(j)
+// lexicographicCompare compares strings alphabetically considering case. As
+// with [cmp.Compare], the result is negative if a sorts before b.
+func lexicographicCompare(a, b string) int {
+	aRunes := []rune(a)
+	bRunes := []rune(b)
 
-	lenShared := min(len(iRunes), len(jRunes))
-
-	for index := range lenShared {
-		ir := iRunes[index]
-		jr := jRunes[index]
-
-		if lir, ljr := unicode.ToLower(ir), unicode.ToLower(jr); lir != ljr {
-			return lir < ljr
-		}
-
-		if ir != jr {
-			return ir < jr
+	for i := range min(len(aRunes), len(bRunes)) {
+		ar, br := aRunes[i], bRunes[i]
+		if ar != br {
+			return cmp.Or(cmp.Compare(unicode.ToLower(ar), unicode.ToLower(br)), cmp.Compare(ar, br))
 		}
 	}
 
-	return i < j
+	return cmp.Compare(a, b)
 }

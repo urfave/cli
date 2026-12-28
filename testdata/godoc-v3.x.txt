@@ -115,7 +115,7 @@ var RootCommandHelpTemplate = `NAME:
    {{template "helpNameTemplate" .}}
 
 USAGE:
-   {{if .UsageText}}{{wrap .UsageText 3}}{{else}}{{.FullName}} {{if .VisibleFlags}}[global options]{{end}}{{if .VisibleCommands}} [command [command options]]{{end}}{{if .ArgsUsage}} {{.ArgsUsage}}{{else}}{{if .Arguments}} [arguments...]{{end}}{{end}}{{end}}{{if .Version}}{{if not .HideVersion}}
+   {{if .UsageText}}{{wrap .UsageText 3}}{{else}}{{.FullName}}{{if .VisibleFlags}} [global options]{{end}}{{if .VisibleCommands}} [command [command options]]{{end}}{{if .ArgsUsage}} {{.ArgsUsage}}{{else}}{{if .Arguments}} [arguments...]{{end}}{{end}}{{end}}{{if .Version}}{{if not .HideVersion}}
 
 VERSION:
    {{.Version}}{{end}}{{end}}{{if .Description}}
@@ -505,7 +505,9 @@ type Command struct {
 	Commands []*Command `json:"commands"`
 	// List of flags to parse
 	Flags []Flag `json:"flags"`
-	// Boolean to hide built-in help command and help flag
+	// Boolean to hide built-in help command and help flag, and to leave the help
+	// text out of usage errors. Applies to this command and all of its
+	// subcommands.
 	HideHelp bool `json:"hideHelp"`
 	// Boolean to hide the built-in help command. Applies to this command and
 	// all of its subcommands: as with HideHelp, a true value is inherited and
@@ -530,7 +532,8 @@ type Command struct {
 	After AfterFunc `json:"-"`
 	// An action to validate arguments before the command is run. If non-nil, it
 	// is called before Before and Action. If the current command does not set
-	// ArgValidator, the nearest ancestor that does is used instead.
+	// ArgValidator, the nearest ancestor that does is used instead. The built-in
+	// help and completion commands skip it.
 	// Returning a non-nil error short-circuits the command.
 	ArgValidator ArgValidatorFunc `json:"-"`
 	// The function to call when this command is invoked
@@ -653,8 +656,10 @@ func (c *Command) DurationArgs(name string) []time.Duration
     DurationArgs returns the durations of the named positional argument.
 
 func (cmd *Command) FlagNames() []string
-    FlagNames returns a slice of flag names used by the this command and all of
-    its parent commands.
+    FlagNames returns the names of the flags that are set on this command and
+    all of its parent commands. If flags of different commands share a name,
+    the name is listed once, and only if the flag that this command reads by it
+    is set.
 
 func (cmd *Command) Float(name string) float64
     Float looks up the value of a local FloatFlag, returns 0 if not found
@@ -1487,7 +1492,7 @@ type MutuallyExclusiveFlags struct {
 	// The returned string must be unique per flag within the group (the
 	// default [stringifyFlag] guarantees this by embedding the flag's
 	// name). Help rendering keys flags by their String() output
-	// (flagCategories.AddFlag), so a Stringer that returns identical text
+	// ([FlagCategories.AddFlag]), so a Stringer that returns identical text
 	// for two or more flags in the same category will cause the later
 	// flag to silently overwrite the earlier one in help output.
 	Stringer FlagStringFunc `json:"-"`

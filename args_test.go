@@ -11,6 +11,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAnyArgumentsAreLocalToEachCommand(t *testing.T) {
+	first := &Command{Name: "first", Arguments: AnyArguments, Action: noop}
+	label := &StringArg{Name: "label"}
+	second := &Command{
+		Name:      "second",
+		Arguments: append([]Argument{label}, AnyArguments...),
+		Action:    noop,
+	}
+
+	mustRun(t, first, "one", "two")
+	require.Empty(t, second.StringArgs(""))
+
+	mustRun(t, second, "example", "three")
+	require.Equal(t, "example", label.Get())
+	require.Equal(t, []string{"one", "two"}, first.StringArgs(""))
+	require.Equal(t, []string{"three"}, second.StringArgs(""))
+	require.Empty(t, AnyArguments[0].Get())
+}
+
+func TestAnyArgumentsSetAfterSetup(t *testing.T) {
+	inBefore := &Command{
+		Name: "first",
+		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+			cmd.Arguments = AnyArguments
+			return ctx, nil
+		},
+		Action: noop,
+	}
+	mustRun(t, inBefore, "one")
+
+	betweenRuns := &Command{Name: "second", Action: noop}
+	mustRun(t, betweenRuns)
+	betweenRuns.Arguments = AnyArguments
+	mustRun(t, betweenRuns, "two")
+
+	require.Equal(t, []string{"one"}, inBefore.StringArgs(""))
+	require.Equal(t, []string{"two"}, betweenRuns.StringArgs(""))
+	require.Empty(t, AnyArguments[0].Get())
+}
+
 func TestArgs(t *testing.T) {
 	tests := []struct {
 		name  string

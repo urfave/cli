@@ -93,6 +93,18 @@ func TestMapFlagTrimSpace(t *testing.T) {
 	assert.Equal(t, map[string]string{"a": "1", "b": "2"}, cmd.StringMap("trim"))
 }
 
+// Like slice flags, a map flag with non-string values trims the spaces
+// around each pair, so "a=1, b= 2" does not create a " b" key or fail
+// to parse the second value.
+func TestMapFlagTrimsNonStringPairs(t *testing.T) {
+	type intMap = MapBase[int, IntegerConfig, intValue[int]]
+	cmd := &Command{Flags: []Flag{
+		&FlagBase[map[string]int, IntegerConfig, intMap]{Name: "limits"},
+	}}
+	mustRun(t, cmd, "--limits", "a=1, b= 2")
+	assert.Equal(t, map[string]int{"a": 1, "b": 2}, cmd.Value("limits"))
+}
+
 func TestMapFlagString(t *testing.T) {
 	type (
 		intMap  = MapBase[int, IntegerConfig, intValue[int]]

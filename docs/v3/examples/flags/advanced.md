@@ -552,6 +552,8 @@ Will result in help output like:
 --port int  Use a randomized port (default: random)
 ```
 
+To hide the default from help output entirely, set `HideDefault: true` on the flag. This suppresses both the `DefaultText` and the default `Value`, without changing the value the flag actually defaults to. This is useful when the default is a long path, a value derived from the environment, or anything else that would only add noise to the help output.
+
 #### Flag Actions
 
 Handlers can be registered per flag which are triggered after a flag has been processed. 
@@ -602,3 +604,9 @@ Will result in help output like:
 ```
 Flag port value 70000 out of range[0-65535]
 ```
+
+#### Validating Default Values
+
+A flag's `Validator` function is called when the flag is set, either on the command line or from a source such as an environment variable. It is not called with the flag's default `Value`, so an invalid default is used without an error when the flag is not set.
+
+Set `ValidateDefaults: true` alongside `Validator` to validate the default `Value` too. The check runs before command-line parsing, so an invalid default makes the command fail even when the user supplies a valid value or only asks for `--help`. Only enable it when the default is expected to satisfy the same rules as a user-supplied value. A flag without a `Value` is checked with the zero value of its type.

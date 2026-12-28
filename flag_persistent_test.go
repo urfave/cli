@@ -398,6 +398,31 @@ func TestPersistentFlagChangesSourceInCompletion(t *testing.T) {
 	assert.Equal(t, "b", got)
 }
 
+// A bad value in the new config doesn't keep a nested subcommand from completing.
+func TestPersistentFlagChangesSourceInCompletionInvalid(t *testing.T) {
+	if !completionSupported {
+		t.Skip("built with urfave_cli_no_completion")
+	}
+	var config string
+	completed := false
+	mustRun(t, &Command{
+		EnableShellCompletion: true,
+		Flags: []Flag{
+			&StringFlag{Name: "config", Value: "dev", Destination: &config},
+			&IntFlag{Name: "port", Sources: NewValueSourceChain(configSource{&config, map[string]string{"prod": "x"}})},
+		},
+		Commands: []*Command{{
+			Name: "sub",
+			Commands: []*Command{{
+				Name:          "leaf",
+				ShellComplete: func(context.Context, *Command) { completed = true },
+			}},
+		}},
+	}, "sub", "--config", "prod", "leaf", completionFlag)
+
+	assert.True(t, completed)
+}
+
 func TestPersistentFlagAction(t *testing.T) {
 	env := map[string]string{"APP_LEVEL": "env", "APP_COLOR": "true"}
 	tests := []struct {

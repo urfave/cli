@@ -118,7 +118,8 @@ func (bif *BoolWithInverseFlag) PreParse() error {
 		count:       bif.Config.Count,
 	}
 
-	// Validate the given default or values set from external sources as well
+	// Validate the default value. Set validates every other value, including
+	// one from Sources.
 	if bif.Validator != nil && bif.ValidateDefaults {
 		if err := bif.Validator(bif.value.Get().(bool)); err != nil {
 			return err

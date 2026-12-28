@@ -281,7 +281,8 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 	f.fromSource = false
 	f.hasSavedDefault = false
 
-	// Validate the given default or values set from external sources as well
+	// Validate the default value. Set validates every other value, including
+	// one from Sources.
 	if f.Validator != nil && f.ValidateDefaults {
 		if err := f.Validator(f.getTypedValue()); err != nil {
 			return err

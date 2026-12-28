@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -125,28 +124,11 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		}
 	}
 
-	tracef("setting command categories (cmd=%[1]q)", cmd.Name)
-	cmd.categories = newCommandCategories()
-
-	for _, subCmd := range cmd.Commands {
-		// Like VisibleCommands, a subcommand's help leaves out the help command.
-		if !isRoot && subCmd.Name == helpName {
-			continue
-		}
-		cmd.categories.AddCommand(subCmd.Category, subCmd)
-	}
-
-	tracef("sorting command categories (cmd=%[1]q)", cmd.Name)
-	sort.Sort(cmd.categories.(*commandCategories))
-
 	tracef("setting category on mutually exclusive flags (cmd=%[1]q)", cmd.Name)
 	for _, grp := range cmd.MutuallyExclusiveFlags {
 		grp.propagateCategory()
 		grp.propagateStringer()
 	}
-
-	tracef("setting flag categories (cmd=%[1]q)", cmd.Name)
-	cmd.flagCategories = newFlagCategoriesFromFlags(cmd.allFlags())
 
 	if cmd.Metadata == nil {
 		tracef("setting default Metadata (cmd=%[1]q)", cmd.Name)
@@ -171,6 +153,12 @@ func (cmd *Command) setupStreams() {
 	cmd.Reader = cmp.Or[io.Reader](cmd.Reader, os.Stdin)
 	cmd.Writer = cmp.Or[io.Writer](cmd.Writer, os.Stdout)
 	cmd.ErrWriter = cmp.Or[io.Writer](cmd.ErrWriter, os.Stderr)
+}
+
+// rootWriter returns the Writer of the root command. Help and version can be
+// shown before Run, when setup has not set a nil Writer to os.Stdout yet.
+func (cmd *Command) rootWriter() io.Writer {
+	return cmp.Or[io.Writer](cmd.Root().Writer, os.Stdout)
 }
 
 // inheritStream sets stream to the parent's if it is nil or still the one that
@@ -205,28 +193,11 @@ func (cmd *Command) setupSubcommand() {
 
 	cmd.ensureHelp()
 
-	tracef("setting command categories (cmd=%[1]q)", cmd.Name)
-	cmd.categories = newCommandCategories()
-
-	for _, subCmd := range cmd.Commands {
-		// Like VisibleCommands, a subcommand's help leaves out the help command.
-		if subCmd.Name == helpName {
-			continue
-		}
-		cmd.categories.AddCommand(subCmd.Category, subCmd)
-	}
-
-	tracef("sorting command categories (cmd=%[1]q)", cmd.Name)
-	sort.Sort(cmd.categories.(*commandCategories))
-
 	tracef("setting category on mutually exclusive flags (cmd=%[1]q)", cmd.Name)
 	for _, grp := range cmd.MutuallyExclusiveFlags {
 		grp.propagateCategory()
 		grp.propagateStringer()
 	}
-
-	tracef("setting flag categories (cmd=%[1]q)", cmd.Name)
-	cmd.flagCategories = newFlagCategoriesFromFlags(cmd.allFlags())
 }
 
 func flagNamesInUse(flags []Flag, names []string) bool {

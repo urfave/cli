@@ -203,6 +203,36 @@ func TestRunArgValidatorOfSubcommand(t *testing.T) {
 	assert.Equal(t, errSub, err)
 }
 
+// The arguments of the built-in help command name a command, so a validator
+// for the arguments of the app does not apply to them.
+func TestRunArgValidatorSkipsHelpCommand(t *testing.T) {
+	errValidator := errors.New("app validator")
+	newCommand := func() *Command {
+		return &Command{
+			ArgValidator: func(context.Context, *Command) error { return errValidator },
+			Action:       noop,
+			Commands:     []*Command{{Name: "sub", Action: noop}},
+		}
+	}
+
+	for _, args := range [][]string{{"help"}, {"h"}, {"help", "sub"}, {"sub", "help"}} {
+		out, err := run(t, newCommand(), args...)
+		require.NoError(t, err, "%q", args)
+		assert.Contains(t, out, "USAGE:", "%q", args)
+	}
+
+	for _, args := range [][]string{nil, {"file"}, {"sub"}} {
+		_, err := run(t, newCommand(), args...)
+		assert.Equal(t, errValidator, err, "%q", args)
+	}
+
+	// a user's own help command is validated like any other
+	cmd := newCommand()
+	cmd.Commands = append(cmd.Commands, &Command{Name: "help", Action: noop})
+	_, err := run(t, cmd, "help")
+	assert.Equal(t, errValidator, err)
+}
+
 func TestRunBeforeContext(t *testing.T) {
 	type key struct{}
 	before := func(ctx context.Context, cmd *Command) (context.Context, error) {
@@ -457,6 +487,14 @@ var usageErrorTests = []usageErrorTest{
 	},
 }
 
+// onUsageErrorTests are the command lines whose error goes to OnUsageError.
+// Without a handler, the added error is only returned.
+var onUsageErrorTests = append(slices.Clone(usageErrorTests), usageErrorTest{
+	name: "invalid argument",
+	args: []string{"--json", "--name=a", "x"},
+	want: `invalid value "x" for argument number: ` + errParseInt.Error(),
+})
+
 func TestRunUsageError(t *testing.T) {
 	commands := []struct {
 		name string
@@ -497,6 +535,58 @@ func TestRunUsageError(t *testing.T) {
 				assert.EqualError(t, err, tt.want)
 				assert.Equal(t, "Incorrect Usage: "+tt.want+"\n\n", errOut.String())
 				assert.Equal(t, wantHelp, out)
+			})
+		}
+	}
+}
+
+func TestRunUsageErrorHideHelp(t *testing.T) {
+	commands := []struct {
+		name string
+		args []string
+		root func() *Command
+	}{
+		{
+			name: "root command",
+			root: func() *Command {
+				app := usageErrorCommand("app")
+				app.HideHelp = true
+				return app
+			},
+		},
+		{
+			name: "subcommand",
+			args: []string{"sub"},
+			root: func() *Command {
+				sub := usageErrorCommand("sub")
+				sub.HideHelp = true
+				return &Command{Commands: []*Command{sub}}
+			},
+		},
+		{
+			name: "inherited from parent",
+			args: []string{"sub"},
+			root: func() *Command {
+				return &Command{
+					HideHelp: true,
+					Commands: []*Command{usageErrorCommand("sub")},
+				}
+			},
+		},
+	}
+
+	for _, cmd := range commands {
+		for _, tt := range usageErrorTests {
+			t.Run(cmd.name+"/"+tt.name, func(t *testing.T) {
+				var errOut bytes.Buffer
+				root := cmd.root()
+				root.ErrWriter = &errOut
+
+				out, err := run(t, root, slices.Concat(cmd.args, tt.args)...)
+
+				assert.EqualError(t, err, tt.want)
+				assert.Equal(t, "Incorrect Usage: "+tt.want+"\n\n", errOut.String())
+				assert.Empty(t, out)
 			})
 		}
 	}
@@ -573,15 +663,8 @@ func TestRunOnUsageError(t *testing.T) {
 		},
 	}
 
-	// Without a handler, this error is only returned.
-	tests := append(slices.Clone(usageErrorTests), usageErrorTest{
-		name: "invalid argument",
-		args: []string{"--json", "--name=a", "x"},
-		want: `invalid value "x" for argument number: ` + errParseInt.Error(),
-	})
-
 	for _, cmd := range commands {
-		for _, tt := range tests {
+		for _, tt := range onUsageErrorTests {
 			t.Run(cmd.name+"/"+tt.name, func(t *testing.T) {
 				calls = nil
 				codes := captureExit(t)
@@ -603,17 +686,20 @@ func TestRunOnUsageError(t *testing.T) {
 }
 
 func TestRunOnUsageErrorReturnsNil(t *testing.T) {
-	for _, tt := range usageErrorTests {
+	for _, tt := range onUsageErrorTests {
 		t.Run(tt.name, func(t *testing.T) {
 			var errOut bytes.Buffer
+			var handled []error
 			out, err := run(t, &Command{
-				ErrWriter:    &errOut,
-				OnUsageError: func(context.Context, *Command, error, bool) error { return nil },
-				Commands:     []*Command{usageErrorCommand("sub")},
+				ErrWriter:      &errOut,
+				OnUsageError:   func(context.Context, *Command, error, bool) error { return nil },
+				ExitErrHandler: func(_ context.Context, _ *Command, err error) { handled = append(handled, err) },
+				Commands:       []*Command{usageErrorCommand("sub")},
 			}, append([]string{"sub"}, tt.args...)...)
 
 			// The error is handled, but the action does not run.
 			require.NoError(t, err)
+			assert.Empty(t, handled)
 			assert.Empty(t, out)
 			assert.Empty(t, errOut.String())
 		})
