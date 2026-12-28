@@ -55,7 +55,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 
 	cmd.ensureHelp()
 
-	if isRoot && !cmd.HideVersion {
+	if isRoot && !cmd.HideVersion && VersionFlag != nil {
 		cmd.versionFlag = cmd.addBuiltinFlag(VersionFlag, newFlagNameSet(cmd.allFlags()))
 	}
 

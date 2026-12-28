@@ -608,6 +608,14 @@ func TestVersionFlagHidden(t *testing.T) {
 	}
 }
 
+func TestVersionFlagNil(t *testing.T) {
+	swap(t, &VersionFlag, nil)
+
+	assert.Equal(t, "app []", mustRun(t, &Command{Version: "1.2.3", Action: printArgs}))
+	_, err := run(t, &Command{Version: "1.2.3"}, "--version")
+	assert.EqualError(t, err, "flag provided but not defined: -version")
+}
+
 func TestVersionFlagCustomAlias(t *testing.T) {
 	swap(t, &VersionFlag, Flag(&BoolFlag{Name: "version", Aliases: []string{"V"}}))
 	var verbose bool
