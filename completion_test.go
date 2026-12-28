@@ -443,7 +443,7 @@ func TestCompletionInheritedFlags(t *testing.T) {
 		}{
 			{"--verbose", "child\n"},
 			{"--output=json", "child\n"},
-			{"-c", ""},
+			{"-c", "--config\n"}, // nested does not accept the -c of the root
 		} {
 			cmd := &Command{
 				HideHelp: true,
