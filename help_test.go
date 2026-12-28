@@ -420,6 +420,31 @@ func TestHelpExtraInfo(t *testing.T) {
 	})
 }
 
+// The default help does not use ExtraInfo, on any command.
+func TestHelpExtraInfoDefaultTemplates(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"help", "leaf"}, {"help", "group"}} {
+		cmd := newHelpTestCommand(noop)
+		cmd.ExtraInfo = func() map[string]string { return map[string]string{"a": "b"} }
+		cmd.Command("leaf").ExtraInfo = cmd.ExtraInfo
+		cmd.Command("group").ExtraInfo = cmd.ExtraInfo
+
+		assert.Equal(t, mustRun(t, newHelpTestCommand(noop), args...), mustRun(t, cmd, args...))
+	}
+}
+
+// Run returns the usage error, not the error of a custom ShowRootCommandHelp.
+func TestHelpWhenShowRootCommandHelpFails(t *testing.T) {
+	calls := 0
+	swap(t, &ShowRootCommandHelp, func(*Command) error {
+		calls++
+		return errors.New("no help")
+	})
+
+	_, err := run(t, &Command{}, "--undefined")
+	assert.EqualError(t, err, "flag provided but not defined: -undefined")
+	assert.Equal(t, 1, calls)
+}
+
 func TestHelpAndVersionFromSources(t *testing.T) {
 	const version = "app version 1.2.3\n"
 	invalid := func(env, flag string) string {

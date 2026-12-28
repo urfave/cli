@@ -349,6 +349,54 @@ func TestFlagValidator(t *testing.T) {
 	})
 }
 
+// plainText is the creator of a value that has nothing but the methods of
+// Value. getInt makes Get return a value of another type than the flag's.
+type plainText struct{}
+
+type plainTextConfig struct{ getInt bool }
+
+type plainTextValue struct {
+	text   *string
+	getInt bool
+}
+
+func (plainText) Create(v string, p *string, c plainTextConfig) Value {
+	*p = v
+	return plainTextValue{text: p, getInt: c.getInt}
+}
+
+func (plainText) ToString(v string) string { return "<" + v + ">" }
+
+func (v plainTextValue) Set(s string) error { *v.text = s; return nil }
+func (v plainTextValue) String() string     { return *v.text }
+func (v plainTextValue) Get() any {
+	if v.getInt {
+		return len(*v.text)
+	}
+	return *v.text
+}
+
+// The creator formats the default of a flag if its value can't.
+func TestFlagCustomCreatorDefault(t *testing.T) {
+	fl := &FlagBase[string, plainTextConfig, plainText]{Name: "flag", Value: "a"}
+	assert.Equal(t, "<a>", fl.GetValue())
+	assert.Equal(t, "--flag string\t(default: <a>)", fl.String())
+}
+
+func TestFlagCustomValueOfWrongType(t *testing.T) {
+	fl := &FlagBase[string, plainTextConfig, plainText]{
+		Name:   "flag",
+		Config: plainTextConfig{getInt: true},
+		Action: func(context.Context, *Command, string) error { return nil },
+	}
+	cmd := &Command{Flags: []Flag{fl}, Action: noop}
+
+	assert.PanicsWithError(t, "interface conversion: interface {} is int, not string", func() {
+		_, _ = run(t, cmd, "--flag", "abc")
+	})
+	assert.Equal(t, 3, cmd.Value("flag"))
+}
+
 func TestFlagFields(t *testing.T) {
 	zero := &GenericFlag{}
 	assert.Equal(t, []string{""}, zero.Names())
