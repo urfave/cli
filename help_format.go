@@ -9,17 +9,16 @@ import (
 // The functions here lay out the text of the help. The templates call them too,
 // so custom templates can depend on what they do.
 
-func subtract(a, b int) int {
-	return a - b
-}
-
-func indent(spaces int, v string) string {
-	pad := strings.Repeat(" ", spaces)
-	return pad + strings.ReplaceAll(v, "\n", "\n"+pad)
-}
-
-func nindent(spaces int, v string) string {
-	return "\n" + indent(spaces, v)
+// wrapFunc returns the function for "wrap" in the help: the one in customFuncs,
+// unless they set the length of a line with "wrapAt".
+func wrapFunc(customFuncs map[string]any) any {
+	lineLength := 10000
+	if wrapAt, ok := customFuncs["wrapAt"].(func() int); ok {
+		lineLength = wrapAt()
+	} else if custom, ok := customFuncs["wrap"]; ok {
+		return custom
+	}
+	return func(input string, offset int) string { return wrap(input, offset, lineLength) }
 }
 
 func wrap(input string, offset int, wrapAt int) string {

@@ -823,21 +823,6 @@ func TestHelpWrapFunc(t *testing.T) {
 	}
 }
 
-func TestHelpNindentFunc(t *testing.T) {
-	tests := []struct {
-		spaces      int
-		input, want string
-	}{
-		{0, "foo", "\nfoo"},
-		{0, "foo\n", "\nfoo\n"},
-		{2, "foo", "\n  foo"},
-		{3, "foo\n", "\n   foo\n   "},
-	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.want, nindent(tt.spaces, tt.input))
-	}
-}
-
 func TestHelpWriteError(t *testing.T) {
 	errOut := captureErrWriter(t)
 	r, w := io.Pipe()

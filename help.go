@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -151,23 +152,13 @@ var ShowAppHelpAndExit = ShowRootCommandHelpAndExit
 
 // DefaultShowRootCommandHelp is the default implementation of ShowRootCommandHelp.
 func DefaultShowRootCommandHelp(cmd *Command) error {
-	tmpl := cmd.CustomRootCommandHelpTemplate
-	if tmpl == "" {
-		tmpl = RootCommandHelpTemplate
-	}
-
+	tmpl := cmp.Or(cmd.CustomRootCommandHelpTemplate, RootCommandHelpTemplate)
 	if cmd.ExtraInfo == nil {
 		HelpPrinter(cmd.rootWriter(), tmpl, cmd.Root())
 		return nil
 	}
 
-	customAppData := func() map[string]any {
-		return map[string]any{
-			"ExtraInfo": cmd.ExtraInfo,
-		}
-	}
-	HelpPrinterCustom(cmd.rootWriter(), tmpl, cmd.Root(), customAppData())
-
+	HelpPrinterCustom(cmd.rootWriter(), tmpl, cmd.Root(), map[string]any{"ExtraInfo": cmd.ExtraInfo})
 	return nil
 }
 
@@ -184,17 +175,11 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 			continue
 		}
 
-		tmpl := subCmd.CustomHelpTemplate
-		if tmpl == "" {
-			if len(subCmd.VisibleCommands()) == 0 {
-				tmpl = CommandHelpTemplate
-			} else {
-				tmpl = SubcommandHelpTemplate
-			}
+		tmpl := SubcommandHelpTemplate
+		if len(subCmd.VisibleCommands()) == 0 {
+			tmpl = CommandHelpTemplate
 		}
-
-		HelpPrinter(cmd.rootWriter(), tmpl, subCmd)
-
+		HelpPrinter(cmd.rootWriter(), cmp.Or(subCmd.CustomHelpTemplate, tmpl), subCmd)
 		return nil
 	}
 
@@ -233,12 +218,7 @@ func ShowSubcommandHelpAndExit(cmd *Command, exitCode int) {
 
 // DefaultShowSubcommandHelp is the default implementation of ShowSubcommandHelp.
 func DefaultShowSubcommandHelp(cmd *Command) error {
-	tmpl := cmd.CustomHelpTemplate
-	if tmpl == "" {
-		tmpl = SubcommandHelpTemplate
-	}
-
-	HelpPrinter(cmd.rootWriter(), tmpl, cmd)
+	HelpPrinter(cmd.rootWriter(), cmp.Or(cmd.CustomHelpTemplate, SubcommandHelpTemplate), cmd)
 	return nil
 }
 
@@ -253,13 +233,10 @@ func DefaultPrintVersion(cmd *Command) {
 }
 
 func handleTemplateError(err error) {
-	if err != nil {
-		// If the writer is closed, t.Execute will fail, and there's nothing
-		// we can do to recover.
-		if os.Getenv("CLI_TEMPLATE_ERROR_DEBUG") != "" {
-			_, _ = fmt.Fprintf(ErrWriter, "CLI TEMPLATE ERROR: %#v\n", err)
-		}
-		return
+	// If the writer is closed, t.Execute will fail, and there's nothing
+	// we can do to recover.
+	if err != nil && os.Getenv("CLI_TEMPLATE_ERROR_DEBUG") != "" {
+		_, _ = fmt.Fprintf(ErrWriter, "CLI TEMPLATE ERROR: %#v\n", err)
 	}
 }
 
