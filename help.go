@@ -448,7 +448,7 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 				}
 			}
 			// SuggestCommand returns a bare command name, so word the hint
-			// the same way suggestFlagFromError does for flags.
+			// the same way flagSuggestion does for flags.
 			if suggestion := SuggestCommand(commands, commandName); suggestion != "" {
 				errMsg += ". " + fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion)
 			}

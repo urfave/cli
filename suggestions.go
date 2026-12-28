@@ -104,6 +104,22 @@ func jaroWinkler(left, right string) float64 {
 	return jaroDist + 0.1*prefixMatch*(1.0-jaroDist)
 }
 
+// flagSuggestion returns the text that suggests another flag if err reports an
+// undefined one, or "" if there is nothing to suggest.
+func (cmd *Command) flagSuggestion(err error) string {
+	name, ok := err.(undefinedFlagError)
+	if !ok || !cmd.suggestEnabled() {
+		return ""
+	}
+	// Suggest from the flags the parser accepts, which include flags in
+	// mutually exclusive groups and persistent flags of ancestors.
+	suggestion := SuggestFlag(cmd.appliedFlags, string(name), cmd.hideHelp())
+	if suggestion == "" {
+		return ""
+	}
+	return fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion) + "\n\n"
+}
+
 func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
 	distance := 0.0
 	suggestion := ""

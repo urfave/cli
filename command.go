@@ -175,8 +175,6 @@ type Command struct {
 	parent *Command
 	// parsed args
 	parsedArgs Args
-	// track state of error handling
-	isInError bool
 	// track state of defaults
 	didSetupDefaults bool
 	// the streams inherited from the parent, to tell them from the caller's
@@ -265,37 +263,6 @@ func (cmd *Command) checkDuplicateFlagNames() error {
 		}
 	}
 	return nil
-}
-
-func (cmd *Command) suggestFlagFromError(err error, commandName string) (string, error) {
-	fl, parseErr := flagFromError(err)
-	if parseErr != nil {
-		return "", err
-	}
-
-	// suggest from the flags the parser accepted, which include flags in
-	// mutually exclusive groups and persistent flags of ancestors
-	flags := cmd.appliedFlags
-	if flags == nil {
-		flags = cmd.allFlags()
-	}
-	hideHelp := cmd.hideHelp()
-
-	if commandName != "" {
-		subCmd := cmd.Command(commandName)
-		if subCmd == nil {
-			return "", err
-		}
-		flags = subCmd.Flags
-		hideHelp = hideHelp || subCmd.HideHelp
-	}
-
-	suggestion := SuggestFlag(flags, fl, hideHelp)
-	if len(suggestion) == 0 {
-		return "", err
-	}
-
-	return fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion) + "\n\n", nil
 }
 
 // Names returns the names including short names and aliases.

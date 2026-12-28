@@ -8,20 +8,14 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	providedButNotDefinedErrMsg = "flag provided but not defined: -"
-	argumentNotProvidedErrMsg   = "flag needs an argument: "
-)
+// undefinedFlagError reports a flag that the command does not have.
+type undefinedFlagError string
 
-// flagFromError tries to parse a provided flag from an error message. If the
-// parsing fails, it returns the input error and an empty string
-func flagFromError(err error) (string, error) {
-	trimmed, ok := strings.CutPrefix(err.Error(), providedButNotDefinedErrMsg)
-	if !ok {
-		return "", err
-	}
-	return trimmed, nil
+func (name undefinedFlagError) Error() string {
+	return "flag provided but not defined: -" + string(name)
 }
+
+const argumentNotProvidedErrMsg = "flag needs an argument: "
 
 func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Command, error)) (Args, error) {
 	tracef("parsing flags from arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
@@ -171,7 +165,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 				posArgs = append(posArgs, rargs...)
 				return &stringSliceArgs{posArgs}, nil
 			}
-			return &stringSliceArgs{posArgs}, fmt.Errorf("%s%s", providedButNotDefinedErrMsg, flagName)
+			return &stringSliceArgs{posArgs}, undefinedFlagError(flagName)
 		}
 
 		// ranging over flagName yields byte offsets, so the last flag starts
@@ -194,7 +188,7 @@ func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Com
 					posArgs = append(posArgs, rargs...)
 					return &stringSliceArgs{posArgs}, nil
 				}
-				return &stringSliceArgs{posArgs}, fmt.Errorf("%s%s", providedButNotDefinedErrMsg, flagName)
+				return &stringSliceArgs{posArgs}, undefinedFlagError(flagName)
 			}
 		}
 

@@ -227,38 +227,14 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 	if err != nil {
 		tracef("setting deferErr from %[1]q (cmd=%[2]q)", err, cmd.Name)
-		deferErr = err
 
-		cmd.isInError = true
+		// "app --undefined --help" asks for help, so show it and no error.
 		if cmd.checkHelp() {
 			ctx = context.WithValue(ctx, helpShownKey{}, true)
-			if cmd.parent == nil {
-				_ = ShowRootCommandHelp(cmd)
-			} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
-				_ = ShowSubcommandHelp(cmd)
-			}
+			cmd.showHelp(ctx)
 			return ctx, nil
 		}
-		if onUsageError := cmd.onUsageError(); onUsageError != nil {
-			err = onUsageError(ctx, cmd, err, cmd.parent != nil)
-			err = cmd.handleExitCoder(ctx, err)
-			return ctx, err
-		}
-		fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
-		if cmd.suggestEnabled() {
-			if suggestion, err := cmd.suggestFlagFromError(err, ""); err == nil {
-				fmt.Fprintf(cmd.Root().ErrWriter, "%s", suggestion)
-			}
-		}
-		if !cmd.hideHelp() {
-			if cmd.parent == nil {
-				_ = ShowRootCommandHelp(cmd)
-			} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
-				_ = ShowSubcommandHelp(cmd)
-			}
-		}
-
-		return ctx, err
+		return ctx, cmd.handleUsageError(ctx, err)
 	}
 
 	// The help and version flags are checked before the loop below reads
@@ -370,7 +346,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
 			for _, grp := range pCmd.MutuallyExclusiveFlags {
 				if err := grp.check(cmd); err != nil {
-					return cmd.handleUsageError(ctx, err)
+					return ctx, cmd.handleUsageError(ctx, err)
 				}
 			}
 		}
@@ -415,7 +391,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		requiredErr = err
 	}
 	if requiredErr != nil {
-		return cmd.handleUsageError(ctx, requiredErr)
+		return ctx, cmd.handleUsageError(ctx, requiredErr)
 	}
 
 	// Run the command action.
@@ -432,14 +408,11 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			var err error
 			rargs, err = arg.Parse(rargs)
 			if err != nil {
-				if _, ok := err.(*errRequiredArguments); ok {
-					return cmd.handleUsageError(ctx, err)
+				// A value that does not parse prints nothing by itself.
+				if _, missing := err.(*errRequiredArguments); !missing && cmd.onUsageError() == nil {
+					return ctx, cmd.handleExitCoder(ctx, err)
 				}
-				if onUsageError := cmd.onUsageError(); onUsageError != nil {
-					err = onUsageError(ctx, cmd, err, cmd.parent != nil)
-				}
-				err = cmd.handleExitCoder(ctx, err)
-				return ctx, err
+				return ctx, cmd.handleUsageError(ctx, err)
 			}
 		}
 		cmd.parsedArgs = &stringSliceArgs{v: rargs}
@@ -457,22 +430,30 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	return ctx, deferErr
 }
 
-func (cmd *Command) handleUsageError(ctx context.Context, err error) (context.Context, error) {
-	cmd.isInError = true
+// handleUsageError is where every mistake on the command line ends up. It
+// passes err to the nearest OnUsageError, or prints it with the help of cmd.
+func (cmd *Command) handleUsageError(ctx context.Context, err error) error {
 	if onUsageError := cmd.onUsageError(); onUsageError != nil {
 		err = onUsageError(ctx, cmd, err, cmd.parent != nil)
-		err = cmd.handleExitCoder(ctx, err)
-	} else {
-		fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
-		if !cmd.hideHelp() {
-			if cmd.parent == nil {
-				_ = ShowRootCommandHelp(cmd)
-			} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
-				_ = ShowSubcommandHelp(cmd)
-			}
-		}
+		return cmd.handleExitCoder(ctx, err)
 	}
-	return ctx, err
+	fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
+	if suggestion := cmd.flagSuggestion(err); suggestion != "" {
+		fmt.Fprint(cmd.Root().ErrWriter, suggestion)
+	}
+	if !cmd.hideHelp() {
+		cmd.showHelp(ctx)
+	}
+	return err
+}
+
+// showHelp prints the help of cmd, wherever it is in the graph.
+func (cmd *Command) showHelp(ctx context.Context) {
+	if cmd.parent == nil {
+		_ = ShowRootCommandHelp(cmd)
+	} else if err := ShowCommandHelp(ctx, cmd.parent, cmd.Name); err != nil {
+		_ = ShowSubcommandHelp(cmd)
+	}
 }
 
 // printDeprecationWarnings writes a warning to the root ErrWriter for each
