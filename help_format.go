@@ -3,6 +3,7 @@ package cli
 import (
 	"math"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -51,20 +52,21 @@ func hangingIndent(input string, offset int) string {
 }
 
 func wrapLine(input string, offset int, wrapAt int, padding string) string {
-	lineWidth := wrapAt - offset
+	// The lines that an indented line is wrapped into get its indentation too.
+	text := strings.TrimLeftFunc(input, unicode.IsSpace)
+	indentation := input[:len(input)-len(text)]
+	padding += indentation
 
 	// Like offset, count runes rather than bytes.
-	if lineWidth <= 0 || utf8.RuneCountInString(input) <= lineWidth {
+	lineWidth := wrapAt - offset - utf8.RuneCountInString(indentation)
+	if lineWidth <= 0 || utf8.RuneCountInString(text) <= lineWidth {
 		return input
 	}
 
-	words := strings.Fields(input)
-	if len(words) == 0 {
-		return input
-	}
+	words := strings.Fields(text)
 
 	var wrapped strings.Builder
-	wrapped.WriteString(words[0])
+	wrapped.WriteString(indentation + words[0])
 	spaceLeft := lineWidth - utf8.RuneCountInString(words[0])
 	for _, word := range words[1:] {
 		width := utf8.RuneCountInString(word)
