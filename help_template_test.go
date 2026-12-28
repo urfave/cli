@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"strings"
 	"testing"
@@ -57,6 +58,19 @@ func TestHelpCustomTemplateExtraInfo(t *testing.T) {
 	assert.Equal(t, "app\nARCH: mips\nOS: plan9\n", mustRun(t, cmd, "--help"))
 	assert.Equal(t, "leaf\nARCH: mips\nOS: plan9\n", mustRun(t, cmd, "leaf", "--help"))
 	assert.Equal(t, "group\nARCH: mips\nOS: plan9\n", mustRun(t, cmd, "group", "--help"))
+}
+
+// The action of a subcommand can show the help of the root command.
+func TestShowRootCommandHelpFromSubcommand(t *testing.T) {
+	const templ = "{{.Name}}\n{{range $key, $value := ExtraInfo}}{{$key}}: {{$value}}\n{{end}}"
+
+	cmd := newHelpTestCommand(nil)
+	cmd.CustomRootCommandHelpTemplate = templ
+	cmd.ExtraInfo = func() map[string]string { return map[string]string{"OS": "plan9"} }
+	cmd.Command("leaf").Action = func(_ context.Context, cmd *Command) error { return ShowRootCommandHelp(cmd) }
+
+	assert.Equal(t, "app\nOS: plan9\n", mustRun(t, cmd, "--help"))
+	assert.Equal(t, "app\nOS: plan9\n", mustRun(t, cmd, "leaf"))
 }
 
 // A HelpPrinter can add template functions for the custom templates.
