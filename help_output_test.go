@@ -697,6 +697,57 @@ OPTIONS:
 `,
 		},
 		{
+			name: "indented lines",
+			cmd: &Command{
+				Usage: "example",
+				Description: `Examples:
+  app --in a.txt
+  app --in a.txt --out b.txt --force`,
+				HideHelp: true,
+			},
+			want: `NAME:
+   app - example
+
+USAGE:
+   app
+
+DESCRIPTION:
+   Examples:
+     app --in a.txt
+     app --in a.txt --out
+     b.txt --force
+`,
+		},
+		{
+			name: "lines indented with a tab",
+			cmd: &Command{
+				Usage:       "example",
+				Description: "Examples:\n\tapp --in a.txt\n\tapp --in a.txt -o b.txt -f",
+				Flags: []Flag{
+					&StringFlag{Name: "in", Usage: "the input\n\ta file\n\tor - to read standard input"},
+				},
+				HideHelp: true,
+			},
+			want: `NAME:
+   app - example
+
+USAGE:
+   app [global options]
+
+DESCRIPTION:
+   Examples:
+     app --in a.txt
+     app --in a.txt -o b.txt
+     -f
+
+GLOBAL OPTIONS:
+   --in string  the input
+                a file
+      or - to read standard
+      input
+`,
+		},
+		{
 			name: "command of a subcommand",
 			cmd: &Command{
 				Commands: []*Command{
@@ -815,6 +866,11 @@ func TestHelpWrapFunc(t *testing.T) {
 		{name: "fits exactly", input: "ab  éé", wrapAt: 6, want: "ab  éé"},
 		{name: "width in characters", input: "éé éé éé éé éé éé éé", wrapAt: 8, want: "éé éé éé\néé éé éé\néé"},
 		{name: "next lines get the offset", input: "a b\n\nc", offset: 2, wrapAt: 3, want: "a\n  b\n\n  c"},
+		{name: "indented line", input: "a\n  b c d\ne f g", offset: 1, wrapAt: 6, want: "a\n   b c\n   d\n e f g"},
+		{name: "line indented with a tab", input: "\ta b c", wrapAt: 6, want: "\ta b\n\tc"},
+		{name: "tab to a column", input: "a\tb\n\tc d e", offset: 1, wrapAt: 5, want: "a\tb\n c d\n e"},
+		{name: "only tabs to a column", input: "a\tb\n\t\t\t\t", wrapAt: 3, want: "a\tb\n\t\t\t\t"},
+		{name: "no room after the indent", input: "    a b", wrapAt: 4, want: "    a b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
