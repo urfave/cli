@@ -229,7 +229,6 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 
 // pass configuration of parsing to value
 func (f *FlagBase[T, C, V]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	tracef("setMultiValueParsingConfig %T, %+v", f.value, f.value)
 	f.multiValueConfig = &c
 	if cf, ok := f.value.(multiValueParsingConfigSetter); ok {
 		cf.setMultiValueParsingConfig(c)
@@ -294,8 +293,6 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 
 // Set applies given value from string
 func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
-	tracef("apply (flag=%[1]q)", f.Name)
-
 	// TODO move this phase into a separate flag initialization function
 	// if flag has been applied previously then it would have already been set
 	// from env or file. So no need to apply the env set again. However

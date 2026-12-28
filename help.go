@@ -113,7 +113,6 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 	// $ app foo
 	// which will then be handled as case 3
 	if cmd.parent != nil && cmd.builtInHelp {
-		tracef("setting cmd to cmd.parent")
 		cmd = cmd.parent
 	}
 
@@ -130,29 +129,23 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 				}
 				parent, name = child, arg
 			}
-			tracef("returning ShowCommandHelp with %[1]q", name)
 			return ShowCommandHelp(ctx, parent, name)
 		}
-
-		tracef("ignoring positional help argument %[1]q that is not a child command", firstArg)
 	}
 
 	// Case 1 & 2
 	// Special case when running help on main app itself as opposed to individual
 	// commands/subcommands
 	if cmd.parent == nil {
-		tracef("returning ShowRootCommandHelp")
 		_ = ShowRootCommandHelp(cmd)
 		return nil
 	}
 
 	// Case 3, 5
 	if len(cmd.VisibleCommands()) == 0 {
-		tracef("running HelpPrinter with command %[1]q", cmd.Name)
 		return ShowCommandHelp(ctx, cmd.parent, cmd.Name)
 	}
 
-	tracef("running ShowSubcommandHelp")
 	return ShowSubcommandHelp(cmd)
 }
 
@@ -169,7 +162,6 @@ var ShowAppHelpAndExit = ShowRootCommandHelpAndExit
 func DefaultShowRootCommandHelp(cmd *Command) error {
 	tmpl := cmd.CustomRootCommandHelpTemplate
 	if tmpl == "" {
-		tracef("using RootCommandHelpTemplate")
 		tmpl = RootCommandHelpTemplate
 	}
 
@@ -178,7 +170,6 @@ func DefaultShowRootCommandHelp(cmd *Command) error {
 		return nil
 	}
 
-	tracef("setting ExtraInfo in customAppData")
 	customAppData := func() map[string]any {
 		return map[string]any{
 			"ExtraInfo": cmd.ExtraInfo,
@@ -374,12 +365,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	args := os.Args
 	if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
 		args = runArgs
-		tracef("running default complete with Run arguments[%v]", args)
 	} else if cmd.parent != nil {
 		args = cmd.Args().Slice()
-		tracef("running default complete with flags[%v] on command %[2]q", args, cmd.Name)
-	} else {
-		tracef("running default complete with os.Args flags[%v]", args)
 	}
 	argsLen := len(args)
 	lastArg := ""
@@ -442,22 +429,16 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 		tmpl := subCmd.CustomHelpTemplate
 		if tmpl == "" {
 			if len(subCmd.VisibleCommands()) == 0 {
-				tracef("using CommandHelpTemplate")
 				tmpl = CommandHelpTemplate
 			} else {
-				tracef("using SubcommandHelpTemplate")
 				tmpl = SubcommandHelpTemplate
 			}
 		}
 
-		tracef("running HelpPrinter")
 		HelpPrinter(cmd.rootWriter(), tmpl, subCmd)
 
-		tracef("returning nil after printing help")
 		return nil
 	}
-
-	tracef("no matching command found")
 
 	commandNotFound := findCommandNotFound(cmd)
 	if commandNotFound == nil {
@@ -478,11 +459,9 @@ func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName strin
 			}
 		}
 
-		tracef("exiting 3 with errMsg %[1]q", errMsg)
 		return Exit(errMsg, 3)
 	}
 
-	tracef("running CommandNotFound func for %[1]q", commandName)
 	commandNotFound(ctx, cmd, commandName)
 
 	return nil
@@ -507,7 +486,6 @@ func DefaultShowSubcommandHelp(cmd *Command) error {
 
 // ShowVersion prints the version number of the root Command.
 func ShowVersion(cmd *Command) {
-	tracef("showing version via VersionPrinter (cmd=%[1]q)", cmd.Name)
 	VersionPrinter(cmd)
 }
 
@@ -518,7 +496,6 @@ func DefaultPrintVersion(cmd *Command) {
 
 func handleTemplateError(err error) {
 	if err != nil {
-		tracef("error encountered during template parse: %[1]v", err)
 		// If the writer is closed, t.Execute will fail, and there's nothing
 		// we can do to recover.
 		if os.Getenv("CLI_TEMPLATE_ERROR_DEBUG") != "" {
@@ -579,10 +556,7 @@ func checkShellCompleteFlag(c *Command, arguments []string) (bool, []string) {
 }
 
 func shouldRunCompletion(cmd *Command) bool {
-	tracef("checking completions on command %[1]q", cmd.Name)
-
 	if !cmd.Root().shellCompletion {
-		tracef("completion not enabled skipping %[1]q", cmd.Name)
 		return false
 	}
 
@@ -594,7 +568,6 @@ func shouldRunCompletion(cmd *Command) bool {
 		}
 	}
 
-	tracef("no subcommand found for completion %[1]q", cmd.Name)
 	return true
 }
 
@@ -608,7 +581,6 @@ func runCompletion(ctx context.Context, cmd *Command) (context.Context, error) {
 	// are accepted. The request is still treated as a completion so that the
 	// command action is never executed (https://github.com/urfave/cli/issues/1993).
 	if cmd.Root().shellCompletionPastDoubleDash {
-		tracef("completion requested past double dash; suggesting nothing (cmd=%[1]q)", cmd.Name)
 		return ctx, nil
 	}
 	if cmd.ShellComplete != nil {
@@ -648,7 +620,6 @@ func wrap(input string, offset int, wrapAt int) string {
 			} else {
 				ss = append(ss, padding+wrapped)
 			}
-
 		}
 	}
 

@@ -105,7 +105,6 @@ end
 func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs map[string]any) {
 	const maxLineLength = 10000
 
-	tracef("building default funcMap")
 	funcMap := template.FuncMap{
 		"join":           strings.Join,
 		"subtract":       subtract,
@@ -184,7 +183,6 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 		handleTemplateError(err)
 	}
 
-	tracef("executing template")
 	handleTemplateError(t.Execute(w, data))
 
 	_ = w.Flush()

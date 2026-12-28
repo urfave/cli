@@ -44,7 +44,6 @@ func NewSliceBase[T any, C any, VC ValueCreator[T, C]](defaults ...T) *SliceBase
 func (i *SliceBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConfig) {
 	i.disableSliceSeparator = c.DisableSliceFlagSeparator
 	i.sliceSeparator = c.SliceFlagSeparator
-	tracef("set slice parsing config - slice separator '%s', disable separator:%v", i.sliceSeparator, i.disableSliceSeparator)
 }
 
 // Set parses the value and appends it to the list of values

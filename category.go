@@ -13,7 +13,6 @@ type CommandCategories interface {
 type commandCategories []*commandCategory
 
 func newCommandCategories(cmd *Command) CommandCategories {
-	tracef("setting command categories (cmd=%[1]q)", cmd.Name)
 	categories := &commandCategories{}
 	for _, subCmd := range cmd.Commands {
 		// Like VisibleCommands, a subcommand's help leaves out the help command.
@@ -23,7 +22,6 @@ func newCommandCategories(cmd *Command) CommandCategories {
 		categories.AddCommand(subCmd.Category, subCmd)
 	}
 
-	tracef("sorting command categories (cmd=%[1]q)", cmd.Name)
 	slices.SortFunc(*categories, func(a, b *commandCategory) int {
 		return lexicographicCompare(a.name, b.name)
 	})

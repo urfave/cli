@@ -15,50 +15,41 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	cmd.setupStreams()
 
 	if cmd.didSetupDefaults {
-		tracef("already did setup (cmd=%[1]q)", cmd.Name)
 		return
 	}
 
 	cmd.didSetupDefaults = true
 
 	isRoot := cmd.parent == nil
-	tracef("isRoot? %[1]v (cmd=%[2]q)", isRoot, cmd.Name)
 
 	if completionSupported && cmd.ShellComplete == nil {
-		tracef("setting default ShellComplete (cmd=%[1]q)", cmd.Name)
 		cmd.ShellComplete = DefaultCompleteWithFlags
 	}
 
 	if cmd.Name == "" && isRoot && len(osArgs) > 0 {
 		name := filepath.Base(osArgs[0])
-		tracef("setting cmd.Name from first arg basename (cmd=%[1]q)", name)
 		cmd.Name = name
 	}
 
 	if cmd.Usage == "" && isRoot {
-		tracef("setting default Usage (cmd=%[1]q)", cmd.Name)
 		cmd.Usage = "A new cli application"
 	}
 
 	// The completion command that ConfigureShellCompletionCommand adds prints
 	// a script which asks this program for completions, so it enables them.
 	if isRoot && cmd.ConfigureShellCompletionCommand != nil {
-		tracef("setting EnableShellCompletion=true due to ConfigureShellCompletionCommand (cmd=%[1]q)", cmd.Name)
 		cmd.EnableShellCompletion = true
 	}
 
 	if cmd.Version == "" {
-		tracef("setting HideVersion=true due to empty Version (cmd=%[1]q)", cmd.Name)
 		cmd.HideVersion = true
 	}
 
 	if cmd.Action == nil {
-		tracef("setting default Action as help command action (cmd=%[1]q)", cmd.Name)
 		cmd.Action = helpCommandAction
 	}
 
 	if cmd.AllowExtFlags {
-		tracef("visiting all flags given AllowExtFlags=true (cmd=%[1]q)", cmd.Name)
 		// add global flags added by other packages
 		flag.VisitAll(func(f *flag.Flag) {
 			// skip test flags, and flags whose name a flag of this command
@@ -73,7 +64,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	}
 
 	for _, subCmd := range cmd.Commands {
-		tracef("setting sub-command (cmd=%[1]q) parent as self (cmd=%[2]q)", subCmd.Name, cmd.Name)
 		subCmd.parent = cmd
 	}
 
@@ -107,11 +97,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 	if completionSupported && (isRoot && cmd.EnableShellCompletion || cmd.ConfigureShellCompletionCommand != nil) {
 		name := completionCommandName
 		if cmd.ShellCompletionCommandName != "" {
-			tracef(
-				"setting completion command name (%[1]q) from "+
-					"cmd.ShellCompletionCommandName (cmd=%[2]q)",
-				cmd.ShellCompletionCommandName, cmd.Name,
-			)
 			name = cmd.ShellCompletionCommandName
 		}
 
@@ -124,14 +109,12 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		}
 	}
 
-	tracef("setting category on mutually exclusive flags (cmd=%[1]q)", cmd.Name)
 	for _, grp := range cmd.MutuallyExclusiveFlags {
 		grp.propagateCategory()
 		grp.propagateStringer()
 	}
 
 	if cmd.Metadata == nil {
-		tracef("setting default Metadata (cmd=%[1]q)", cmd.Name)
 		cmd.Metadata = map[string]any{}
 	}
 
@@ -142,8 +125,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 // parent command, or to the standard one. It inherits again in every run,
 // because the caller can give the root command new streams between runs.
 func (cmd *Command) setupStreams() {
-	tracef("setting up streams (cmd=%[1]q)", cmd.Name)
-
 	if cmd.parent != nil {
 		inheritStream(&cmd.Reader, &cmd.inheritedReader, cmd.parent.Reader)
 		inheritStream(&cmd.Writer, &cmd.inheritedWriter, cmd.parent.Writer)
@@ -172,8 +153,6 @@ func inheritStream[T comparable](stream, inherited *T, parent T) {
 }
 
 func (cmd *Command) setupCommandGraph() {
-	tracef("setting up command graph (cmd=%[1]q)", cmd.Name)
-
 	_ = cmd.Walk(func(sub *Command) error {
 		// help can show a command's flags before it runs, or without running
 		// it, and a map flag's help shows the key-value separator
@@ -189,11 +168,8 @@ func (cmd *Command) setupCommandGraph() {
 }
 
 func (cmd *Command) setupSubcommand() {
-	tracef("setting up self as sub-command (cmd=%[1]q)", cmd.Name)
-
 	cmd.ensureHelp()
 
-	tracef("setting category on mutually exclusive flags (cmd=%[1]q)", cmd.Name)
 	for _, grp := range cmd.MutuallyExclusiveFlags {
 		grp.propagateCategory()
 		grp.propagateStringer()
@@ -213,7 +189,6 @@ func flagNamesInUse(flags []Flag, names []string) bool {
 }
 
 func (cmd *Command) hideHelp() bool {
-	tracef("hide help (cmd=%[1]q)", cmd.Name)
 	for c := cmd; c != nil; c = c.parent {
 		if c.HideHelp {
 			return true
@@ -224,7 +199,6 @@ func (cmd *Command) hideHelp() bool {
 }
 
 func (cmd *Command) hideHelpCommand() bool {
-	tracef("hide help command (cmd=%[1]q)", cmd.Name)
 	for c := cmd; c != nil; c = c.parent {
 		if c.HideHelpCommand {
 			return true
@@ -235,8 +209,6 @@ func (cmd *Command) hideHelpCommand() bool {
 }
 
 func (cmd *Command) ensureHelp() {
-	tracef("ensuring help (cmd=%[1]q)", cmd.Name)
-
 	helpCommand := buildHelpCommand(true)
 
 	if !cmd.hideHelp() {
@@ -276,8 +248,6 @@ func (cmd *Command) ensureHelp() {
 					cmd.helpFlag = localHelpFlag
 					cmd.globaHelpFlagAdded = true
 				}
-			} else {
-				tracef("HelpFlag already added, skip (cmd=%[1]q)", cmd.Name)
 			}
 		}
 	}

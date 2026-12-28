@@ -146,7 +146,6 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	var t T
 	value := vc.Create(a.Value, &t, a.Config)
 
-	tracef("attempting arg %[1]q parse", a.Name)
 	if len(s) > 0 {
 		if err := value.Set(s[0]); err != nil {
 			return s, fmt.Errorf("invalid value %q for argument %s: %v", s[0], a.Name, err)
@@ -157,7 +156,6 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 
 	a.value = &t
 	if a.Destination != nil {
-		tracef("setting destination")
 		*a.Destination = *a.value
 	}
 
@@ -238,7 +236,6 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	value := vc.Create(a.Value, &t, a.Config)
 	values := []T{}
 
-	tracef("attempting arg %[1]q parse", a.Name)
 	for _, arg := range s {
 		if err := value.Set(arg); err != nil {
 			return s, fmt.Errorf("invalid value %q for argument %s: %v", arg, a.Name, err)
@@ -256,7 +253,6 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 
 	a.values = values
 	if a.Destination != nil {
-		tracef("appending destination")
 		*a.Destination = a.values // append(*a.Destination, a.values...)
 	}
 
@@ -343,14 +339,11 @@ type (
 )
 
 func (c *Command) getArgValue(name string) any {
-	tracef("command %s looking for args %s", c.Name, name)
 	for _, arg := range c.Arguments {
 		if arg.HasName(name) {
-			tracef("command %s found args %s", c.Name, name)
 			return arg.Get()
 		}
 	}
-	tracef("command %s did not find args %s", c.Name, name)
 	return nil
 }
 

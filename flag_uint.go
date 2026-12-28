@@ -92,11 +92,8 @@ func (cmd *Command) Uint64(name string) uint64 {
 
 func getUint[T uint | uint8 | uint16 | uint32 | uint64](cmd *Command, name string) T {
 	if v, ok := cmd.Value(name).(T); ok {
-		tracef("uint available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
-
 		return v
 	}
 
-	tracef("uint NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)
 	return 0
 }

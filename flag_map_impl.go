@@ -52,13 +52,6 @@ func NewMapBase[T any, C any, VC ValueCreator[T, C]](defaults map[string]T) *Map
 // configuration of slicing
 func (i *MapBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConfig) {
 	i.multiValueConfig = c
-	mvc := &i.multiValueConfig
-	tracef(
-		"set map parsing config - keyValueSeparator '%s', slice separator '%s', disable separator:%v",
-		mvc.MapFlagKeyValueSeparator,
-		mvc.SliceFlagSeparator,
-		mvc.DisableSliceFlagSeparator,
-	)
 }
 
 // Set parses the value and appends it to the list of values

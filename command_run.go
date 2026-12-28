@@ -130,7 +130,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	// again, as in cmd.Root().Run(ctx, args). That command keeps the parent it
 	// has, since a link to the running command would close a loop.
 	if v, ok := ctx.Value(commandContextKey).(*Command); ok && !slices.Contains(v.Lineage(), cmd) {
-		tracef("setting parent (cmd=%[1]q) command from context.Context value (cmd=%[2]q)", v.Name, cmd.Name)
 		cmd.parent = v
 	}
 
@@ -141,7 +140,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		// flag name as the value of the flag before it which is undesirable
 		// note that we can only do this because the shell autocomplete function
 		// always appends the completion flag at the end of the command
-		tracef("checking osArgs %v (cmd=%[2]q)", osArgs, cmd.Name)
 		// completion request state is per-run: a Command answering several
 		// requests (tests, REPL, embedded use) must not carry one request
 		// into the next
@@ -165,9 +163,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		}
 	}
 
-	tracef("using post-checkShellCompleteFlag arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
-
-	tracef("setting self as cmd in context (cmd=%[1]q)", cmd.Name)
 	ctx = context.WithValue(ctx, commandContextKey, cmd)
 
 	if cmd.parent == nil {
@@ -205,7 +200,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	}
 
 	if cmd.SkipFlagParsing {
-		tracef("skipping flag parsing (cmd=%[1]q)", cmd.Name)
 		cmd.initAppliedFlags()
 		cmd.parsedArgs = args
 	} else {
@@ -253,10 +247,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		}
 		if !cmd.hideHelp() {
 			if cmd.parent == nil {
-				tracef("running ShowRootCommandHelp")
-				if err := ShowRootCommandHelp(cmd); err != nil {
-					tracef("SILENTLY IGNORING ERROR running ShowRootCommandHelp %[1]v (cmd=%[2]q)", err, cmd.Name)
-				}
+				_ = ShowRootCommandHelp(cmd)
 			} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
 				_ = ShowSubcommandHelp(cmd)
 			}
@@ -289,8 +280,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		ctx = context.WithValue(ctx, helpShownKey{}, true)
 		ctx = context.WithValue(ctx, helpFlagKey{}, true)
 		return ctx, helpCommandAction(ctx, cmd)
-	} else {
-		tracef("no help is wanted (cmd=%[1]q)", cmd.Name)
 	}
 
 	if cmd.parent == nil && !cmd.HideVersion && checkVersion(cmd) {
@@ -329,35 +318,20 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 	var subCmd *Command
 	if cmd.parsedArgs.Present() {
-		tracef("checking positional args %[1]q (cmd=%[2]q)", cmd.parsedArgs, cmd.Name)
-
 		name := cmd.parsedArgs.First()
-
-		tracef("using first positional argument as sub-command name=%[1]q (cmd=%[2]q)", name, cmd.Name)
 
 		subCmd, err = resolveFirstCommand(name)
 		if err != nil {
 			return ctx, cmd.handleExitCoder(ctx, err)
 		}
-		if subCmd == nil {
-			hasDefault := cmd.DefaultCommand != ""
-
-			if hasDefault {
-				tracef("using default command=%[1]q (cmd=%[2]q)", cmd.DefaultCommand, cmd.Name)
-			}
-
-			if hasDefault {
-				argsWithDefault := cmd.argsWithDefaultCommand(cmd.parsedArgs)
-				tracef("using default command args=%[1]q (cmd=%[2]q)", argsWithDefault, cmd.Name)
-				subCmd = cmd.Command(argsWithDefault.First())
-				if subCmd != nil {
-					cmd.parsedArgs = argsWithDefault
-				}
+		if subCmd == nil && cmd.DefaultCommand != "" {
+			argsWithDefault := cmd.argsWithDefaultCommand(cmd.parsedArgs)
+			subCmd = cmd.Command(argsWithDefault.First())
+			if subCmd != nil {
+				cmd.parsedArgs = argsWithDefault
 			}
 		}
 	} else if cmd.DefaultCommand != "" {
-		tracef("no positional args present; checking default command %[1]q (cmd=%[2]q)", cmd.DefaultCommand, cmd.Name)
-
 		if dc := cmd.Command(cmd.DefaultCommand); dc != cmd {
 			subCmd = dc
 		}
@@ -423,7 +397,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	// Run flag actions in order.
 	// These take a context, so this has to happen after Before actions.
 	for _, cmd := range cmdChain {
-		tracef("running flag actions (cmd=%[1]q)", cmd.Name)
 		if err := cmd.runFlagActions(ctx); err != nil {
 			deferErr = cmd.handleExitCoder(ctx, err)
 			return ctx, deferErr
@@ -443,7 +416,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	// Run the command action.
 	if len(cmd.Arguments) > 0 {
 		rargs := cmd.Args().Slice()
-		tracef("calling argparse with %[1]v", rargs)
 		for i, arg := range cmd.Arguments {
 			// An argument stores its parsed values, and all commands share
 			// the one in AnyArguments, so parse into a copy of it.
@@ -455,7 +427,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			var err error
 			rargs, err = arg.Parse(rargs)
 			if err != nil {
-				tracef("calling with %[1]v (cmd=%[2]q)", err, cmd.Name)
 				if _, ok := err.(*errRequiredArguments); ok {
 					return cmd.handleUsageError(ctx, err)
 				}
@@ -470,7 +441,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	}
 
 	if err := cmd.Action(ctx, cmd); err != nil {
-		tracef("calling handleExitCoder with %[1]v (cmd=%[2]q)", err, cmd.Name)
 		deferErr = cmd.handleExitCoder(ctx, err)
 	}
 

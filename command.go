@@ -223,7 +223,6 @@ func (cmd *Command) findCommand(arg string) (*Command, error) {
 	}
 	if cmd.SuggestCommandFunc != nil {
 		name := cmd.SuggestCommandFunc(cmd.Commands, arg)
-		tracef("suggested command name=%[1]q (cmd=%[2]q)", name, cmd.Name)
 		return cmd.Command(name), nil
 	}
 	if subCmd := cmd.Command(arg); subCmd != nil || !cmd.PrefixMatchCommands {
@@ -233,8 +232,6 @@ func (cmd *Command) findCommand(arg string) (*Command, error) {
 }
 
 func (cmd *Command) checkHelp() bool {
-	tracef("checking if help is wanted (cmd=%[1]q)", cmd.Name)
-
 	helpFlag := cmd.resolveHelpFlag()
 	return helpFlag != nil && slices.ContainsFunc(helpFlag.Names(), cmd.Bool)
 }
@@ -486,7 +483,6 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 func (cmd *Command) lFlag(name string) Flag {
 	for _, f := range cmd.allFlags() {
 		if slices.Contains(f.Names(), name) {
-			tracef("flag found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 			return f
 		}
 	}
@@ -534,7 +530,6 @@ func (cmd *Command) lookupFlag(name string) Flag {
 		}
 	}
 
-	tracef("flag NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 	cmd.onInvalidFlag(context.TODO(), name)
 	return nil
 }
@@ -565,12 +560,10 @@ func (cmd *Command) inherits(f Flag) bool {
 func (cmd *Command) lookupAppliedFlag(name string) Flag {
 	for _, f := range cmd.appliedFlags {
 		if slices.Contains(f.Names(), name) {
-			tracef("appliedFlag found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 			return f
 		}
 	}
 
-	tracef("lookupAppliedflag NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 	return nil
 }
 
@@ -604,8 +597,6 @@ func (cmd *Command) checkRequiredFlags() requiredFlagsErr {
 		return nil
 	}
 
-	tracef("checking for required flags (cmd=%[1]q)", cmd.Name)
-
 	missingFlags := []string{}
 
 	for _, f := range cmd.appliedFlags {
@@ -615,12 +606,8 @@ func (cmd *Command) checkRequiredFlags() requiredFlagsErr {
 	}
 
 	if len(missingFlags) != 0 {
-		tracef("found missing required flags %[1]q (cmd=%[2]q)", missingFlags, cmd.Name)
-
 		return &errRequiredFlags{missingFlags: missingFlags}
 	}
-
-	tracef("all required flags set (cmd=%[1]q)", cmd.Name)
 
 	return nil
 }
@@ -632,8 +619,6 @@ func (cmd *Command) checkRequiredArguments() requiredArgumentsErr {
 	if cmd.builtInHelp || cmd.isCompletionCommand {
 		return nil
 	}
-
-	tracef("checking for required arguments (cmd=%[1]q)", cmd.Name)
 
 	missingArguments := []string{}
 	// This count-based precheck relies on required single-value arguments
@@ -649,12 +634,8 @@ func (cmd *Command) checkRequiredArguments() requiredArgumentsErr {
 	}
 
 	if len(missingArguments) != 0 {
-		tracef("found missing required arguments %[1]q (cmd=%[2]q)", missingArguments, cmd.Name)
-
 		return &errRequiredArguments{missingArguments: missingArguments}
 	}
-
-	tracef("all required arguments set (cmd=%[1]q)", cmd.Name)
 
 	return nil
 }
@@ -671,7 +652,6 @@ func (cmd *Command) onInvalidFlag(ctx context.Context, name string) {
 
 // NumFlags returns the number of flags set
 func (cmd *Command) NumFlags() int {
-	tracef("numFlags numAppliedFlags %d", len(cmd.appliedFlags))
 	count := 0
 	for _, f := range cmd.appliedFlags {
 		if f.IsSet() {
@@ -706,7 +686,6 @@ func (cmd *Command) mapFlagKeyValueSeparator() string {
 }
 
 func (cmd *Command) setMultiValueParsingConfig(f Flag) {
-	tracef("setMultiValueParsingConfig %T, %+v", f, f)
 	if cf, ok := f.(multiValueParsingConfigSetter); ok {
 		cf.setMultiValueParsingConfig(multiValueParsingConfig{
 			SliceFlagSeparator:        cmd.sliceFlagSeparator(),
@@ -730,18 +709,10 @@ func (cmd *Command) Set(name, value string) error {
 func (cmd *Command) IsSet(name string) bool {
 	fl := cmd.lookupFlag(name)
 	if fl == nil {
-		tracef("flag with name %[1]q NOT found; assuming not set (cmd=%[2]q)", name, cmd.Name)
 		return false
 	}
 
-	isSet := fl.IsSet()
-	if isSet {
-		tracef("flag with name %[1]q is set (cmd=%[2]q)", name, cmd.Name)
-	} else {
-		tracef("flag with name %[1]q is no set (cmd=%[2]q)", name, cmd.Name)
-	}
-
-	return isSet
+	return fl.IsSet()
 }
 
 // LocalFlagNames returns a slice of flag names used in this
@@ -863,11 +834,9 @@ func (cmd *Command) Count(name string) int {
 // Value returns the value of the flag corresponding to `name`
 func (cmd *Command) Value(name string) any {
 	if fs := cmd.lookupFlag(name); fs != nil {
-		tracef("value found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 		return fs.Get()
 	}
 
-	tracef("value NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 	return nil
 }
 
@@ -885,7 +854,6 @@ func (cmd *Command) NArg() int {
 }
 
 func (cmd *Command) runFlagActions(ctx context.Context) error {
-	tracef("runFlagActions")
 	// run the flag actions in the same order that they are defined
 	// to maintain consistency.
 	for _, fl := range cmd.appliedFlags {
