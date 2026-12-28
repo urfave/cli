@@ -281,7 +281,8 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	if !ok || v == nil {
 		return "", false
 	}
-	if (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) && rv.IsNil() {
+	k, _ := kindOf(v)
+	if (k == kindSlice || k == kindMap) && rv.IsNil() {
 		return "", false
 	}
 
@@ -291,10 +292,10 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// Only a list of scalars has a form a flag can decode: a []byte marshals to
 	// a string and a slice of structs to objects, and both would carry the
 	// internal prefix into a flag that cannot strip it.
-	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		if b, err := marshalList(v); err == nil {
-			if _, err := serializedListElements(string(b)); err == nil {
-				return slPfx() + string(b), true
+	if k == kindSlice || k == kindArray {
+		if text, err := serializeList(v, nil); err == nil {
+			if _, err := splitList(text); err == nil {
+				return slPfx() + text, true
 			}
 		}
 	}

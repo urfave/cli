@@ -68,10 +68,14 @@ func (m *multiValue[T, C, VC]) parseExact(text string) (T, error) {
 // format returns the text of one element for help. An empty element is quoted,
 // to keep it visible in the list.
 func (m *multiValue[T, C, VC]) format(t T) string {
+	return cmp.Or(m.toString(t), `""`)
+}
+
+func (m *multiValue[T, C, VC]) toString(t T) string {
 	// The element value was created with the flag's Config (e.g. IntegerConfig.Base)
 	if e, ok := m.element.(interface{ ToString(T) string }); ok {
-		return cmp.Or(e.ToString(t), `""`)
+		return e.ToString(t)
 	}
 	var vc VC
-	return cmp.Or(vc.ToString(t), `""`)
+	return vc.ToString(t)
 }

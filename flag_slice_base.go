@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"strings"
 )
 
@@ -67,25 +66,27 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 }
 
 func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
-	// encoding/json marshals []uint8 as a base64 string. Arrays from
-	// value sources still need the element parser below.
-	var bytes []T
-	if b, ok := any(&bytes).(*[]uint8); ok && strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), `"`) {
-		err := json.Unmarshal([]byte(s), b)
-		return bytes, err
+	// JSON has a []uint8 as a base64 string. Arrays from value sources still
+	// need the element parser below.
+	var parsed []T
+	if _, ok := any(parsed).([]uint8); ok {
+		if tok := compactJSON(s); isString(tok) {
+			err := decodeScalar(tok, &parsed)
+			return parsed, err
+		}
 	}
-	elems, err := serializedListElements(s)
+	elems, err := splitList(s)
 	if elems == nil {
 		return nil, err
 	}
-	parsed := make([]T, 0, len(elems))
+	parsed = make([]T, 0, len(elems))
 	for _, tok := range elems {
 		// A JSON string is text input for the flag's parser. A bare number or
 		// bool is a value, decoded in T, so the flag's input config (e.g.
 		// IntegerConfig.Base) cannot re-read a decimal token in another base.
 		var elem T
-		if tok[0] != '"' {
-			err := json.Unmarshal([]byte(tok), &elem)
+		if !isString(tok) {
+			err := decodeScalar(strings.TrimSpace(tok), &elem)
 			if err == nil {
 				parsed = append(parsed, elem)
 				continue
@@ -96,7 +97,8 @@ func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
 				return nil, err
 			}
 		}
-		if elem, err = i.elems.parseExact(listTokenText(tok)); err != nil {
+		text, _ := tokenText(tok) // splitList has checked it
+		if elem, err = i.elems.parseExact(text); err != nil {
 			return nil, err
 		}
 		parsed = append(parsed, elem)
@@ -115,8 +117,9 @@ func (i *SliceBase[T, C, VC]) String() string {
 
 // Serialize allows SliceBase to fulfill Serializer
 func (i *SliceBase[T, C, VC]) Serialize() string {
-	jsonBytes, _ := marshalList(i.Value())
-	return slPfx() + string(jsonBytes)
+	list := i.Value()
+	text, _ := serializeList(list, func(n int) string { return i.elems.toString(list[n]) })
+	return slPfx() + text
 }
 
 // Value returns the slice of values set by this flag

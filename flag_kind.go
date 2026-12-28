@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// This file has all the reflection that flags need. It can't be a type switch,
-// because the T of FlagBase, SliceBase and MapBase can be a type of the user,
-// such as "type level int", which matches no case of one.
+// This file has what flags ask reflect about their type. It can't be a type
+// switch, because the T of FlagBase, SliceBase and MapBase can be a type of the
+// user, such as "type level int", which matches no case of one.
 
 // kind is what flags have to know about a type.
 type kind int
@@ -22,6 +22,8 @@ const (
 	kindArray
 	kindSlice
 	kindMap
+	kindStruct
+	kindPointer // a pointer or an interface
 )
 
 func toKind(k reflect.Kind) kind {
@@ -42,6 +44,10 @@ func toKind(k reflect.Kind) kind {
 		return kindSlice
 	case k == reflect.Map:
 		return kindMap
+	case k == reflect.Struct:
+		return kindStruct
+	case k == reflect.Pointer || k == reflect.Interface:
+		return kindPointer
 	}
 	return kindOther
 }
@@ -101,6 +107,13 @@ func isStringType[T any]() bool {
 	var zero T
 	k, _ := kindOf(zero)
 	return k == kindString
+}
+
+// isScalarType reports whether the values of T are strings, numbers or bools.
+func isScalarType[T any]() bool {
+	var zero T
+	k, _ := kindOf(zero)
+	return k.isNumberOrBool() || k == kindString
 }
 
 // isInterface reports whether T is an interface type, as for TextFlag and

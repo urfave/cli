@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -43,14 +43,12 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 	}
 
 	if s, ok := strings.CutPrefix(value, slPfx()); ok {
-		// Deserializing assumes overwrite: decode into a temporary map so
-		// malformed input is rejected and keys absent from the serialized
-		// value do not linger, then assign through the destination pointer.
-		var tmp map[string]T
-		if err := json.Unmarshal([]byte(s), &tmp); err != nil {
+		// Deserializing assumes overwrite, as it does for a list.
+		parsed, err := i.deserialize(s)
+		if err != nil {
 			return fmt.Errorf("could not parse serialized map value %q: %w", s, err)
 		}
-		*i.dict = tmp
+		*i.dict = parsed
 		i.elems.hasBeenSet = true
 		return nil
 	}
@@ -86,6 +84,30 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 	return nil
 }
 
+func (i *MapBase[T, C, VC]) deserialize(s string) (map[string]T, error) {
+	if compactJSON(s) == "null" {
+		return nil, nil
+	}
+	keys, values, err := splitDict(s)
+	if err != nil {
+		return nil, err
+	}
+	parsed := map[string]T{}
+	for n, tok := range values {
+		var elem T
+		err := decodeScalar(tok, &elem)
+		if text, textErr := tokenText(tok); err != nil && textErr == nil && isString(tok) && !isScalarType[T]() {
+			// Serialize wrote the text of an element that is not a scalar.
+			elem, err = i.elems.parseExact(text)
+		}
+		if err != nil {
+			return nil, err
+		}
+		parsed[keys[n]] = elem
+	}
+	return parsed, nil
+}
+
 // String returns a readable representation of this value (for usage defaults)
 func (i *MapBase[T, C, VC]) String() string {
 	v := i.Value()
@@ -97,8 +119,30 @@ func (i *MapBase[T, C, VC]) String() string {
 
 // Serialize allows MapBase to fulfill Serializer
 func (i *MapBase[T, C, VC]) Serialize() string {
-	jsonBytes, _ := json.Marshal(i.dict)
-	return slPfx() + string(jsonBytes)
+	text, _ := i.serialize()
+	return slPfx() + text
+}
+
+func (i *MapBase[T, C, VC]) serialize() (string, error) {
+	if i.dict == nil || *i.dict == nil {
+		return "null", nil
+	}
+	b := []byte{'{'}
+	for n, k := range slices.Sorted(maps.Keys(*i.dict)) {
+		if n > 0 {
+			b = append(b, ',')
+		}
+		b = append(appendString(b, k), ':')
+		next, err := appendScalar(b, reflect.ValueOf((*i.dict)[k]))
+		if err == errNested {
+			next, err = appendString(b, i.elems.toString((*i.dict)[k])), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		b = next
+	}
+	return string(append(b, '}')), nil
 }
 
 // Value returns the mapping of values set by this flag
