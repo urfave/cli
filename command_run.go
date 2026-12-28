@@ -133,14 +133,9 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	}
 	cmd.parsedArgs = &stringSliceArgs{p.args}
 
-	// Completion ignores what does not parse, so that it still works.
-	if shouldRunCompletion(cmd) {
-		// Before and ShellComplete can read the flags, so apply their Sources
-		// first, as a normal run does below.
-		_ = cmd.readSources(cmd.allFlags()...)
-		return runCompletion(ctx, cmd)
+	if cmd.completing() {
+		return cmd.complete(ctx, &p)
 	}
-
 	if err != nil {
 		// "app --help --undefined" asks for help, so show it and no error.
 		if cmd.checkHelp() {
@@ -159,7 +154,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
-	if cmd.After != nil && !cmd.completing() {
+	if cmd.After != nil {
 		// ctx is the variable, so that After gets its last value.
 		defer func() { deferErr = cmd.runAfter(ctx, deferErr) }()
 	}
@@ -168,16 +163,10 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	if err != nil {
 		return ctx, cmd.handleExitCoder(ctx, err)
 	}
-	switch {
-	case subCmd != nil:
+	if subCmd != nil {
 		tracef("running sub-command %[1]q with arguments %[2]q (cmd=%[3]q)", subCmd.Name, cmd.Args(), cmd.Name)
 		ctx, err = subCmd.run(ctx, cmd.Args().Slice())
-	case cmd.completing():
-		// An exact name or alias can defer completion to a child that a
-		// custom matcher then rejects. If dispatch found no child, complete
-		// here before reaching the command or flag actions.
-		ctx, err = runCompletion(ctx, cmd)
-	default:
+	} else {
 		ctx, err = cmd.execute(ctx)
 	}
 

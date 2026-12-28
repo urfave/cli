@@ -272,6 +272,27 @@ func TestCompletionSubcommand(t *testing.T) {
 	}
 }
 
+// A help or version flag before the subcommand prints nothing.
+func TestCompletionAfterHelpOrVersionFlag(t *testing.T) {
+	t.Setenv("APP_HELP", "true")
+	for _, tt := range []struct {
+		args []string
+		help Flag
+	}{
+		{args: []string{"--help", "sub", "--fo"}, help: HelpFlag},
+		{args: []string{"--version", "sub", "--fo"}, help: HelpFlag},
+		{args: []string{"sub", "--fo"}, help: &BoolFlag{Name: "help", Local: true, Sources: EnvVars("APP_HELP")}},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			swap(t, &HelpFlag, tt.help)
+			assert.Equal(t, "--force\n", tabComplete(t, &Command{
+				Version:  "1.2.3",
+				Commands: []*Command{{Name: "sub", Flags: []Flag{&BoolFlag{Name: "force"}}, Action: failAction}},
+			}, tt.args...))
+		})
+	}
+}
+
 func TestCompletionInheritedFlags(t *testing.T) {
 	newCommand := func(name string, subcommands ...*Command) *Command {
 		return &Command{

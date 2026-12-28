@@ -43,23 +43,21 @@ func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
 	return osArgs[:last]
 }
 
-func shouldRunCompletion(cmd *Command) bool {
-	if !cmd.completing() {
-		return false
-	}
+// complete answers a completion request in place of a normal run. What does not
+// parse, the help and version flags and After have no effect on it. If the
+// arguments start with the name of a subcommand, that one answers.
+func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, error) {
+	// Before and ShellComplete can read the flags, so apply their Sources
+	// first, as a normal run does.
+	_ = cmd.readSources(cmd.allFlags()...)
 
-	if argsArguments := cmd.Args(); argsArguments.Present() {
-		name := argsArguments.First()
-		if cmd := cmd.Command(name); cmd != nil {
-			// let the command handle the completion
-			return false
+	if args := cmd.Args(); args.Present() && cmd.Command(args.First()) != nil {
+		// A custom matcher can still reject the name.
+		if subCmd, _ := cmd.selectSubcommand(p); subCmd != nil {
+			return subCmd.run(ctx, cmd.Args().Slice())
 		}
 	}
 
-	return true
-}
-
-func runCompletion(ctx context.Context, cmd *Command) (context.Context, error) {
 	ctx, err := runBefore(ctx, commandChain(cmd))
 	if err != nil {
 		return ctx, err
