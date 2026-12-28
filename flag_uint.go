@@ -63,37 +63,29 @@ func (i *uintValue[T]) String() string {
 // Uint looks up the value of a local Uint64Flag, returns
 // 0 if not found
 func (cmd *Command) Uint(name string) uint {
-	return getUint[uint](cmd, name)
+	return valueAs[uint](cmd.Value(name))
 }
 
 // Uint8 looks up the value of a local Uint8Flag, returns
 // 0 if not found
 func (cmd *Command) Uint8(name string) uint8 {
-	return getUint[uint8](cmd, name)
+	return valueAs[uint8](cmd.Value(name))
 }
 
 // Uint16 looks up the value of a local Uint16Flag, returns
 // 0 if not found
 func (cmd *Command) Uint16(name string) uint16 {
-	return getUint[uint16](cmd, name)
+	return valueAs[uint16](cmd.Value(name))
 }
 
 // Uint32 looks up the value of a local Uint32Flag, returns
 // 0 if not found
 func (cmd *Command) Uint32(name string) uint32 {
-	return getUint[uint32](cmd, name)
+	return valueAs[uint32](cmd.Value(name))
 }
 
 // Uint64 looks up the value of a local Uint64Flag, returns
 // 0 if not found
 func (cmd *Command) Uint64(name string) uint64 {
-	return getUint[uint64](cmd, name)
-}
-
-func getUint[T uint | uint8 | uint16 | uint32 | uint64](cmd *Command, name string) T {
-	if v, ok := cmd.Value(name).(T); ok {
-		return v
-	}
-
-	return 0
+	return valueAs[uint64](cmd.Value(name))
 }

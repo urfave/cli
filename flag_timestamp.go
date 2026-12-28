@@ -145,9 +145,5 @@ func (t *timestampValue) Get() any {
 
 // Timestamp gets the timestamp from a flag name
 func (cmd *Command) Timestamp(name string) time.Time {
-	if v, ok := cmd.Value(name).(time.Time); ok {
-		return v
-	}
-
-	return time.Time{}
+	return valueAs[time.Time](cmd.Value(name))
 }

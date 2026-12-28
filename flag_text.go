@@ -77,9 +77,5 @@ func (t *textValue) String() string {
 
 // Text looks up the value of a local TextFlag, returns nil if not found
 func (cmd *Command) Text(name string) TextMarshalUnmarshaler {
-	if v, ok := cmd.Value(name).(TextMarshalUnmarshaler); ok {
-		return v
-	}
-
-	return nil
+	return valueAs[TextMarshalUnmarshaler](cmd.Value(name))
 }

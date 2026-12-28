@@ -12,9 +12,5 @@ var NewStringMap = NewMapBase[string, StringConfig, stringValue]
 // StringMap looks up the value of a local StringMapFlag, returns
 // nil if not found
 func (cmd *Command) StringMap(name string) map[string]string {
-	if v, ok := cmd.Value(name).(map[string]string); ok {
-		return maps.Clone(v)
-	}
-
-	return nil
+	return maps.Clone(valueAs[map[string]string](cmd.Value(name)))
 }

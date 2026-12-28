@@ -37,9 +37,5 @@ func (d *durationValue) String() string {
 }
 
 func (cmd *Command) Duration(name string) time.Duration {
-	if v, ok := cmd.Value(name).(time.Duration); ok {
-		return v
-	}
-
-	return 0
+	return valueAs[time.Duration](cmd.Value(name))
 }

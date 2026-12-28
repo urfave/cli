@@ -42,14 +42,8 @@ func (a *stringSliceArgs) First() string {
 }
 
 func (a *stringSliceArgs) Tail() []string {
-	if a.Len() >= 2 {
-		tail := a.v[1:]
-		ret := make([]string, len(tail))
-		copy(ret, tail)
-		return ret
-	}
-
-	return []string{}
+	rest := stringSliceArgs{v: a.v[min(1, len(a.v)):]}
+	return rest.Slice()
 }
 
 func (a *stringSliceArgs) Len() int {
@@ -126,11 +120,10 @@ func (a *ArgumentBase[T, C, VC]) Usage() string {
 		return a.UsageText
 	}
 
-	usageFormat := "[%[1]s]"
 	if a.Required {
-		usageFormat = "%[1]s"
+		return a.Name
 	}
-	return fmt.Sprintf(usageFormat, a.Name)
+	return "[" + a.Name + "]"
 }
 
 // Parse parses this argument's value from s, returning the unconsumed
@@ -199,24 +192,15 @@ func (a *ArgumentsBase[T, C, VC]) Usage() string {
 		return a.UsageText
 	}
 
-	usageFormat := ""
-	switch max(a.Min, 0) { // Parse treats a negative Min as 0
-	case 0:
-		if a.Max == 1 {
-			usageFormat = "[%[1]s]"
-		} else {
-			usageFormat = "[%[1]s ...]"
-		}
-	case a.Max: // Min == Max
-		return strings.TrimSuffix(strings.Repeat(a.Name+" ", a.Min), " ")
-	default:
-		required := strings.Repeat(a.Name+" ", a.Min)
-		if a.Max == a.Min+1 {
-			return required + "[" + a.Name + "]"
-		}
-		return required + "[" + a.Name + " ...]"
+	atLeast := max(a.Min, 0) // Parse treats a negative Min as 0
+	required := strings.Repeat(a.Name+" ", atLeast)
+	switch {
+	case atLeast > 0 && a.Max == atLeast:
+		return strings.TrimSuffix(required, " ")
+	case a.Max == atLeast+1:
+		return required + "[" + a.Name + "]"
 	}
-	return fmt.Sprintf(usageFormat, a.Name)
+	return required + "[" + a.Name + " ...]"
 }
 
 // Parse parses this argument's values from s, enforcing Min/Max
@@ -338,7 +322,7 @@ type (
 	Uint64Args = ArgumentsBase[uint64, IntegerConfig, uintValue[uint64]]
 )
 
-func (c *Command) getArgValue(name string) any {
+func (c *Command) argValue(name string) any {
 	for _, arg := range c.Arguments {
 		if arg.HasName(name) {
 			return arg.Get()
@@ -347,176 +331,167 @@ func (c *Command) getArgValue(name string) any {
 	return nil
 }
 
-func arg[T any](name string, c *Command) T {
-	val := c.getArgValue(name)
-	if a, ok := val.(T); ok {
-		return a
-	}
-	var zero T
-	return zero
-}
-
 // StringArg returns the string value of the positional argument with the given name.
 func (c *Command) StringArg(name string) string {
-	return arg[string](name, c)
+	return valueAs[string](c.argValue(name))
 }
 
 // StringArgs returns the string slice value of the positional argument with the given name.
 func (c *Command) StringArgs(name string) []string {
-	return arg[[]string](name, c)
+	return valueAs[[]string](c.argValue(name))
 }
 
 // StringMapArgs returns the string map value of the positional argument with the given name.
 func (c *Command) StringMapArgs(name string) map[string]string {
-	return maps.Clone(arg[map[string]string](name, c))
+	return maps.Clone(valueAs[map[string]string](c.argValue(name)))
 }
 
 // FloatArg returns the float64 value of the positional argument with the given name.
 func (c *Command) FloatArg(name string) float64 {
-	return arg[float64](name, c)
+	return valueAs[float64](c.argValue(name))
 }
 
 // FloatArgs returns the float64 slice value of the positional argument with the given name.
 func (c *Command) FloatArgs(name string) []float64 {
-	return arg[[]float64](name, c)
+	return valueAs[[]float64](c.argValue(name))
 }
 
 // Float32Arg returns the float32 value of the positional argument with the given name.
 func (c *Command) Float32Arg(name string) float32 {
-	return arg[float32](name, c)
+	return valueAs[float32](c.argValue(name))
 }
 
 // Float32Args returns the float32 slice value of the positional argument with the given name.
 func (c *Command) Float32Args(name string) []float32 {
-	return arg[[]float32](name, c)
+	return valueAs[[]float32](c.argValue(name))
 }
 
 // Float64Arg returns the float64 value of the positional argument with the given name.
 func (c *Command) Float64Arg(name string) float64 {
-	return arg[float64](name, c)
+	return valueAs[float64](c.argValue(name))
 }
 
 // Float64Args returns the float64 slice value of the positional argument with the given name.
 func (c *Command) Float64Args(name string) []float64 {
-	return arg[[]float64](name, c)
+	return valueAs[[]float64](c.argValue(name))
 }
 
 // IntArg returns the int value of the positional argument with the given name.
 func (c *Command) IntArg(name string) int {
-	return arg[int](name, c)
+	return valueAs[int](c.argValue(name))
 }
 
 // IntArgs returns the int slice value of the positional argument with the given name.
 func (c *Command) IntArgs(name string) []int {
-	return arg[[]int](name, c)
+	return valueAs[[]int](c.argValue(name))
 }
 
 // Int8Arg returns the int8 value of the positional argument with the given name.
 func (c *Command) Int8Arg(name string) int8 {
-	return arg[int8](name, c)
+	return valueAs[int8](c.argValue(name))
 }
 
 // Int8Args returns the int8 slice value of the positional argument with the given name.
 func (c *Command) Int8Args(name string) []int8 {
-	return arg[[]int8](name, c)
+	return valueAs[[]int8](c.argValue(name))
 }
 
 // Int16Arg returns the int16 value of the positional argument with the given name.
 func (c *Command) Int16Arg(name string) int16 {
-	return arg[int16](name, c)
+	return valueAs[int16](c.argValue(name))
 }
 
 // Int16Args returns the int16 slice value of the positional argument with the given name.
 func (c *Command) Int16Args(name string) []int16 {
-	return arg[[]int16](name, c)
+	return valueAs[[]int16](c.argValue(name))
 }
 
 // Int32Arg returns the int32 value of the positional argument with the given name.
 func (c *Command) Int32Arg(name string) int32 {
-	return arg[int32](name, c)
+	return valueAs[int32](c.argValue(name))
 }
 
 // Int32Args returns the int32 slice value of the positional argument with the given name.
 func (c *Command) Int32Args(name string) []int32 {
-	return arg[[]int32](name, c)
+	return valueAs[[]int32](c.argValue(name))
 }
 
 // Int64Arg returns the int64 value of the positional argument with the given name.
 func (c *Command) Int64Arg(name string) int64 {
-	return arg[int64](name, c)
+	return valueAs[int64](c.argValue(name))
 }
 
 // Int64Args returns the int64 slice value of the positional argument with the given name.
 func (c *Command) Int64Args(name string) []int64 {
-	return arg[[]int64](name, c)
+	return valueAs[[]int64](c.argValue(name))
 }
 
 // UintArg returns the uint value of the positional argument with the given name.
 func (c *Command) UintArg(name string) uint {
-	return arg[uint](name, c)
+	return valueAs[uint](c.argValue(name))
 }
 
 // Uint8Arg returns the uint8 value of the positional argument with the given name.
 func (c *Command) Uint8Arg(name string) uint8 {
-	return arg[uint8](name, c)
+	return valueAs[uint8](c.argValue(name))
 }
 
 // Uint16Arg returns the uint16 value of the positional argument with the given name.
 func (c *Command) Uint16Arg(name string) uint16 {
-	return arg[uint16](name, c)
+	return valueAs[uint16](c.argValue(name))
 }
 
 // Uint32Arg returns the uint32 value of the positional argument with the given name.
 func (c *Command) Uint32Arg(name string) uint32 {
-	return arg[uint32](name, c)
+	return valueAs[uint32](c.argValue(name))
 }
 
 // Uint64Arg returns the uint64 value of the positional argument with the given name.
 func (c *Command) Uint64Arg(name string) uint64 {
-	return arg[uint64](name, c)
+	return valueAs[uint64](c.argValue(name))
 }
 
 // UintArgs returns the uint slice value of the positional argument with the given name.
 func (c *Command) UintArgs(name string) []uint {
-	return arg[[]uint](name, c)
+	return valueAs[[]uint](c.argValue(name))
 }
 
 // Uint8Args returns the uint8 slice value of the positional argument with the given name.
 func (c *Command) Uint8Args(name string) []uint8 {
-	return arg[[]uint8](name, c)
+	return valueAs[[]uint8](c.argValue(name))
 }
 
 // Uint16Args returns the uint16 slice value of the positional argument with the given name.
 func (c *Command) Uint16Args(name string) []uint16 {
-	return arg[[]uint16](name, c)
+	return valueAs[[]uint16](c.argValue(name))
 }
 
 // Uint32Args returns the uint32 slice value of the positional argument with the given name.
 func (c *Command) Uint32Args(name string) []uint32 {
-	return arg[[]uint32](name, c)
+	return valueAs[[]uint32](c.argValue(name))
 }
 
 // Uint64Args returns the uint64 slice value of the positional argument with the given name.
 func (c *Command) Uint64Args(name string) []uint64 {
-	return arg[[]uint64](name, c)
+	return valueAs[[]uint64](c.argValue(name))
 }
 
 // DurationArg returns the duration of the named positional argument.
 func (c *Command) DurationArg(name string) time.Duration {
-	return arg[time.Duration](name, c)
+	return valueAs[time.Duration](c.argValue(name))
 }
 
 // DurationArgs returns the durations of the named positional argument.
 func (c *Command) DurationArgs(name string) []time.Duration {
-	return arg[[]time.Duration](name, c)
+	return valueAs[[]time.Duration](c.argValue(name))
 }
 
 // TimestampArg returns the time.Time value of the positional argument with the given name.
 func (c *Command) TimestampArg(name string) time.Time {
-	return arg[time.Time](name, c)
+	return valueAs[time.Time](c.argValue(name))
 }
 
 // TimestampArgs returns the time.Time slice value of the positional argument with the given name.
 func (c *Command) TimestampArgs(name string) []time.Time {
-	return arg[[]time.Time](name, c)
+	return valueAs[[]time.Time](c.argValue(name))
 }

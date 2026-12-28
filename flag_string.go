@@ -54,9 +54,5 @@ func (s *stringValue) String() string {
 }
 
 func (cmd *Command) String(name string) string {
-	if v, ok := cmd.Value(name).(string); ok {
-		return v
-	}
-
-	return ""
+	return valueAs[string](cmd.Value(name))
 }

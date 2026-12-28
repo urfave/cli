@@ -33,11 +33,7 @@ type boolValue struct {
 }
 
 func (cmd *Command) Bool(name string) bool {
-	if v, ok := cmd.Value(name).(bool); ok {
-		return v
-	}
-
-	return false
+	return valueAs[bool](cmd.Value(name))
 }
 
 // Below functions are to satisfy the ValueCreator interface

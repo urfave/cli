@@ -568,6 +568,13 @@ func (cmd *Command) Value(name string) any {
 	return nil
 }
 
+// valueAs returns v as a T, or the zero value if it is of another type, such as
+// the nil of a flag or argument that does not exist.
+func valueAs[T any](v any) T {
+	t, _ := v.(T)
+	return t
+}
+
 // Args returns the command line arguments associated with the
 // command. If the command declares named Arguments, the arguments
 // consumed by them are not included in the returned Args and should
