@@ -181,6 +181,21 @@ func TestVersionOfCommandRunByAction(t *testing.T) {
 	assert.Equal(t, "inner version 1.2\n", mustRun(t, outer))
 }
 
+// A ShowCommandHelp function can run a command, such as a pager, whose own
+// arguments have nothing to do with the help flag.
+func TestHelpFlagWithCommandRunByShowCommandHelp(t *testing.T) {
+	captureExit(t)
+	swap(t, &ShowCommandHelp, func(ctx context.Context, cmd *Command, name string) error {
+		if cmd.Name != "app" {
+			return DefaultShowCommandHelp(ctx, cmd, name)
+		}
+		pager := &Command{Name: "pager", Commands: []*Command{{Name: "sub"}}}
+		return pager.Run(ctx, []string{"pager", "help", "nope"})
+	})
+	_, err := run(t, &Command{Name: "app", Commands: []*Command{{Name: "leaf"}}}, "--help", "leaf")
+	assert.EqualError(t, err, "No help topic for 'nope'")
+}
+
 // The parent of a command that an action runs does not list it.
 func TestHelpOfCommandRunByAction(t *testing.T) {
 	swap(t, &HelpPrinter, printHelpTopic)

@@ -13,7 +13,6 @@ import (
 
 type (
 	helpShownKey struct{}
-	helpFlagKey  struct{}
 	runArgsKey   struct{}
 )
 
@@ -283,8 +282,7 @@ func (cmd *Command) showHelpOrVersion(ctx context.Context) (_ context.Context, s
 
 	if cmd.checkHelp() {
 		ctx = context.WithValue(ctx, helpShownKey{}, true)
-		ctx = context.WithValue(ctx, helpFlagKey{}, true)
-		return ctx, true, helpCommandAction(ctx, cmd)
+		return ctx, true, cmd.showRequestedHelp(ctx, true)
 	}
 	if cmd.checkVersion() {
 		ShowVersion(cmd)

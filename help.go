@@ -96,18 +96,18 @@ func printCommandHelp(cmd *Command) {
 	HelpPrinter(cmd.rootWriter(), cmp.Or(cmd.CustomHelpTemplate, tmpl), cmd)
 }
 
+// helpCommandAction is the Action of the help command, and of a command that has
+// none of its own.
 func helpCommandAction(ctx context.Context, cmd *Command) error {
-	args := cmd.Args().Slice()
-	helpFromFlag := ctx.Value(helpFlagKey{}) != nil
+	return cmd.showRequestedHelp(ctx, false)
+}
 
+// showRequestedHelp shows the help that the arguments of cmd ask for. fromFlag
+// says whether that is because of the help flag.
+func (cmd *Command) showRequestedHelp(ctx context.Context, fromFlag bool) error {
+	args := cmd.Args().Slice()
 	tracef("doing help for cmd %[1]q with args %[2]q", cmd.Name, args)
 
-	// helpCommandAction is triggered in several ways:
-	//
-	//   * the command has no user-defined Action (default action fallback)
-	//   * the --help / -h flag was parsed (via cmd.checkHelp())
-	//   * the "help" subcommand (or "h" alias) was dispatched
-	//
 	// Possible invocations:
 	//
 	//   $ app                  # default action; show root help
@@ -132,8 +132,8 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 		child, err := cmd.matchCommand(args[0])
 		switch {
 		case child != nil:
-			return showTopicHelp(ctx, cmd, child, args, helpFromFlag)
-		case helpFromFlag:
+			return showTopicHelp(ctx, cmd, child, args, fromFlag)
+		case fromFlag:
 			// not a command, so ignore it
 		case err != nil:
 			return err
