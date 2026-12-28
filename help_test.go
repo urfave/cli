@@ -93,6 +93,81 @@ func TestHelpTopic(t *testing.T) {
 	}
 }
 
+// An abbreviation that runs a command shows its help too.
+func TestHelpTopicPrefixMatch(t *testing.T) {
+	swap(t, &HelpPrinter, printHelpTopic)
+
+	newCommand := func() *Command {
+		return &Command{
+			PrefixMatchCommands: true,
+			Commands: []*Command{
+				{Name: "delete", PrefixMatchCommands: true, Commands: []*Command{{Name: "branch"}, {Name: "bridge"}}},
+				{Name: "describe", Aliases: []string{"show"}},
+			},
+		}
+	}
+	for args, want := range map[string]string{
+		"help des":      "command: app describe",
+		"help sh":       "command: app describe",
+		"--help des":    "command: app describe",
+		"help del":      "subcommand: app delete",
+		"help del bra":  "command: app delete branch",
+		"help del br":   "subcommand: app delete",
+		"help del nope": "subcommand: app delete",
+		"--help de":     "root: app",
+		"--help nope":   "root: app",
+		"help help":     "command: app help",
+		// The flags after the name are not for the root command.
+		"--help del --force": "subcommand: app delete",
+		"--help de --force":  "root: app",
+	} {
+		t.Run(args, func(t *testing.T) {
+			assert.Equal(t, want, mustRun(t, newCommand(), strings.Fields(args)...))
+		})
+	}
+
+	t.Run("version", func(t *testing.T) {
+		cmd := newCommand()
+		cmd.Version = "1.0"
+		assert.Equal(t, "app version 1.0\n", mustRun(t, cmd, "--version", "del", "--force"))
+	})
+
+	t.Run("ambiguous", func(t *testing.T) {
+		codes := captureExit(t)
+		_, err := run(t, newCommand(), "help", "de")
+		assert.EqualError(t, err, `Command "de" is ambiguous: it matches delete, describe`)
+		assert.Equal(t, []int{3}, *codes)
+	})
+
+	t.Run("custom matcher", func(t *testing.T) {
+		captureExit(t)
+		cmd := newCommand()
+		cmd.SuggestCommandFunc = func(_ []*Command, name string) string {
+			assert.Equal(t, "help", name)
+			return name
+		}
+		_, err := run(t, cmd, "help", "des")
+		assert.EqualError(t, err, "No help topic for 'des'")
+	})
+}
+
+// A ShowCommandHelp function gets the name from the command line, or the full
+// name of an abbreviated command.
+func TestHelpTopicName(t *testing.T) {
+	var got string
+	swap(t, &ShowCommandHelp, func(_ context.Context, _ *Command, name string) error {
+		got = name
+		return nil
+	})
+	for arg, want := range map[string]string{"rm": "rm", "remove": "remove", "rem": "remove", "nope": "nope"} {
+		mustRun(t, &Command{
+			PrefixMatchCommands: true,
+			Commands:            []*Command{{Name: "remove", Aliases: []string{"rm"}}},
+		}, "help", arg)
+		assert.Equal(t, want, got)
+	}
+}
+
 // The parent of a command that an action runs does not list it.
 func TestHelpOfCommandRunByAction(t *testing.T) {
 	swap(t, &HelpPrinter, printHelpTopic)

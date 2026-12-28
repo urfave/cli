@@ -231,9 +231,11 @@ func (p *parser) matchesCommandPrefix(arg string) bool {
 	if !slices.ContainsFunc(cmd.Commands, hasPrefix) {
 		return false
 	}
-	// Help and version flags on this command take precedence over dispatch.
+	// After the help or version flag, no command will run, so don't ask a
+	// custom matcher for one.
 	if cmd.checkHelp() || cmd.checkVersion() {
-		return false
+		child, err := cmd.matchCommand(arg)
+		return child != nil || err != nil
 	}
 	// The flags after an ambiguous prefix are not for this command either.
 	// Leave them alone, so that the dispatch in run reports the prefix.

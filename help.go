@@ -97,8 +97,7 @@ func printCommandHelp(cmd *Command) {
 }
 
 func helpCommandAction(ctx context.Context, cmd *Command) error {
-	args := cmd.Args()
-	firstArg := args.First()
+	args := cmd.Args().Slice()
 	helpFromFlag := ctx.Value(helpFlagKey{}) != nil
 
 	tracef("doing help for cmd %[1]q with args %[2]q", cmd.Name, args)
@@ -129,18 +128,17 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 	}
 
 	// "app help foo" and "app --help foo"
-	if firstArg != "" {
-		if !helpFromFlag || cmd.Command(firstArg) != nil {
-			// follow the args down as long as they name subcommands
-			parent, name := cmd, firstArg
-			for _, arg := range args.Tail() {
-				child := parent.Command(name)
-				if child == nil || child.Command(arg) == nil {
-					break
-				}
-				parent, name = child, arg
-			}
-			return ShowCommandHelp(ctx, parent, name)
+	if len(args) > 0 && args[0] != "" {
+		child, err := cmd.matchCommand(args[0])
+		switch {
+		case child != nil:
+			return showTopicHelp(ctx, cmd, child, args)
+		case helpFromFlag:
+			// not a command, so ignore it
+		case err != nil:
+			return err
+		default:
+			return ShowCommandHelp(ctx, cmd, args[0])
 		}
 	}
 
@@ -149,6 +147,23 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 	}
 
 	return cmd.showHelp(ctx)
+}
+
+// showTopicHelp shows the help of topic, the subcommand of cmd that args[0]
+// names, or of the deepest subcommand that the arguments after it name.
+func showTopicHelp(ctx context.Context, cmd, topic *Command, args []string) error {
+	name := args[0]
+	for _, arg := range args[1:] {
+		next, _ := topic.matchCommand(arg)
+		if next == nil {
+			break
+		}
+		cmd, topic, name = topic, next, arg
+	}
+	if !topic.HasName(name) { // an abbreviation
+		name = topic.Name
+	}
+	return ShowCommandHelp(ctx, cmd, name)
 }
 
 // ShowRootCommandHelpAndExit prints the list of subcommands and exits with exit code.

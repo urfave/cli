@@ -207,21 +207,25 @@ func (cmd *Command) Command(name string) *Command {
 	return nil
 }
 
-// findCommand returns the subcommand that the argument arg selects, or nil if
-// there is none. Unlike Command, it also applies SuggestCommandFunc and
-// PrefixMatchCommands. It returns an error if arg is an ambiguous prefix.
+// findCommand returns the subcommand to run for the argument arg, or nil if
+// there is none. A SuggestCommandFunc decides which one that is.
 func (cmd *Command) findCommand(arg string) (*Command, error) {
-	if arg == "--" {
-		return cmd.Command(arg), nil
+	if cmd.SuggestCommandFunc != nil && arg != "--" {
+		return cmd.Command(cmd.SuggestCommandFunc(cmd.Commands, arg)), nil
 	}
-	if cmd.SuggestCommandFunc != nil {
-		name := cmd.SuggestCommandFunc(cmd.Commands, arg)
-		return cmd.Command(name), nil
-	}
-	if subCmd := cmd.Command(arg); subCmd != nil || !cmd.PrefixMatchCommands {
+	return cmd.matchCommand(arg)
+}
+
+// matchCommand returns the subcommand that name means, or nil if there is none.
+// Unlike Command, it also accepts an abbreviation if PrefixMatchCommands is set,
+// and returns an error if that is ambiguous. It does not ask SuggestCommandFunc,
+// which may do more than find a command, so then only exact names match.
+func (cmd *Command) matchCommand(name string) (*Command, error) {
+	subCmd := cmd.Command(name)
+	if subCmd != nil || !cmd.PrefixMatchCommands || cmd.SuggestCommandFunc != nil || name == "--" {
 		return subCmd, nil
 	}
-	return matchCommandPrefix(cmd.Commands, arg)
+	return matchCommandPrefix(cmd.Commands, name)
 }
 
 func (cmd *Command) checkHelp() bool {
