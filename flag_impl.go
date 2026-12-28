@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 )
@@ -50,12 +49,6 @@ type multiValueParsingConfigSetter interface {
 type ValueCreator[T any, C any] interface {
 	Create(T, *T, C) Value
 	ToString(T) string
-}
-
-// isNil reports whether v is nil or holds a nil pointer.
-func isNil(v any) bool {
-	rv := reflect.ValueOf(v)
-	return v == nil || (rv.Kind() == reflect.Pointer && rv.IsNil())
 }
 
 // NoConfig is for flags which dont need a custom configuration
@@ -128,40 +121,15 @@ func (f *FlagBase[T, C, V]) GetValue() string {
 
 // TypeName returns the type of the flag.
 func (f *FlagBase[T, C, V]) TypeName() string {
-	ty := reflect.TypeOf(f.Value)
-	if ty == nil {
-		return ""
+	name, key := typeName(f.Value)
+	if k, _ := kindOf(f.Value); k != kindMap {
+		return name
 	}
-	// convert the typename to generic type
-	convertToGenericType := func(name string) string {
-		switch name {
-		case "float32", "float64":
-			return "float"
-		case "int8", "int16", "int32", "int64":
-			return "int"
-		case "uint8", "uint16", "uint32", "uint64", "uintptr":
-			return "uint"
-		}
-		return strings.ToLower(name)
+	var mvc multiValueParsingConfig
+	if f.multiValueConfig != nil {
+		mvc = *f.multiValueConfig
 	}
-
-	switch ty.Kind() {
-	// if it is a Slice, then return the slice's inner type. Will nested slices be used in the future?
-	case reflect.Slice:
-		elemType := ty.Elem()
-		return convertToGenericType(elemType.Name())
-	// if it is a Map, then return the map's key and value types.
-	case reflect.Map:
-		keyType := ty.Key()
-		valueType := ty.Elem()
-		var mvc multiValueParsingConfig
-		if f.multiValueConfig != nil {
-			mvc = *f.multiValueConfig
-		}
-		return convertToGenericType(keyType.Name()) + mvc.mapKeyValueSeparator() + convertToGenericType(valueType.Name())
-	default:
-		return convertToGenericType(ty.Name())
-	}
+	return key + mvc.mapKeyValueSeparator() + name
 }
 
 // PostParse populates the flag given the flag set and environment
@@ -169,19 +137,13 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 	tracef("postparse (flag=%[1]q)", f.Name)
 
 	if !f.hasBeenSet {
-		// reflect.TypeOf yields nil when T is an interface type (e.g.
-		// GenericFlag) and the value is nil, so the kind has to be
-		// derived defensively.
-		kind := reflect.Invalid
-		if ty := reflect.TypeOf(f.Value); ty != nil {
-			kind = ty.Kind()
-		}
+		k, elem := kindOf(f.Value)
 
 		// An empty value is a value only for a string, and reads as false
 		// for a bool. Any other kind has nothing to parse from it, so an
 		// empty source is skipped: it neither marks the flag as set nor
 		// hides a later source in the chain.
-		emptyIsValue := kind == reflect.String || kind == reflect.Bool
+		emptyIsValue := k == kindString || k == kindBool
 
 		// No bool, number, duration or timestamp can contain surrounding
 		// whitespace, such as the newline a file usually ends in, so it is
@@ -192,13 +154,12 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		// with SliceBase or MapBase gets the value unchanged.
 		_, isTime := any(f.Value).(time.Time)
 		_, isMultiValue := f.value.(multiValueParsingConfigSetter)
-		trimSpace := (kind >= reflect.Bool && kind <= reflect.Float64) || isTime ||
-			(isMultiValue && kind == reflect.Slice && reflect.TypeOf(f.Value).Elem().Kind() != reflect.String)
-		skipBlank := isMultiValue && kind == reflect.Map
+		trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
+		skipBlank := isMultiValue && k == kindMap
 
 		for _, source := range f.Sources.Chain {
 			val, found := source.Lookup()
-			if kind != reflect.Slice && kind != reflect.Array {
+			if k != kindSlice && k != kindArray {
 				val = scalarSourceText(val)
 			}
 			if trimSpace {
@@ -208,7 +169,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 				continue
 			}
 
-			if val == "" && kind == reflect.Bool {
+			if val == "" && k == kindBool {
 				val = "false"
 			}
 			if err := f.Set(f.Name, val); err != nil {
@@ -256,15 +217,11 @@ func (f *FlagBase[T, C, V]) getTypedValue() T {
 	}
 	// A GenericFlag's Getter may expose a payload rather than a cli.Value.
 	if generic, ok := f.value.(*genericValue); ok {
-		var typed T
-		if generic.val != nil {
-			typed = any(generic.val).(T)
-		}
-		return typed
+		value = generic.val
 	}
-	// A TextFlag without a destination returns a nil interface, which has
-	// no dynamic type for the assertion below.
-	if value == nil && reflect.TypeFor[T]().Kind() == reflect.Interface {
+	// A GenericFlag or TextFlag without a value returns a nil interface,
+	// which has no dynamic type for the assertion below.
+	if value == nil && isInterface[T]() {
 		var zero T
 		return zero
 	}
@@ -327,7 +284,7 @@ func (f *FlagBase[T, C, V]) validate() error {
 func (f *FlagBase[T, C, V]) setValue(val string) error {
 	// save the text of the default before the first value changes it; on
 	// later calls GetValue returns the saved text
-	if reflect.TypeFor[T]().Kind() == reflect.Interface {
+	if isInterface[T]() {
 		f.savedDefault = f.GetValue()
 		f.hasSavedDefault = true
 	}
@@ -508,19 +465,17 @@ func scalarSchemaType(v any) string {
 // SchemaItemsType returns the JSON Schema element type for slice flags.
 func (f *FlagBase[T, C, V]) SchemaItemsType() string {
 	var zero T
-	// reflect.TypeOf yields nil when T is an interface type (e.g. GenericFlag),
-	// in which case there are no slice elements to describe.
-	t := reflect.TypeOf(zero)
-	if t != nil && t.Kind() == reflect.Slice {
-		switch t.Elem().Kind() {
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-			return "integer"
-		case reflect.Float32, reflect.Float64:
-			return "number"
-		case reflect.String:
-			return "string"
-		}
+	k, elem := kindOf(zero)
+	if k != kindSlice {
+		return ""
+	}
+	switch elem {
+	case kindInteger:
+		return "integer"
+	case kindFloat:
+		return "number"
+	case kindString:
+		return "string"
 	}
 	return ""
 }
@@ -528,12 +483,8 @@ func (f *FlagBase[T, C, V]) SchemaItemsType() string {
 // IsMultiValueFlag returns true if the value type T can take multiple
 // values from cmd line. This is true for slice and map type flags
 func (f *FlagBase[T, C, VC]) IsMultiValueFlag() bool {
-	// TBD how to specify
-	if reflect.TypeOf(f.Value) == nil {
-		return false
-	}
-	kind := reflect.TypeOf(f.Value).Kind()
-	return kind == reflect.Slice || kind == reflect.Map
+	k, _ := kindOf(f.Value)
+	return k == kindSlice || k == kindMap
 }
 
 // IsLocal returns false if flag needs to be persistent across subcommands

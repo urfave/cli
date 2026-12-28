@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 )
 
@@ -89,7 +88,7 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 				}
 				// Retrying an overflowing number as text can make it fit in
 				// another base (e.g. decimal 1000 becomes 8 in base 2).
-				if kind := reflect.TypeFor[T]().Kind(); kind >= reflect.Int && kind <= reflect.Uintptr {
+				if k, _ := kindOf(elem); k == kindInteger || k == kindUintptr {
 					return err
 				}
 			}
@@ -104,7 +103,7 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	}
 
 	// String elements handle whitespace according to StringConfig.
-	trimSpace := reflect.TypeFor[T]().Kind() != reflect.String
+	trimSpace := !isStringType[T]()
 
 	// Only the first successful Set replaces the defaults. Keep the new
 	// length local until every element has parsed, so a retry starts clean.

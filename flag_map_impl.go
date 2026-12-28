@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 )
@@ -88,7 +87,7 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 	// Like slice elements, pairs of a non-string map are trimmed, so
 	// "a=1, b= 2" does not create a " b" key or fail to parse " 2".
 	// String values keep their spaces unless TrimSpace is set.
-	trimSpace := reflect.TypeFor[T]().Kind() != reflect.String
+	trimSpace := !isStringType[T]()
 	// Don't change the destination until every pair has parsed successfully.
 	parsed := map[string]T{}
 	for _, item := range flagSplitMultiValues(value, mvc.SliceFlagSeparator, mvc.DisableSliceFlagSeparator) {
@@ -120,7 +119,7 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 // String returns a readable representation of this value (for usage defaults)
 func (i *MapBase[T, C, VC]) String() string {
 	v := i.Value()
-	if reflect.TypeFor[T]().Kind() == reflect.String {
+	if isStringType[T]() {
 		return fmt.Sprintf("%v", v)
 	}
 	return fmt.Sprintf("%T{%s}", v, i.ToString(v))
