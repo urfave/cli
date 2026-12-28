@@ -56,9 +56,10 @@ func (cmd *Command) persistentFlags() iter.Seq2[*Command, Flag] {
 }
 
 // inheritedFlags returns the persistent flags of its ancestors that cmd, whose
-// own flags are own, accepts: those that share no name with a flag of cmd. If
-// ancestors share a name, the nearest one's flag comes first and is the one
-// that findFlag returns.
+// own flags are own, accepts: those that share no name with a flag of cmd, and
+// whose first name is not taken by the flag of a nearer ancestor. If ancestors
+// share another name, the nearest one's flag comes first and is the one that
+// findFlag returns.
 func (cmd *Command) inheritedFlags(own []Flag) []Flag {
 	taken := newFlagNameSet(own)
 	var current *Command
@@ -69,7 +70,8 @@ func (cmd *Command) inheritedFlags(own []Flag) []Flag {
 		}
 		// cmd or a nearer ancestor can share a flag with owner. List it once,
 		// so that its action runs once.
-		if !taken.hasAny(f.Names()) && !hasFlag(own, f) && !hasFlag(nearer, f) {
+		if !taken.hasAny(f.Names()) && !hasFlag(own, f) && !hasFlag(nearer, f) &&
+			findFlag(nearer, firstName(f)) == nil {
 			inherited = append(inherited, f)
 		}
 	}
@@ -93,12 +95,10 @@ func (cmd *Command) lookupFlag(name string) Flag {
 	}
 	// The parser gives cmd the persistent flags of its ancestors, even past
 	// an intermediate command with a local flag of the same name.
-	for _, f := range cmd.persistentFlags() {
-		if names := f.Names(); slices.Contains(names, name) && !newFlagNameSet(own).hasAny(names) {
-			return f
-		}
+	if f := findFlag(cmd.inheritedFlags(own), name); f != nil {
+		return f
 	}
-	// Local flags of ancestors can be read too, but not set by the parser.
+	// The other flags of ancestors can be read too, but not set by the parser.
 	for c := cmd.parent; c != nil; c = c.parent {
 		if f := findFlag(c.allFlags(), name); f != nil {
 			return f

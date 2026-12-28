@@ -427,3 +427,87 @@ func TestLocalFlag(t *testing.T) {
 		assert.Equal(t, []string{"/a", "/b", "/c"}, paths)
 	})
 }
+
+func TestShadowedGrandparentPersistentFlagNotInherited(t *testing.T) {
+	newApp := func(leaf *Command) *Command {
+		return &Command{
+			Name:  "app",
+			Flags: []Flag{&StringFlag{Name: "env", Aliases: []string{"e"}}},
+			Commands: []*Command{{
+				Name:  "sub",
+				Flags: []Flag{&StringFlag{Name: "env"}},
+				Commands: []*Command{
+					leaf,
+				},
+			}},
+		}
+	}
+
+	t.Run("shadowed alias is rejected", func(t *testing.T) {
+		leaf := &Command{Name: "leaf", Action: noop}
+		_, err := run(t, newApp(leaf), "sub", "leaf", "-e", "prod")
+		require.EqualError(t, err, "flag provided but not defined: -e")
+	})
+
+	t.Run("shadowed flag is not applied twice", func(t *testing.T) {
+		leaf := &Command{Name: "leaf", Action: func(_ context.Context, cmd *Command) error {
+			assert.Equal(t, "b", cmd.String("env"))
+			// The -e of the root can't be given here, but its value can be read.
+			assert.Equal(t, "a", cmd.String("e"))
+			assert.Equal(t, []string{"e", "env"}, cmd.FlagNames())
+			assert.Equal(t, 1, cmd.NumFlags())
+			return nil
+		}}
+		mustRun(t, newApp(leaf), "--env", "a", "sub", "leaf", "--env", "b")
+	})
+
+	// leaf has its own -e, so it does not inherit the --env of sub. That flag
+	// then does not shadow the --env of the root.
+	t.Run("nearer flag is not inherited either", func(t *testing.T) {
+		leaf := &Command{Name: "leaf", Flags: []Flag{&StringFlag{Name: "extra", Aliases: []string{"e"}}}, Action: noop}
+		mustRun(t, &Command{
+			Flags: []Flag{&StringFlag{Name: "env"}},
+			Commands: []*Command{{
+				Name:     "sub",
+				Flags:    []Flag{&StringFlag{Name: "env", Aliases: []string{"e"}}},
+				Commands: []*Command{leaf},
+			}},
+		}, "sub", "leaf", "--env", "prod")
+		assert.Equal(t, "prod", leaf.String("env"))
+	})
+
+	// The --num of l2 shadows the one of l1, so -n means the --file of the root.
+	t.Run("alias of a shadowed flag is free", func(t *testing.T) {
+		file := &StringFlag{Name: "file", Aliases: []string{"n"}}
+		num := &StringFlag{Name: "num"}
+		leaf := &Command{Name: "leaf", Action: noop}
+		mustRun(t, &Command{
+			Flags: []Flag{file},
+			Commands: []*Command{{
+				Name:  "l1",
+				Flags: []Flag{&StringFlag{Name: "num", Aliases: []string{"n"}}},
+				Commands: []*Command{{
+					Name:     "l2",
+					Flags:    []Flag{num},
+					Commands: []*Command{leaf},
+				}},
+			}},
+		}, "l1", "l2", "leaf", "-n", "x")
+		assert.Equal(t, "x", leaf.String("file"))
+		assert.Equal(t, "x", leaf.String("n"))
+		assert.Equal(t, []Flag{file, num}, leaf.VisiblePersistentFlags())
+	})
+}
+
+func TestPersistentFlagsNearestFirst(t *testing.T) {
+	level, name := &StringFlag{Name: "level"}, &StringFlag{Name: "name"}
+	root := &Command{Name: "app", Flags: []Flag{level}}
+	sub := &Command{Name: "sub", Flags: []Flag{name}, parent: root}
+	leaf := &Command{Name: "leaf", parent: sub}
+
+	for owner, f := range leaf.persistentFlags() {
+		assert.Equal(t, sub, owner)
+		assert.Equal(t, name, f)
+		break
+	}
+}
