@@ -290,6 +290,48 @@ func TestCommandFlagNames(t *testing.T) {
 	assert.Equal(t, 3, sub.NumFlags(), "the inherited flag is counted too")
 }
 
+// A subcommand reads its own flag by a name it shares with a flag of its
+// parent, so the parent's flag must not put that name in FlagNames. Its other
+// names still reach the parent's flag.
+func TestCommandFlagNamesShadowedFlag(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{name: "only the parent's flag is set", args: []string{"--verbose", "sub"}, want: []string{"v"}},
+		{name: "only the subcommand's flag is set", args: []string{"sub", "--verbose"}, want: []string{"verbose"}},
+		{name: "both flags are set", args: []string{"--verbose", "sub", "--verbose"}, want: []string{"v", "verbose"}},
+		{name: "an alias of the parent's flag is shadowed", args: []string{"--debug", "sub", "-d", "out"}, want: []string{"debug", "dir", "d"}},
+		{name: "an alias of the parent's flag is shadowed by an unset flag", args: []string{"--debug", "sub"}, want: []string{"debug"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sub := &Command{
+				Name: "sub",
+				Flags: []Flag{
+					&BoolFlag{Name: "verbose"},
+					&StringFlag{Name: "dir", Aliases: []string{"d"}},
+				},
+			}
+			cmd := &Command{
+				Flags: []Flag{
+					&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+					&BoolFlag{Name: "debug", Aliases: []string{"d"}, Local: true},
+				},
+				Commands: []*Command{sub},
+			}
+			mustRun(t, cmd, tt.args...)
+
+			names := sub.FlagNames()
+			assert.Equal(t, tt.want, names)
+			for _, name := range names {
+				assert.True(t, sub.IsSet(name), "flag %q is listed but not set", name)
+			}
+		})
+	}
+}
+
 func TestCommandCount(t *testing.T) {
 	cmd := &Command{Flags: []Flag{
 		&BoolFlag{Name: "verbose", Aliases: []string{"v"}},

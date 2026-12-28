@@ -654,8 +654,10 @@ func (c *Command) DurationArgs(name string) []time.Duration
     DurationArgs returns the durations of the named positional argument.
 
 func (cmd *Command) FlagNames() []string
-    FlagNames returns a slice of flag names used by the this command and all of
-    its parent commands.
+    FlagNames returns the names of the flags that are set on this command and
+    all of its parent commands. If flags of different commands share a name,
+    the name is listed once, and only if the flag that this command reads by it
+    is set.
 
 func (cmd *Command) Float(name string) float64
     Float looks up the value of a local FloatFlag, returns 0 if not found
