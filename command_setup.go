@@ -22,10 +22,6 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 
 	isRoot := cmd.parent == nil
 
-	if completionSupported && cmd.ShellComplete == nil {
-		cmd.ShellComplete = DefaultCompleteWithFlags
-	}
-
 	if cmd.Name == "" && isRoot && len(osArgs) > 0 {
 		name := filepath.Base(osArgs[0])
 		cmd.Name = name
@@ -63,21 +59,7 @@ func (cmd *Command) setupDefaults(osArgs []string) {
 		cmd.versionFlag = cmd.addBuiltinFlag(VersionFlag, newFlagNameSet(cmd.allFlags()))
 	}
 
-	if completionSupported && (isRoot && cmd.EnableShellCompletion || cmd.ConfigureShellCompletionCommand != nil) {
-		name := completionCommandName
-		if cmd.ShellCompletionCommandName != "" {
-			name = cmd.ShellCompletionCommandName
-		}
-
-		completionCommand := buildCompletionCommand(cmd.Name, name)
-
-		tracef("appending completionCommand (cmd=%[1]q)", cmd.Name)
-		cmd.appendCommand(completionCommand)
-		if cmd.ConfigureShellCompletionCommand != nil {
-			cmd.ConfigureShellCompletionCommand(completionCommand)
-		}
-	}
-
+	cmd.setupCompletion()
 	cmd.setupFlagGroups()
 
 	if cmd.Metadata == nil {

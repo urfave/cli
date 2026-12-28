@@ -108,13 +108,11 @@ func (cmd *Command) lookupFlag(name string) Flag {
 
 // VisiblePersistentFlags returns a slice of [LocalFlag] with Local=false and Hidden=false.
 func (cmd *Command) VisiblePersistentFlags() []Flag {
-	if cmd.isCompletionCommand {
-		return nil
-	}
-	// Help lists a flag only if each of its names means that flag here.
+	// Help lists a flag only if each of its names means that flag here. The
+	// completion command accepts the flags, but has no use for them.
 	own := cmd.allFlags()
 	applies := func(f Flag) bool {
-		return !hasFlag(own, f) &&
+		return !cmd.isCompletionCommand && !hasFlag(own, f) &&
 			!slices.ContainsFunc(f.Names(), func(name string) bool { return cmd.lookupFlag(name) != f })
 	}
 	// Unlike the parser, help starts at the root.
