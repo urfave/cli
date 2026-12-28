@@ -5,6 +5,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,4 +41,22 @@ func TestHelpNoTemplateHelpPrinter(t *testing.T) {
 	assert.Equal(t, "command: app leaf", mustRun(t, newHelpTestCommand(noop), "leaf", "--help"))
 	assert.Equal(t, "command: app group sub", mustRun(t, newHelpTestCommand(noop), "group", "help", "sub"))
 	assert.Equal(t, "subcommand: app group", mustRun(t, newHelpTestCommand(noop), "group", "--help"))
+}
+
+// The renderer uses a custom function only if it can call it.
+func TestHelpNoTemplateWrap(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		wrap any
+		want string
+	}{
+		{"custom", func(text string, _ int) string { return strings.ToUpper(text) }, "APP - A USAGE\n"},
+		{"other type", strings.ToUpper, "app - a usage\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			DefaultPrintHelpCustom(&out, CommandHelpTemplate, &Command{Name: "app", Usage: "a usage"}, map[string]any{"wrap": tt.wrap})
+			assert.Contains(t, out.String(), tt.want)
+		})
+	}
 }

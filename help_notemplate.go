@@ -36,27 +36,14 @@ var errNoTemplate = errors.New("custom templates are not supported when built wi
 // directly. In this mode, only the default templates are supported (it panics
 // otherwise), and the only custom functions used are "wrap" and "wrapAt".
 func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs map[string]any) {
-	const maxLineLength = 10000
-
 	cmd, ok := data.(*Command)
 	if !ok {
 		panic(errNoTemplate)
 	}
 
-	h := helpRenderer{
-		cmd:  cmd,
-		wrap: func(input string, offset int) string { return wrap(input, offset, maxLineLength) },
-	}
-	if f, ok := customFuncs["wrap"].(func(string, int) string); ok {
-		h.wrap = f
-	}
-	if wa, ok := customFuncs["wrapAt"]; ok {
-		if wrapAtFunc, ok := wa.(func() int); ok {
-			wrapAt := wrapAtFunc()
-			h.wrap = func(input string, offset int) string {
-				return wrap(input, offset, wrapAt)
-			}
-		}
+	h := helpRenderer{cmd: cmd}
+	if h.wrap, ok = wrapFunc(customFuncs).(func(string, int) string); !ok {
+		h.wrap = wrapFunc(nil).(func(string, int) string)
 	}
 
 	switch templ {
@@ -76,8 +63,8 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 	_ = w.Flush()
 }
 
-// helpRenderer renders the default help templates (see template.go)
-// without using text/template.
+// helpRenderer renders the default help templates (see template.go and
+// help_template.go) without using text/template.
 type helpRenderer struct {
 	strings.Builder
 	cmd  *Command
@@ -86,33 +73,13 @@ type helpRenderer struct {
 
 func (h *helpRenderer) root() {
 	c := h.cmd
-	h.WriteString("NAME:\n   ")
-	h.helpName()
-	h.WriteString("\n\nUSAGE:\n   ")
-	if c.UsageText != "" {
-		h.WriteString(h.wrap(c.UsageText, 3))
-	} else {
-		h.WriteString(c.FullName())
-		if len(c.VisibleFlags()) > 0 {
-			h.WriteString(" [global options]")
-		}
-		if len(c.VisibleCommands()) > 0 {
-			h.WriteString(" [command [command options]]")
-		}
-		h.argsUsage()
-	}
+	h.usage(" [global options]", " [arguments...]")
 	if c.Version != "" && !c.HideVersion {
 		h.WriteString("\n\nVERSION:\n   " + c.Version)
 	}
 	h.description()
-	if len(c.Authors) > 0 {
-		h.WriteString("\n\nAUTHOR")
-		h.authors()
-	}
-	if len(c.VisibleCommands()) > 0 {
-		h.WriteString("\n\nCOMMANDS:")
-		h.visibleCommandCategories()
-	}
+	h.authors()
+	h.commands()
 	h.flags("GLOBAL OPTIONS:")
 	if c.Copyright != "" {
 		h.WriteString("\n\nCOPYRIGHT:\n   " + h.wrap(c.Copyright, 3))
@@ -121,10 +88,12 @@ func (h *helpRenderer) root() {
 }
 
 func (h *helpRenderer) command() {
-	h.WriteString("NAME:\n   ")
-	h.helpName()
-	h.WriteString("\n\nUSAGE:\n   ")
-	h.usage()
+	// argsTemplate
+	var arguments strings.Builder
+	for _, arg := range h.cmd.Arguments {
+		arguments.WriteString(" " + arg.Usage())
+	}
+	h.usage(" [options]", arguments.String())
 	h.category()
 	h.description()
 	h.flags("OPTIONS:")
@@ -133,49 +102,33 @@ func (h *helpRenderer) command() {
 }
 
 func (h *helpRenderer) subcommand() {
-	c := h.cmd
-	h.WriteString("NAME:\n   ")
-	h.helpName()
-	h.WriteString("\n\nUSAGE:\n   ")
-	if c.UsageText != "" {
-		h.WriteString(h.wrap(c.UsageText, 3))
-	} else {
-		h.WriteString(c.FullName())
-		if len(c.VisibleCommands()) > 0 {
-			h.WriteString(" [command [command options]]")
-		}
-		h.argsUsage()
-	}
+	h.usage("", " [arguments...]")
 	h.category()
 	h.description()
-	if len(c.VisibleCommands()) > 0 {
-		h.WriteString("\n\nCOMMANDS:")
-		h.visibleCommandCategories()
-	}
+	h.commands()
 	h.flags("OPTIONS:")
 	h.persistentFlags()
 	h.WriteString("\n")
 }
 
-// helpName implements helpNameTemplate.
-func (h *helpRenderer) helpName() {
-	name := h.cmd.FullName()
-	h.WriteString(h.wrap(name, 3))
-	if h.cmd.Usage != "" {
-		h.WriteString(" - " + h.wrap(h.cmd.Usage, offset(name, 6)))
-	}
-}
-
-// usage implements usageTemplate.
-func (h *helpRenderer) usage() {
+// usage renders the sections NAME and USAGE. options and arguments say that the
+// command has some.
+func (h *helpRenderer) usage(options, arguments string) {
 	c := h.cmd
+	name := c.FullName()
+	h.WriteString("NAME:\n   " + h.wrap(name, 3))
+	if c.Usage != "" {
+		h.WriteString(" - " + h.wrap(c.Usage, offset(name, 6)))
+	}
+
+	h.WriteString("\n\nUSAGE:\n   ")
 	if c.UsageText != "" {
 		h.WriteString(h.wrap(c.UsageText, 3))
 		return
 	}
-	h.WriteString(c.FullName())
+	h.WriteString(name)
 	if len(c.VisibleFlags()) > 0 {
-		h.WriteString(" [options]")
+		h.WriteString(options)
 	}
 	if len(c.VisibleCommands()) > 0 {
 		h.WriteString(" [command [command options]]")
@@ -183,20 +136,7 @@ func (h *helpRenderer) usage() {
 	if c.ArgsUsage != "" {
 		h.WriteString(" " + c.ArgsUsage)
 	} else if len(c.Arguments) > 0 {
-		// argsTemplate.
-		for _, arg := range c.Arguments {
-			h.WriteString(" " + arg.Usage())
-		}
-	}
-}
-
-// argsUsage implements the part of root and subcommand usage
-// that follows the command name and options.
-func (h *helpRenderer) argsUsage() {
-	if h.cmd.ArgsUsage != "" {
-		h.WriteString(" " + h.cmd.ArgsUsage)
-	} else if len(h.cmd.Arguments) > 0 {
-		h.WriteString(" [arguments...]")
+		h.WriteString(arguments)
 	}
 }
 
@@ -215,41 +155,37 @@ func (h *helpRenderer) description() {
 
 // authors implements authorsTemplate.
 func (h *helpRenderer) authors() {
-	if len(h.cmd.Authors) != 1 {
-		h.WriteString("S")
+	switch len(h.cmd.Authors) {
+	case 0:
+		return
+	case 1:
+		h.WriteString("\n\nAUTHOR:")
+	default:
+		h.WriteString("\n\nAUTHORS:")
 	}
-	h.WriteString(":\n   ")
-	for i, author := range h.cmd.Authors {
-		if i > 0 {
-			h.WriteString("\n   ")
-		}
-		h.WriteString(printableValue(author))
+	for _, author := range h.cmd.Authors {
+		h.WriteString("\n   " + printableValue(author))
 	}
 }
 
-// visibleCommandCategories implements visibleCommandCategoryTemplate.
-func (h *helpRenderer) visibleCommandCategories() {
+// commands implements visibleCommandCategoryTemplate.
+func (h *helpRenderer) commands() {
+	if len(h.cmd.VisibleCommands()) == 0 {
+		return
+	}
+	h.WriteString("\n\nCOMMANDS:")
 	for _, cat := range h.cmd.VisibleCategories() {
-		if cat.Name() == "" {
-			h.visibleCommands(cat.VisibleCommands())
-			continue
+		margin := 3
+		if cat.Name() != "" {
+			margin = 5
+			h.WriteString("\n\n   " + cat.Name() + ":")
 		}
-		h.WriteString("\n\n   " + cat.Name() + ":")
 		cmds := cat.VisibleCommands()
-		cv := offsetCommands(cmds, 7)
+		column := offsetCommands(cmds, margin+2)
 		for _, cmd := range cmds {
-			s := strings.Join(cmd.Names(), ", ")
-			h.WriteString("\n     " + s + indent(subtract(cv, offset(s, 5)), "") + h.wrap(cmd.Usage, cv))
+			names := strings.Join(cmd.Names(), ", ")
+			h.WriteString("\n" + strings.Repeat(" ", margin) + names + strings.Repeat(" ", column-offset(names, margin)) + h.wrap(cmd.Usage, column))
 		}
-	}
-}
-
-// visibleCommands implements visibleCommandTemplate.
-func (h *helpRenderer) visibleCommands(cmds []*Command) {
-	cv := offsetCommands(cmds, 5)
-	for _, cmd := range cmds {
-		s := strings.Join(cmd.Names(), ", ")
-		h.WriteString("\n   " + s + indent(subtract(cv, offset(s, 3)), "") + h.wrap(cmd.Usage, cv))
 	}
 }
 
@@ -305,6 +241,7 @@ func printableValue(v any) string {
 	case error, fmt.Stringer:
 		return fmt.Sprint(v)
 	}
+	// An author can be a pointer to any type of the user.
 	rv := reflect.ValueOf(v)
 	for rv.Kind() == reflect.Pointer && !rv.IsNil() {
 		rv = rv.Elem()
@@ -312,7 +249,7 @@ func printableValue(v any) string {
 	return fmt.Sprint(rv.Interface())
 }
 
-func renderFishCompletion(w io.Writer, data *fishCommandCompletionTemplate) error {
+func renderFishCompletion(data *fishCommandCompletionTemplate) (string, error) {
 	name := data.Command.Name
 	var b strings.Builder
 	b.WriteString("# " + name + " fish shell completion\n\n" +
@@ -331,7 +268,5 @@ func renderFishCompletion(w io.Writer, data *fishCommandCompletionTemplate) erro
 	for _, c := range data.Completions {
 		b.WriteString(c + "\n")
 	}
-
-	_, err := io.WriteString(w, b.String())
-	return err
+	return b.String(), nil
 }

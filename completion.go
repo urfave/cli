@@ -3,45 +3,29 @@
 package cli
 
 import (
+	"cmp"
 	"context"
-	"embed"
+	_ "embed"
 	"fmt"
 	"strings"
 )
 
-// completionSupported is true unless built with the urfave_cli_no_completion tag.
+// completionSupported tells the tests which build they run in.
 const completionSupported = true
 
-type renderCompletion func(cmd *Command, appName string) (string, error)
+// completionCommandName is the default for ShellCompletionCommandName.
+const completionCommandName = "completion"
 
+// The completion scripts. %[1]s stands for the name of the program and %% for %.
 var (
-	//go:embed autocomplete
-	autoCompleteFS embed.FS
-
-	// completionShells defines the order in which the shell completion
-	// subcommands appear in help output. Iterating shellCompletions directly
-	// would use Go's randomized map order, making the listing nondeterministic.
-	// Keep this in sync with shellCompletions.
-	completionShells = []string{"bash", "zsh", "fish", "pwsh"}
-
-	shellCompletions = map[string]renderCompletion{
-		"bash": func(c *Command, appName string) (string, error) {
-			b, err := autoCompleteFS.ReadFile("autocomplete/bash_autocomplete")
-			return fmt.Sprintf(string(b), appName), err
-		},
-		"zsh": func(c *Command, appName string) (string, error) {
-			b, err := autoCompleteFS.ReadFile("autocomplete/zsh_autocomplete")
-			return fmt.Sprintf(string(b), appName), err
-		},
-		"fish": func(c *Command, appName string) (string, error) {
-			b, err := autoCompleteFS.ReadFile("autocomplete/fish_autocomplete")
-			return fmt.Sprintf(string(b), appName), err
-		},
-		"pwsh": func(c *Command, appName string) (string, error) {
-			b, err := autoCompleteFS.ReadFile("autocomplete/powershell_autocomplete.ps1")
-			return string(b), err
-		},
-	}
+	//go:embed autocomplete/bash_autocomplete
+	bashScript string
+	//go:embed autocomplete/zsh_autocomplete
+	zshScript string
+	//go:embed autocomplete/fish_autocomplete
+	fishScript string
+	//go:embed autocomplete/powershell_autocomplete.ps1
+	pwshScript string
 )
 
 const completionDescription = `Output shell completion script for bash, zsh, fish, or Powershell.
@@ -60,34 +44,49 @@ $COMMAND $COMPLETION fish > ~/.config/fish/completions/$COMMAND.fish
 Output the script to path/to/autocomplete/$COMMAND.ps1 and run it.
 `
 
+// setupCompletion gives cmd the default ShellComplete and, if completion is
+// on, the command that prints the completion scripts.
+func (cmd *Command) setupCompletion() {
+	if cmd.ShellComplete == nil {
+		cmd.ShellComplete = DefaultCompleteWithFlags
+	}
+
+	configure := cmd.ConfigureShellCompletionCommand
+	if configure == nil && (cmd.parent != nil || !cmd.EnableShellCompletion) {
+		return
+	}
+	completionCommand := buildCompletionCommand(cmd.Name, cmp.Or(cmd.ShellCompletionCommandName, completionCommandName))
+	tracef("appending completionCommand (cmd=%[1]q)", cmd.Name)
+	cmd.appendCommand(completionCommand)
+	if configure != nil {
+		configure(completionCommand)
+	}
+}
+
 func buildCompletionCommand(appName, name string) *Command {
-	cmd := &Command{
+	return &Command{
 		Name:                name,
 		Hidden:              true,
 		Usage:               "Output shell completion script for bash, zsh, fish, or Powershell",
 		Description:         strings.NewReplacer("$COMMAND", appName, "$COMPLETION", name).Replace(completionDescription),
 		isCompletionCommand: true,
+		Commands: []*Command{
+			buildShellCompletionSubcommand("bash", bashScript, appName),
+			buildShellCompletionSubcommand("zsh", zshScript, appName),
+			buildShellCompletionSubcommand("fish", fishScript, appName),
+			buildShellCompletionSubcommand("pwsh", pwshScript, appName),
+		},
 	}
-
-	for _, shell := range completionShells {
-		cmd.Commands = append(cmd.Commands, buildShellCompletionSubcommand(shell, shellCompletions[shell], appName))
-	}
-
-	return cmd
 }
 
-func buildShellCompletionSubcommand(shell string, render renderCompletion, appName string) *Command {
+func buildShellCompletionSubcommand(shell, script, appName string) *Command {
 	return &Command{
 		Name:                shell,
 		Usage:               fmt.Sprintf("Output %s completion script", shell),
 		isCompletionCommand: true,
-		Action: func(ctx context.Context, cmd *Command) error {
-			completionScript, err := render(cmd, appName)
-			if err != nil {
-				return Exit(err, 1)
-			}
-			_, err = cmd.Root().Writer.Write([]byte(completionScript))
-			if err != nil {
+		Action: func(_ context.Context, cmd *Command) error {
+			script := strings.NewReplacer("%[1]s", appName, "%%", "%").Replace(script)
+			if _, err := cmd.Root().Writer.Write([]byte(script)); err != nil {
 				return Exit(err, 1)
 			}
 			return nil

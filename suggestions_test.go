@@ -204,37 +204,22 @@ func TestSuggestInSubcommand(t *testing.T) {
 	}
 }
 
-func TestSuggestFlagFromError(t *testing.T) {
-	cmd := &Command{
-		Flags: []Flag{&StringFlag{Name: "socket"}},
-		Commands: []*Command{
-			{Name: "config", Flags: []Flag{&BoolFlag{Name: "another-flag"}}},
-		},
-	}
-	undefined := func(name string) error { return errors.New(providedButNotDefinedErrMsg + name) }
+func TestFlagSuggestion(t *testing.T) {
+	cmd := &Command{Suggest: true, Flags: []Flag{&StringFlag{Name: "socket"}}}
+	cmd.initAppliedFlags()
 
 	tests := []struct {
-		name    string
-		err     error
-		command string
-		want    string
-		wantErr string
+		name string
+		err  error
+		want string
 	}{
-		{name: "command", err: undefined("soccer"), want: "Did you mean \"--socket\"?\n\n"},
-		{name: "subcommand", err: undefined("anot"), command: "config", want: "Did you mean \"--another-flag\"?\n\n"},
-		{name: "unknown subcommand", err: undefined("flag"), command: "nope", wantErr: "flag provided but not defined: -flag"},
-		{name: "nothing similar", err: undefined(""), wantErr: "flag provided but not defined: -"},
-		{name: "other error", err: errors.New("invalid"), wantErr: "invalid"},
+		{name: "similar flag", err: undefinedFlagError("soccer"), want: "Did you mean \"--socket\"?\n\n"},
+		{name: "nothing similar", err: undefinedFlagError("")},
+		{name: "other error", err: errors.New("invalid")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := cmd.suggestFlagFromError(tt.err, tt.command)
-			assert.Equal(t, tt.want, got)
-			if tt.wantErr != "" {
-				assert.EqualError(t, err, tt.wantErr)
-			} else {
-				assert.NoError(t, err)
-			}
+			assert.Equal(t, tt.want, cmd.flagSuggestion(tt.err))
 		})
 	}
 }

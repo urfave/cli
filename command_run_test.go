@@ -1362,7 +1362,8 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 		{name: "quotes", input: `"a b" c`, want: []string{"a b", "c"}},
 		{name: "quoted newline", input: "\"a\n  b\"", want: []string{"a\n  b"}},
 		{name: "quoted whitespace", input: `" "`, want: []string{" "}},
-		{name: "empty quotes", input: `"" a`, want: []string{"a"}}, // no empty argument, for now
+		{name: "empty quotes before another argument", input: `"" a`, want: []string{"", "a"}},
+		{name: "empty quotes at EOF", input: `a ""`, want: []string{"a", ""}},
 		{name: "quoted part", input: `a/"b c" d`, want: []string{"a/b c", "d"}},
 		{name: "adjacent quotes", input: `"a ""b"`, want: []string{"a b"}},
 		{name: "unclosed quote", input: `"a b`, want: []string{"a b"}},
@@ -1389,6 +1390,19 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestRunReadArgsFromStdinKeepsArguments(t *testing.T) {
+	args := append(make([]string, 0, 4), "app", "a")
+	var out bytes.Buffer
+	require.NoError(t, (&Command{
+		ReadArgsFromStdin: true,
+		Reader:            strings.NewReader("b c"),
+		Writer:            &out,
+		Action:            printArgs,
+	}).Run(t.Context(), args))
+	assert.Equal(t, `app ["a" "b" "c"]`, out.String())
+	assert.Equal(t, []string{"app", "a", "", ""}, args[:4])
 }
 
 func TestRunReadArgsFromStdinPreservesInputAfterTerminator(t *testing.T) {
@@ -1448,6 +1462,7 @@ func TestRunReadFlagsFromStdin(t *testing.T) {
 			want:  `100 100.1 ["a" "b\n  c\nd"]`,
 		},
 		{name: "quoted value", input: `--strings="a b" --strings=c`, want: `0 0 ["a b" "c"]`},
+		{name: "empty quoted value before a flag", input: `--strings "" --int=100`, want: `100 0 [""]`},
 		{name: "double dash", input: "--int 100 --\n--float 100.1 --strings a", want: `100 0 []`},
 		{name: "unclosed quote", input: "--strings\n\"\na\n", want: `0 0 ["a"]`},
 	}
@@ -1705,6 +1720,22 @@ func TestRunFromAction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A command that an action ran is a root command again in a run of its own.
+func TestRunAfterRunFromAction(t *testing.T) {
+	inner := &Command{Name: "inner", Action: printArgs, Commands: []*Command{{Name: "sub", Action: printArgs}}}
+	assert.Equal(t, "", mustRun(t, &Command{Action: func(ctx context.Context, _ *Command) error {
+		inner.Writer = io.Discard
+		return inner.Run(ctx, []string{"inner"})
+	}}))
+	assert.Equal(t, "app inner", inner.FullName())
+
+	assert.Equal(t, "inner []", mustRun(t, inner))
+	assert.Equal(t, "inner sub []", mustRun(t, inner, "sub"))
+
+	// The parent that lists a command stays.
+	assert.Equal(t, "inner sub []", mustRun(t, inner.Command("sub")))
 }
 
 func TestRunWithoutProgramName(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -409,4 +410,20 @@ func TestBoolWithInverseFlagDocumentation(t *testing.T) {
 	assert.True(t, (&BoolWithInverseFlag{Local: true}).IsLocal())
 	assert.True(t, fl.IsDefaultVisible())
 	assert.False(t, (&BoolWithInverseFlag{HideDefault: true}).IsDefaultVisible())
+}
+
+// An action can read a flag from several goroutines. The race detector checks
+// that this writes nothing.
+func TestBoolWithInverseFlagGetConcurrently(t *testing.T) {
+	mustRun(t, &Command{
+		Flags: []Flag{&BoolWithInverseFlag{Name: "env"}},
+		Action: func(_ context.Context, cmd *Command) error {
+			var wg sync.WaitGroup
+			for range 4 {
+				wg.Go(func() { assert.True(t, cmd.Bool("env")) })
+			}
+			wg.Wait()
+			return nil
+		},
+	}, "--env")
 }

@@ -177,5 +177,4 @@ func TestTimestampFlagDefaultInLayout(t *testing.T) {
 func TestTimestampValueWithoutTimestamp(t *testing.T) {
 	v := &timestampValue{layouts: []string{time.DateOnly}}
 	require.NoError(t, v.Set("2006-01-02"))
-	assert.True(t, v.hasBeenSet)
 }

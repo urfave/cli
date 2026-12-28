@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -16,20 +14,6 @@ func (cmd *Command) ToFishCompletion() (string, error) {
 	// the parent links that are otherwise only set up by Run
 	cmd.setupCommandGraph()
 
-	var w bytes.Buffer
-	if err := cmd.writeFishCompletionTemplate(&w); err != nil {
-		return "", err
-	}
-	return w.String(), nil
-}
-
-type fishCommandCompletionTemplate struct {
-	Command     *Command
-	Completions []string
-	AllCommands []string
-}
-
-func (cmd *Command) writeFishCompletionTemplate(w io.Writer) error {
 	// Add global flags
 	completions := prepareFishFlags(cmd.Name, cmd)
 
@@ -56,11 +40,17 @@ func (cmd *Command) writeFishCompletionTemplate(w io.Writer) error {
 		toplevelCommandNames = append(toplevelCommandNames, child.Names()...)
 	}
 
-	return renderFishCompletion(w, &fishCommandCompletionTemplate{
+	return renderFishCompletion(&fishCommandCompletionTemplate{
 		Command:     cmd,
 		Completions: completions,
 		AllCommands: toplevelCommandNames,
 	})
+}
+
+type fishCommandCompletionTemplate struct {
+	Command     *Command
+	Completions []string
+	AllCommands []string
 }
 
 func prepareFishCommands(binary string, parent *Command) []string {
@@ -86,18 +76,12 @@ func prepareFishCommands(binary string, parent *Command) []string {
 
 		if command.ShellComplete != nil {
 			var completion strings.Builder
-			var path []string
-			lineage := command.Lineage()
-			for i := len(lineage) - 2; i >= 0; i-- {
-				path = append(path, lineage[i].Name)
-			}
-
 			fmt.Fprintf(&completion,
 				"complete -c %s -n '%s' -xa '(%s %s %s 2>/dev/null)'",
 				binary,
 				fishCommandHelper(binary, command),
 				binary,
-				strings.Join(path, " "),
+				strings.Join(command.Path()[1:], " "),
 				completionFlag,
 			)
 			completions = append(completions, completion.String())
@@ -123,13 +107,10 @@ func prepareFishFlags(binary string, owner *Command) []string {
 	// a subcommand also accepts the persistent flags of its ancestors, which
 	// its help lists as global options, unless it skips flag parsing
 	if !owner.SkipFlagParsing {
-		for _, fl := range owner.VisiblePersistentFlags() {
-			if !hasFlag(flags, fl) {
-				flags = append(flags, fl)
-			}
-		}
+		flags = append(flags, owner.VisiblePersistentFlags()...)
 	}
 	completions := []string{}
+	condition := fishCommandHelper(binary, owner)
 	for _, f := range flags {
 		// Without an option, the rule would apply to the arguments.
 		if len(f.Names()) == 0 {
@@ -140,7 +121,7 @@ func prepareFishFlags(binary string, owner *Command) []string {
 		fmt.Fprintf(completion,
 			"complete -c %s -n '%s'",
 			binary,
-			fishCommandHelper(binary, owner),
+			condition,
 		)
 
 		fishAddFileFlag(f, completion)
@@ -212,15 +193,8 @@ func fishCommandHelper(binary string, command *Command) string {
 
 func commandAncestry(command *Command) string {
 	var ancestry []string
-	ancestors := command.Lineage()
-	for i := len(ancestors) - 2; i >= 0; i-- {
-		ancestry = append(
-			ancestry,
-			fmt.Sprintf(
-				"__fish_seen_subcommand_from %s",
-				strings.Join(ancestors[i].Names(), " "),
-			),
-		)
+	for _, c := range commandChain(command)[1:] {
+		ancestry = append(ancestry, "__fish_seen_subcommand_from "+strings.Join(c.Names(), " "))
 	}
 	return strings.Join(ancestry, "; and ")
 }

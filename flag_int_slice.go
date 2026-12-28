@@ -1,5 +1,7 @@
 package cli
 
+import "slices"
+
 type (
 	IntSlice       = SliceBase[int, IntegerConfig, intValue[int]]
 	Int8Slice      = SliceBase[int8, IntegerConfig, intValue[int8]]
@@ -24,29 +26,29 @@ var (
 // IntSlice looks up the value of a local IntSliceFlag, returns
 // nil if not found
 func (cmd *Command) IntSlice(name string) []int {
-	return getNumberSlice[int](cmd, name)
+	return slices.Clone(valueAs[[]int](cmd.Value(name)))
 }
 
 // Int8Slice looks up the value of a local Int8SliceFlag, returns
 // nil if not found
 func (cmd *Command) Int8Slice(name string) []int8 {
-	return getNumberSlice[int8](cmd, name)
+	return slices.Clone(valueAs[[]int8](cmd.Value(name)))
 }
 
 // Int16Slice looks up the value of a local Int16SliceFlag, returns
 // nil if not found
 func (cmd *Command) Int16Slice(name string) []int16 {
-	return getNumberSlice[int16](cmd, name)
+	return slices.Clone(valueAs[[]int16](cmd.Value(name)))
 }
 
 // Int32Slice looks up the value of a local Int32SliceFlag, returns
 // nil if not found
 func (cmd *Command) Int32Slice(name string) []int32 {
-	return getNumberSlice[int32](cmd, name)
+	return slices.Clone(valueAs[[]int32](cmd.Value(name)))
 }
 
 // Int64Slice looks up the value of a local Int64SliceFlag, returns
 // nil if not found
 func (cmd *Command) Int64Slice(name string) []int64 {
-	return getNumberSlice[int64](cmd, name)
+	return slices.Clone(valueAs[[]int64](cmd.Value(name)))
 }

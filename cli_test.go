@@ -75,22 +75,9 @@ func TestTracing(t *testing.T) {
 		}
 		out := trace(t, true, func() { mustRun(t, cmd, "42", "a", "b") })
 		assert.Contains(t, out, `calling arg "count" parse with args ["42" "a" "b"]`)
-		assert.Contains(t, out, `attempting arg "count" parse`)
 		assert.Contains(t, out, `set arg "count" to 42`)
 		assert.Contains(t, out, `calling arg "files" parse with args ["a" "b"]`)
-		assert.Contains(t, out, `attempting arg "files" parse`)
 		assert.Contains(t, out, `set arg "files" to b`)
-		assert.NotContains(t, out, "%!")
-	})
-
-	t.Run("number slices", func(t *testing.T) {
-		cmd := &Command{Name: "app", Flags: []Flag{&FloatSliceFlag{Name: "ratios", Value: []float64{0.5}}}}
-		out := trace(t, true, func() {
-			cmd.FloatSlice("ratios")
-			cmd.FloatSlice("missing")
-		})
-		assert.Contains(t, out, `float64 slice available for flag name "ratios" with value=[0.5] (cmd="app")`)
-		assert.Contains(t, out, `float64 slice NOT available for flag name "missing" (cmd="app")`)
 		assert.NotContains(t, out, "%!")
 	})
 

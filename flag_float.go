@@ -49,28 +49,17 @@ func (f *floatValue[T]) String() string {
 // Float looks up the value of a local FloatFlag, returns
 // 0 if not found
 func (cmd *Command) Float(name string) float64 {
-	return getFloat[float64](cmd, name)
+	return valueAs[float64](cmd.Value(name))
 }
 
 // Float32 looks up the value of a local Float32Flag, returns
 // 0 if not found
 func (cmd *Command) Float32(name string) float32 {
-	return getFloat[float32](cmd, name)
+	return valueAs[float32](cmd.Value(name))
 }
 
 // Float64 looks up the value of a local Float64Flag, returns
 // 0 if not found
 func (cmd *Command) Float64(name string) float64 {
-	return getFloat[float64](cmd, name)
-}
-
-func getFloat[T float32 | float64](cmd *Command, name string) T {
-	if v, ok := cmd.Value(name).(T); ok {
-		tracef("float available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
-
-		return v
-	}
-
-	tracef("float NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)
-	return 0
+	return valueAs[float64](cmd.Value(name))
 }

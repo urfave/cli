@@ -569,6 +569,26 @@ USAGE:
 `, out.String())
 }
 
+// A program can print the help of a command with subcommands as that of one
+// without. It lists no subcommands then, but the usage mentions them.
+func TestHelpCommandTemplateWithSubcommands(t *testing.T) {
+	var out bytes.Buffer
+	HelpPrinter(&out, CommandHelpTemplate, &Command{
+		Name:     "group",
+		Commands: []*Command{{Name: "sub"}},
+		Flags:    []Flag{&StringFlag{Name: "all", Usage: "show all"}},
+	})
+	assert.Equal(t, `NAME:
+   group
+
+USAGE:
+   group [options] [command [command options]]
+
+OPTIONS:
+   --all string  show all
+`, out.String())
+}
+
 func TestHelpWrapAt(t *testing.T) {
 	swap(t, &HelpPrinter, wrapHelpAt(30))
 
@@ -803,27 +823,13 @@ func TestHelpWrapFunc(t *testing.T) {
 	}
 }
 
-func TestHelpNindentFunc(t *testing.T) {
-	tests := []struct {
-		spaces      int
-		input, want string
-	}{
-		{0, "foo", "\nfoo"},
-		{0, "foo\n", "\nfoo\n"},
-		{2, "foo", "\n  foo"},
-		{3, "foo\n", "\n   foo\n   "},
-	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.want, nindent(tt.spaces, tt.input))
-	}
-}
-
 func TestHelpWriteError(t *testing.T) {
 	errOut := captureErrWriter(t)
 	r, w := io.Pipe()
 	require.NoError(t, r.CloseWithError(errors.New("closed")))
 	cmd := &Command{Writer: w}
 
+	t.Setenv("CLI_TEMPLATE_ERROR_DEBUG", "")
 	require.NoError(t, cmd.Run(t.Context(), []string{"app", "--help"}))
 	assert.Empty(t, errOut.String())
 

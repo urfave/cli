@@ -68,40 +68,29 @@ func (i *intValue[T]) String() string {
 // Int looks up the value of a local Int64Flag, returns
 // 0 if not found
 func (cmd *Command) Int(name string) int {
-	return getInt[int](cmd, name)
+	return valueAs[int](cmd.Value(name))
 }
 
 // Int8 looks up the value of a local Int8Flag, returns
 // 0 if not found
 func (cmd *Command) Int8(name string) int8 {
-	return getInt[int8](cmd, name)
+	return valueAs[int8](cmd.Value(name))
 }
 
 // Int16 looks up the value of a local Int16Flag, returns
 // 0 if not found
 func (cmd *Command) Int16(name string) int16 {
-	return getInt[int16](cmd, name)
+	return valueAs[int16](cmd.Value(name))
 }
 
 // Int32 looks up the value of a local Int32Flag, returns
 // 0 if not found
 func (cmd *Command) Int32(name string) int32 {
-	return getInt[int32](cmd, name)
+	return valueAs[int32](cmd.Value(name))
 }
 
 // Int64 looks up the value of a local Int64Flag, returns
 // 0 if not found
 func (cmd *Command) Int64(name string) int64 {
-	return getInt[int64](cmd, name)
-}
-
-func getInt[T int | int8 | int16 | int32 | int64](cmd *Command, name string) T {
-	if v, ok := cmd.Value(name).(T); ok {
-		tracef("int available for flag name %[1]q with value=%[2]v (cmd=%[3]q)", name, v, cmd.Name)
-
-		return v
-	}
-
-	tracef("int NOT available for flag name %[1]q (cmd=%[2]q)", name, cmd.Name)
-	return 0
+	return valueAs[int64](cmd.Value(name))
 }

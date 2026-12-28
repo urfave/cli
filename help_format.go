@@ -1,0 +1,109 @@
+package cli
+
+import (
+	"math"
+	"strings"
+	"unicode/utf8"
+)
+
+// The functions here lay out the text of the help. The templates call them too,
+// so custom templates can depend on what they do.
+
+// wrapFunc returns the function for "wrap" in the help: the one in customFuncs,
+// unless they set the length of a line with "wrapAt".
+func wrapFunc(customFuncs map[string]any) any {
+	lineLength := 10000
+	if wrapAt, ok := customFuncs["wrapAt"].(func() int); ok {
+		lineLength = wrapAt()
+	} else if custom, ok := customFuncs["wrap"]; ok {
+		return custom
+	}
+	return func(input string, offset int) string { return wrap(input, offset, lineLength) }
+}
+
+func wrap(input string, offset int, wrapAt int) string {
+	var ss []string
+
+	lines := strings.Split(input, "\n")
+
+	padding := strings.Repeat(" ", offset)
+
+	for i, line := range lines {
+		if line == "" {
+			ss = append(ss, line)
+		} else {
+			wrapped := wrapLine(line, offset, wrapAt, padding)
+			if i == 0 {
+				ss = append(ss, wrapped)
+			} else {
+				ss = append(ss, padding+wrapped)
+			}
+		}
+	}
+
+	return strings.Join(ss, "\n")
+}
+
+// hangingIndent indents every line of input after the first one, without
+// wrapping long lines.
+func hangingIndent(input string, offset int) string {
+	return wrap(input, offset, math.MaxInt)
+}
+
+func wrapLine(input string, offset int, wrapAt int, padding string) string {
+	lineWidth := wrapAt - offset
+
+	// Like offset, count runes rather than bytes.
+	if lineWidth <= 0 || utf8.RuneCountInString(input) <= lineWidth {
+		return input
+	}
+
+	words := strings.Fields(input)
+	if len(words) == 0 {
+		return input
+	}
+
+	var wrapped strings.Builder
+	wrapped.WriteString(words[0])
+	spaceLeft := lineWidth - utf8.RuneCountInString(words[0])
+	for _, word := range words[1:] {
+		width := utf8.RuneCountInString(word)
+		if width+1 > spaceLeft {
+			wrapped.WriteString("\n" + padding + word)
+			spaceLeft = lineWidth - width
+		} else {
+			wrapped.WriteString(" " + word)
+			spaceLeft -= 1 + width
+		}
+	}
+
+	return wrapped.String()
+}
+
+// offset counts runes, not bytes, the same way the tabwriter that aligns
+// the help output does.
+func offset(input string, fixed int) int {
+	return utf8.RuneCountInString(input) + fixed
+}
+
+// this function tries to find the max width of the names column
+// so say we have the following rows for help
+//
+//	foo1, foo2, foo3  some string here
+//	bar1, b2 some other string here
+//
+// We want to offset the 2nd row usage by some amount so that everything
+// is aligned
+//
+//	foo1, foo2, foo3  some string here
+//	bar1, b2          some other string here
+//
+// to find that offset we find the length of all the rows and use the max
+// to calculate the offset
+func offsetCommands(cmds []*Command, fixed int) int {
+	longest := 0
+	for _, cmd := range cmds {
+		longest = max(longest, utf8.RuneCountInString(strings.Join(cmd.Names(), ", ")))
+	}
+	return longest + fixed
+}

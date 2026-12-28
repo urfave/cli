@@ -329,6 +329,18 @@ func TestPersistentFlagSharedWithoutNames(t *testing.T) {
 	assert.Empty(t, sub.VisiblePersistentFlags())
 }
 
+// The commands of a flag count once each, but not the times that one has it.
+func TestPersistentFlagTwiceInAncestor(t *testing.T) {
+	t.Setenv("APP_LEVEL", "debug")
+	level := &namelessFlag{StringFlag{Sources: EnvVars("APP_LEVEL")}}
+	leaf := &Command{Name: "leaf", Action: noop}
+	sub := &Command{Name: "sub", Flags: []Flag{level, level}, Commands: []*Command{leaf}}
+	mustRun(t, &Command{Flags: []Flag{level, level, level}, Commands: []*Command{sub}}, "sub", "leaf")
+
+	assert.Equal(t, 2, sub.NumFlags())
+	assert.Equal(t, 2, leaf.NumFlags())
+}
+
 func TestPersistentFlagReadPastLocalFlagOfSameName(t *testing.T) {
 	tests := []struct {
 		name      string

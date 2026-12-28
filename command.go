@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 )
 
 const (
@@ -176,8 +175,6 @@ type Command struct {
 	parent *Command
 	// parsed args
 	parsedArgs Args
-	// track state of error handling
-	isInError bool
 	// track state of defaults
 	didSetupDefaults bool
 	// the streams inherited from the parent, to tell them from the caller's
@@ -190,13 +187,11 @@ type Command struct {
 	// after which only positional arguments are accepted and nothing is
 	// suggested. The request is still a completion, never a command run.
 	shellCompletionPastDoubleDash bool
-	// whether global help flag was added
-	globaHelpFlagAdded bool
-	// whether global version flag was added
-	globaVersionFlagAdded bool
-	// generated root version flag
+	// whether the last argument is the value of the flag before it
+	lastArgIsValue bool
+	// the version flag that setup added to the root command, if any
 	versionFlag Flag
-	// generated help flag
+	// the help flag that setup added, if any
 	helpFlag Flag
 	// whether this is a completion command
 	isCompletionCommand bool
@@ -214,27 +209,28 @@ func (cmd *Command) Command(name string) *Command {
 	return nil
 }
 
-// findCommand returns the subcommand that the argument arg selects, or nil if
-// there is none. Unlike Command, it also applies SuggestCommandFunc and
-// PrefixMatchCommands. It returns an error if arg is an ambiguous prefix.
+// findCommand returns the subcommand to run for the argument arg, or nil if
+// there is none. A SuggestCommandFunc decides which one that is.
 func (cmd *Command) findCommand(arg string) (*Command, error) {
-	if arg == "--" {
-		return cmd.Command(arg), nil
+	if cmd.SuggestCommandFunc != nil && arg != "--" {
+		return cmd.Command(cmd.SuggestCommandFunc(cmd.Commands, arg)), nil
 	}
-	if cmd.SuggestCommandFunc != nil {
-		name := cmd.SuggestCommandFunc(cmd.Commands, arg)
-		tracef("suggested command name=%[1]q (cmd=%[2]q)", name, cmd.Name)
-		return cmd.Command(name), nil
-	}
-	if subCmd := cmd.Command(arg); subCmd != nil || !cmd.PrefixMatchCommands {
+	return cmd.matchCommand(arg)
+}
+
+// matchCommand returns the subcommand that name means, or nil if there is none.
+// Unlike Command, it also accepts an abbreviation if PrefixMatchCommands is set,
+// and returns an error if that is ambiguous. It does not ask SuggestCommandFunc,
+// which may do more than find a command, so then only exact names match.
+func (cmd *Command) matchCommand(name string) (*Command, error) {
+	subCmd := cmd.Command(name)
+	if subCmd != nil || !cmd.PrefixMatchCommands || cmd.SuggestCommandFunc != nil || name == "--" {
 		return subCmd, nil
 	}
-	return matchCommandPrefix(cmd.Commands, arg)
+	return matchCommandPrefix(cmd.Commands, name)
 }
 
 func (cmd *Command) checkHelp() bool {
-	tracef("checking if help is wanted (cmd=%[1]q)", cmd.Name)
-
 	helpFlag := cmd.resolveHelpFlag()
 	return helpFlag != nil && slices.ContainsFunc(helpFlag.Names(), cmd.Bool)
 }
@@ -250,16 +246,13 @@ func (cmd *Command) resolveHelpFlag() Flag {
 	// A user flag that took the name of the help flag, such as
 	// HelpFlag itself listed in Flags (including a persistent flag on an
 	// ancestor), still shows help.
-	helpName := HelpFlag.Names()[0]
-	if helpFlag := cmd.lookupAppliedFlag(helpName); helpFlag != nil {
-		return helpFlag
-	}
-	return cmd.lFlag(helpName)
+	return findFlag(cmd.appliedFlags, HelpFlag.Names()[0])
 }
 
 func (cmd *Command) checkDuplicateFlagNames() error {
-	seen := map[string]struct{}{}
-	for _, fl := range cmd.allFlags() {
+	flags := cmd.allFlags()
+	seen := make(flagNameSet, 2*len(flags))
+	for _, fl := range flags {
 		// Go flags from other packages (AllowExtFlags) can't be renamed
 		// by the user, so a user flag with the same name wins instead.
 		if _, ok := fl.(*extFlag); ok {
@@ -273,71 +266,6 @@ func (cmd *Command) checkDuplicateFlagNames() error {
 		}
 	}
 	return nil
-}
-
-func (cmd *Command) allFlags() []Flag {
-	var flags []Flag
-	flags = append(flags, cmd.Flags...)
-	for _, grpf := range cmd.MutuallyExclusiveFlags {
-		for _, f1 := range grpf.Flags {
-			flags = append(flags, f1...)
-		}
-	}
-	return flags
-}
-
-// useShortOptionHandling traverses Lineage() for *any* ancestors
-// with UseShortOptionHandling
-func (cmd *Command) useShortOptionHandling() bool {
-	for _, pCmd := range cmd.Lineage() {
-		if pCmd.UseShortOptionHandling {
-			return true
-		}
-	}
-
-	return false
-}
-
-// suggestEnabled reports whether cmd or one of its ancestors sets Suggest.
-func (cmd *Command) suggestEnabled() bool {
-	for _, pCmd := range cmd.Lineage() {
-		if pCmd.Suggest {
-			return true
-		}
-	}
-
-	return false
-}
-
-func (cmd *Command) suggestFlagFromError(err error, commandName string) (string, error) {
-	fl, parseErr := flagFromError(err)
-	if parseErr != nil {
-		return "", err
-	}
-
-	// suggest from the flags the parser accepted, which include flags in
-	// mutually exclusive groups and persistent flags of ancestors
-	flags := cmd.appliedFlags
-	if flags == nil {
-		flags = cmd.allFlags()
-	}
-	hideHelp := cmd.hideHelp()
-
-	if commandName != "" {
-		subCmd := cmd.Command(commandName)
-		if subCmd == nil {
-			return "", err
-		}
-		flags = subCmd.Flags
-		hideHelp = hideHelp || subCmd.HideHelp
-	}
-
-	suggestion := SuggestFlag(flags, fl, hideHelp)
-	if len(suggestion) == 0 {
-		return "", err
-	}
-
-	return fmt.Sprintf(SuggestDidYouMeanTemplate, suggestion) + "\n\n", nil
 }
 
 // Names returns the names including short names and aliases.
@@ -355,13 +283,8 @@ func (cmd *Command) HasName(name string) bool {
 func (cmd *Command) VisibleCategories() []CommandCategory {
 	ret := []CommandCategory{}
 	for _, category := range newCommandCategories(cmd).Categories() {
-		if visible := func() CommandCategory {
-			if len(category.VisibleCommands()) > 0 {
-				return category
-			}
-			return nil
-		}(); visible != nil {
-			ret = append(ret, visible)
+		if len(category.VisibleCommands()) > 0 {
+			ret = append(ret, category)
 		}
 	}
 	return ret
@@ -395,75 +318,11 @@ func (cmd *Command) appendFlag(fl Flag) {
 	}
 }
 
-// VisiblePersistentFlags returns a slice of [LocalFlag] with Local=false and Hidden=false.
-func (cmd *Command) VisiblePersistentFlags() []Flag {
-	if cmd.isCompletionCommand {
-		return nil
-	}
-	var flags []Flag
-	own := cmd.allFlags()
-	lineage := cmd.Lineage()
-	for i := len(lineage) - 1; i > 0; i-- {
-		for _, fl := range lineage[i].allFlags() {
-			pfl, ok := fl.(LocalFlag)
-			if !ok || pfl.IsLocal() || hasFlag(own, fl) || hasFlag(flags, fl) {
-				continue
-			}
-			applies := true
-			for _, name := range fl.Names() {
-				if cmd.lookupFlag(name) != fl {
-					applies = false
-					break
-				}
-			}
-			if !applies {
-				continue
-			}
-			flags = append(flags, fl)
-		}
-	}
-	return visibleFlags(flags)
-}
-
 func (cmd *Command) appendCommand(aCmd *Command) {
 	if !slices.Contains(cmd.Commands, aCmd) {
 		aCmd.parent = cmd
 		cmd.Commands = append(cmd.Commands, aCmd)
 	}
-}
-
-func (cmd *Command) handleExitCoder(ctx context.Context, err error) error {
-	if err == nil {
-		return nil
-	}
-
-	if cmd.parent != nil {
-		return cmd.parent.handleExitCoder(ctx, err)
-	}
-
-	if cmd.ExitErrHandler != nil {
-		cmd.ExitErrHandler(ctx, cmd, err)
-		return err
-	}
-
-	HandleExitCoder(err)
-	return err
-}
-
-func (cmd *Command) argsWithDefaultCommand(oldArgs Args) Args {
-	rawArgs := append([]string{cmd.DefaultCommand}, oldArgs.Slice()...)
-	newArgs := &stringSliceArgs{v: rawArgs}
-
-	return newArgs
-}
-
-// Root returns the Command at the root of the graph
-func (cmd *Command) Root() *Command {
-	if cmd.parent == nil {
-		return cmd
-	}
-
-	return cmd.parent.Root()
 }
 
 func (cmd *Command) set(fName string, f Flag, val string) error {
@@ -483,236 +342,92 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 	return nil
 }
 
-func (cmd *Command) lFlag(name string) Flag {
-	for _, f := range cmd.allFlags() {
-		if slices.Contains(f.Names(), name) {
-			tracef("flag found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
-			return f
-		}
-	}
-	return nil
+// isBuiltin reports whether cmd is the help or completion command. They print
+// something about the program, so they must work without its required flags and
+// arguments, and whatever its checks say about the command line.
+func (cmd *Command) isBuiltin() bool {
+	return cmd.builtInHelp || cmd.isCompletionCommand
 }
 
-func (cmd *Command) hasPersistentFlagOnAncestor(fl Flag) bool {
-	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
-		for _, pFl := range pCmd.allFlags() {
-			if pFl != fl {
-				continue
-			}
-
-			pfl, ok := pFl.(LocalFlag)
-			if ok && !pfl.IsLocal() {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (cmd *Command) hasPersistentFlagNameOnAncestor(name string) bool {
-	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
-		for _, pFl := range pCmd.allFlags() {
-			pfl, ok := pFl.(LocalFlag)
-			if ok && !pfl.IsLocal() && slices.Contains(pFl.Names(), name) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (cmd *Command) lookupFlag(name string) Flag {
-	// The parser gives cmd the persistent flags of its ancestors, even past
-	// an intermediate command with a local flag of the same name.
-	if f := cmd.inheritedFlag(name); f != nil {
-		return f
-	}
-
-	for _, pCmd := range cmd.Lineage() {
-		if f := pCmd.lFlag(name); f != nil {
-			return f
-		}
-	}
-
-	tracef("flag NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
-	cmd.onInvalidFlag(context.TODO(), name)
-	return nil
-}
-
-// inheritedFlag returns the persistent flag of the nearest ancestor that cmd
-// accepts by name.
-func (cmd *Command) inheritedFlag(name string) Flag {
-	for pCmd := cmd.parent; pCmd != nil; pCmd = pCmd.parent {
-		for _, f := range pCmd.allFlags() {
-			if slices.Contains(f.Names(), name) && cmd.inherits(f) {
-				return f
-			}
-		}
-	}
-	return nil
-}
-
-// inherits reports whether cmd accepts f, a flag of one of its ancestors: f is
-// persistent, and cmd has no flag with any of its names.
-func (cmd *Command) inherits(f Flag) bool {
-	pfl, ok := f.(LocalFlag)
-	return ok && !pfl.IsLocal() &&
-		!slices.ContainsFunc(f.Names(), func(name string) bool { return cmd.lFlag(name) != nil })
-}
-
-// this looks up only allowed flags, i.e. local flags for current command
-// or persistent flags from ancestors
-func (cmd *Command) lookupAppliedFlag(name string) Flag {
-	for _, f := range cmd.appliedFlags {
-		if slices.Contains(f.Names(), name) {
-			tracef("appliedFlag found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
-			return f
-		}
-	}
-
-	tracef("lookupAppliedflag NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
-	return nil
-}
-
-func (cmd *Command) checkRequiredFlag(f Flag) (bool, string) {
-	if rf, ok := f.(RequiredFlag); ok && rf.IsRequired() {
-		flagName := firstName(f)
-		if !f.IsSet() {
-			return false, flagName
-		}
-	}
-	return true, ""
-}
-
-func (cmd *Command) checkAllRequiredFlags() requiredFlagsErr {
-	// The help and completion commands are allowed to run without
-	// enforcement of required flags, since they do not invoke user
-	// actions that depend on those flag values.
-	if cmd.builtInHelp || cmd.isCompletionCommand {
+// checkFlagGroups checks the mutually exclusive flags of cmd and its ancestors,
+// whose persistent flags cmd inherits.
+func (cmd *Command) checkFlagGroups() error {
+	if cmd.isBuiltin() {
 		return nil
 	}
-	for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
-		if err := pCmd.checkRequiredFlags(); err != nil {
-			return err
+	for c := cmd; c != nil; c = c.parent {
+		for _, grp := range c.MutuallyExclusiveFlags {
+			if err := grp.check(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func (cmd *Command) checkRequiredFlags() requiredFlagsErr {
-	if cmd.SkipFlagParsing {
+// checkRequiredFlags reports the required flags that are not set, those of cmd
+// before those of its ancestors.
+func (cmd *Command) checkRequiredFlags() error {
+	if cmd.isBuiltin() {
 		return nil
 	}
-
-	tracef("checking for required flags (cmd=%[1]q)", cmd.Name)
-
-	missingFlags := []string{}
-
-	for _, f := range cmd.appliedFlags {
-		if ok, name := cmd.checkRequiredFlag(f); !ok {
-			missingFlags = append(missingFlags, name)
+	for c := cmd; c != nil; c = c.parent {
+		if c.SkipFlagParsing {
+			continue
+		}
+		var missing []string
+		for _, f := range c.appliedFlags {
+			if rf, ok := f.(RequiredFlag); ok && rf.IsRequired() && !f.IsSet() {
+				missing = append(missing, firstName(f))
+			}
+		}
+		if len(missing) > 0 {
+			return &errRequired{"flag", missing}
 		}
 	}
-
-	if len(missingFlags) != 0 {
-		tracef("found missing required flags %[1]q (cmd=%[2]q)", missingFlags, cmd.Name)
-
-		return &errRequiredFlags{missingFlags: missingFlags}
-	}
-
-	tracef("all required flags set (cmd=%[1]q)", cmd.Name)
-
 	return nil
 }
 
-func (cmd *Command) checkRequiredArguments() requiredArgumentsErr {
-	// The help and completion commands are allowed to run without
-	// enforcement of required arguments, since they do not invoke user
-	// actions that depend on those argument values.
-	if cmd.builtInHelp || cmd.isCompletionCommand {
+func (cmd *Command) checkRequiredArguments() error {
+	if cmd.isBuiltin() {
 		return nil
 	}
-
-	tracef("checking for required arguments (cmd=%[1]q)", cmd.Name)
-
-	missingArguments := []string{}
 	// This count-based precheck relies on required single-value arguments
 	// being declared before optional or multi-value arguments, as documented.
 	// Argument.Parse remains the backstop for unsupported orderings.
-	providedArguments := cmd.Args().Len()
-
-	for index, arg := range cmd.Arguments {
-		requiredArg, ok := arg.(requiredArgument)
-		if ok && requiredArg.required() && index >= providedArguments {
-			missingArguments = append(missingArguments, requiredArg.name())
+	var missing []string
+	for _, arg := range cmd.Arguments[min(cmd.NArg(), len(cmd.Arguments)):] {
+		if ra, ok := arg.(requiredArgument); ok && ra.required() {
+			missing = append(missing, ra.name())
 		}
 	}
-
-	if len(missingArguments) != 0 {
-		tracef("found missing required arguments %[1]q (cmd=%[2]q)", missingArguments, cmd.Name)
-
-		return &errRequiredArguments{missingArguments: missingArguments}
+	if len(missing) > 0 {
+		return &errRequired{"argument", missing}
 	}
-
-	tracef("all required arguments set (cmd=%[1]q)", cmd.Name)
-
 	return nil
-}
-
-func (cmd *Command) onInvalidFlag(ctx context.Context, name string) {
-	for cmd != nil {
-		if cmd.InvalidFlagAccessHandler != nil {
-			cmd.InvalidFlagAccessHandler(ctx, cmd, name)
-			break
-		}
-		cmd = cmd.parent
-	}
 }
 
 // NumFlags returns the number of flags set
 func (cmd *Command) NumFlags() int {
-	tracef("numFlags numAppliedFlags %d", len(cmd.appliedFlags))
 	count := 0
 	for _, f := range cmd.appliedFlags {
 		if f.IsSet() {
 			count++
 		}
 	}
-	return count // cmd.flagSet.NFlag()
+	return count
 }
 
-// sliceFlagSeparator returns the SliceFlagSeparator of the nearest command in
-// the lineage, starting at cmd, that sets one.
-func (cmd *Command) sliceFlagSeparator() string {
-	for c := cmd; c != nil; c = c.parent {
-		if c.SliceFlagSeparator != "" {
-			return c.SliceFlagSeparator
-		}
+func (cmd *Command) setMultiValueParsingConfig(flags ...Flag) {
+	config := multiValueParsingConfig{
+		SliceFlagSeparator:        cmd.sliceFlagSeparator(),
+		DisableSliceFlagSeparator: cmd.DisableSliceFlagSeparator,
+		MapFlagKeyValueSeparator:  cmd.mapFlagKeyValueSeparator(),
 	}
-
-	return ""
-}
-
-// mapFlagKeyValueSeparator returns the MapFlagKeyValueSeparator of the nearest
-// command in the lineage, starting at cmd, that sets one.
-func (cmd *Command) mapFlagKeyValueSeparator() string {
-	for c := cmd; c != nil; c = c.parent {
-		if c.MapFlagKeyValueSeparator != "" {
-			return c.MapFlagKeyValueSeparator
+	for _, f := range flags {
+		if cf, ok := f.(multiValueParsingConfigSetter); ok {
+			cf.setMultiValueParsingConfig(config)
 		}
-	}
-
-	return ""
-}
-
-func (cmd *Command) setMultiValueParsingConfig(f Flag) {
-	tracef("setMultiValueParsingConfig %T, %+v", f, f)
-	if cf, ok := f.(multiValueParsingConfigSetter); ok {
-		cf.setMultiValueParsingConfig(multiValueParsingConfig{
-			SliceFlagSeparator:        cmd.sliceFlagSeparator(),
-			DisableSliceFlagSeparator: cmd.DisableSliceFlagSeparator,
-			MapFlagKeyValueSeparator:  cmd.mapFlagKeyValueSeparator(),
-		})
 	}
 }
 
@@ -728,47 +443,25 @@ func (cmd *Command) Set(name, value string) error {
 
 // IsSet determines if the flag was actually set
 func (cmd *Command) IsSet(name string) bool {
-	fl := cmd.lookupFlag(name)
-	if fl == nil {
-		tracef("flag with name %[1]q NOT found; assuming not set (cmd=%[2]q)", name, cmd.Name)
-		return false
-	}
-
-	isSet := fl.IsSet()
-	if isSet {
-		tracef("flag with name %[1]q is set (cmd=%[2]q)", name, cmd.Name)
-	} else {
-		tracef("flag with name %[1]q is no set (cmd=%[2]q)", name, cmd.Name)
-	}
-
-	return isSet
+	f := cmd.lookupFlag(name)
+	return f != nil && f.IsSet()
 }
 
 // LocalFlagNames returns a slice of flag names used in this
 // command.
 func (cmd *Command) LocalFlagNames() []string {
 	names := []string{}
-
-	// Check the flags which have been set via env or file
 	for _, f := range cmd.allFlags() {
-		if f.IsSet() {
-			names = append(names, f.Names()...)
+		if !f.IsSet() {
+			continue
+		}
+		for _, name := range f.Names() {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
 		}
 	}
-
-	// Sort out the duplicates since flag could be set via multiple
-	// paths
-	m := map[string]struct{}{}
-	uniqNames := []string{}
-
-	for _, name := range names {
-		if _, ok := m[name]; !ok {
-			m[name] = struct{}{}
-			uniqNames = append(uniqNames, name)
-		}
-	}
-
-	return uniqNames
+	return names
 }
 
 // FlagNames returns the names of the flags that are set on this command
@@ -777,10 +470,8 @@ func (cmd *Command) LocalFlagNames() []string {
 // by it is set.
 func (cmd *Command) FlagNames() []string {
 	names := []string{}
-
-	lineage := cmd.Lineage()
-	for _, pCmd := range slices.Backward(lineage) {
-		for _, f := range pCmd.allFlags() {
+	for _, c := range commandChain(cmd) {
+		for _, f := range c.allFlags() {
 			if !f.IsSet() {
 				continue
 			}
@@ -793,46 +484,7 @@ func (cmd *Command) FlagNames() []string {
 			}
 		}
 	}
-
 	return names
-}
-
-// Lineage returns *this* command and all of its ancestor commands
-// in order from child to parent
-func (cmd *Command) Lineage() []*Command {
-	if cmd.parent == nil {
-		return []*Command{cmd}
-	}
-
-	depth := 1
-	for c := cmd.parent; c != nil; c = c.parent {
-		depth++
-	}
-
-	lineage := make([]*Command, 0, depth)
-	for c := cmd; c != nil; c = c.parent {
-		lineage = append(lineage, c)
-	}
-
-	return lineage
-}
-
-// FullName returns the full name of the command.
-// Includes parent commands separated by space.
-func (cmd *Command) FullName() string {
-	return strings.Join(cmd.Path(), " ")
-}
-
-// Path returns the path of command names from the root to cmd, inclusive.
-// Each element is a Command.Name. Path traverses upward via parent pointers
-// similar to Lineage. FullName() is equivalent to strings.Join(cmd.Path(), " ").
-func (cmd *Command) Path() []string {
-	lineage := cmd.Lineage()
-	path := make([]string, 0, len(lineage))
-	for _, c := range slices.Backward(lineage) {
-		path = append(path, c.Name)
-	}
-	return path
 }
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the
@@ -863,12 +515,17 @@ func (cmd *Command) Count(name string) int {
 // Value returns the value of the flag corresponding to `name`
 func (cmd *Command) Value(name string) any {
 	if fs := cmd.lookupFlag(name); fs != nil {
-		tracef("value found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 		return fs.Get()
 	}
 
-	tracef("value NOT found for name %[1]q (cmd=%[2]q)", name, cmd.Name)
 	return nil
+}
+
+// valueAs returns v as a T, or the zero value if it is of another type, such as
+// the nil of a flag or argument that does not exist.
+func valueAs[T any](v any) T {
+	t, _ := v.(T)
+	return t
 }
 
 // Args returns the command line arguments associated with the
@@ -885,7 +542,6 @@ func (cmd *Command) NArg() int {
 }
 
 func (cmd *Command) runFlagActions(ctx context.Context) error {
-	tracef("runFlagActions")
 	// run the flag actions in the same order that they are defined
 	// to maintain consistency.
 	for _, fl := range cmd.appliedFlags {
