@@ -145,7 +145,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		// "app --help --undefined" asks for help, so show it and no error.
 		if cmd.checkHelp() {
 			ctx = context.WithValue(ctx, helpShownKey{}, true)
-			cmd.showHelp(ctx)
+			cmd.showUsage(ctx)
 			return ctx, nil
 		}
 		return ctx, cmd.handleUsageError(ctx, err)
@@ -423,16 +423,14 @@ func (cmd *Command) handleUsageError(ctx context.Context, err error) error {
 		fmt.Fprint(cmd.Root().ErrWriter, suggestion)
 	}
 	if !cmd.hideHelp() {
-		cmd.showHelp(ctx)
+		cmd.showUsage(ctx)
 	}
 	return err
 }
 
-// showHelp prints the help of cmd, wherever it is in the graph.
-func (cmd *Command) showHelp(ctx context.Context) {
-	if cmd.parent == nil {
-		_ = ShowRootCommandHelp(cmd)
-	} else if err := ShowCommandHelp(ctx, cmd.parent, cmd.Name); err != nil {
+// showUsage prints the help of cmd after a mistake on the command line.
+func (cmd *Command) showUsage(ctx context.Context) {
+	if err := cmd.showHelp(ctx); err != nil {
 		_ = ShowSubcommandHelp(cmd)
 	}
 }

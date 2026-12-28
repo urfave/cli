@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 )
 
 const (
@@ -72,6 +73,29 @@ func buildHelpCommand() *Command {
 	}
 }
 
+// showHelp prints the help of cmd, wherever it is in the graph.
+func (cmd *Command) showHelp(ctx context.Context) error {
+	switch {
+	case cmd.parent == nil:
+		_ = ShowRootCommandHelp(cmd)
+	case slices.Contains(cmd.parent.Commands, cmd):
+		return ShowCommandHelp(ctx, cmd.parent, cmd.Name)
+	default:
+		// An action ran cmd with its context, so the parent can't look it up.
+		printCommandHelp(cmd)
+	}
+	return nil
+}
+
+// printCommandHelp prints the help of cmd, which is not the root command.
+func printCommandHelp(cmd *Command) {
+	tmpl := SubcommandHelpTemplate
+	if len(cmd.VisibleCommands()) == 0 {
+		tmpl = CommandHelpTemplate
+	}
+	HelpPrinter(cmd.rootWriter(), cmp.Or(cmd.CustomHelpTemplate, tmpl), cmd)
+}
+
 func helpCommandAction(ctx context.Context, cmd *Command) error {
 	args := cmd.Args()
 	firstArg := args.First()
@@ -120,17 +144,11 @@ func helpCommandAction(ctx context.Context, cmd *Command) error {
 		}
 	}
 
-	// The root command has its own template.
-	if cmd.parent == nil {
-		_ = ShowRootCommandHelp(cmd)
-		return nil
+	if cmd.parent != nil && len(cmd.VisibleCommands()) > 0 {
+		return ShowSubcommandHelp(cmd)
 	}
 
-	if len(cmd.VisibleCommands()) == 0 {
-		return ShowCommandHelp(ctx, cmd.parent, cmd.Name)
-	}
-
-	return ShowSubcommandHelp(cmd)
+	return cmd.showHelp(ctx)
 }
 
 // ShowRootCommandHelpAndExit prints the list of subcommands and exits with exit code.
@@ -163,11 +181,7 @@ func ShowCommandHelpAndExit(ctx context.Context, cmd *Command, command string, c
 // DefaultShowCommandHelp is the default implementation of ShowCommandHelp.
 func DefaultShowCommandHelp(ctx context.Context, cmd *Command, commandName string) error {
 	if subCmd := cmd.Command(commandName); subCmd != nil {
-		tmpl := SubcommandHelpTemplate
-		if len(subCmd.VisibleCommands()) == 0 {
-			tmpl = CommandHelpTemplate
-		}
-		HelpPrinter(cmd.rootWriter(), cmp.Or(subCmd.CustomHelpTemplate, tmpl), subCmd)
+		printCommandHelp(subCmd)
 		return nil
 	}
 

@@ -93,6 +93,41 @@ func TestHelpTopic(t *testing.T) {
 	}
 }
 
+// The parent of a command that an action runs does not list it.
+func TestHelpOfCommandRunByAction(t *testing.T) {
+	swap(t, &HelpPrinter, printHelpTopic)
+
+	for _, tt := range []struct {
+		args    []string
+		sub     []*Command
+		want    string
+		wantErr string
+	}{
+		{args: []string{"--help"}, want: "command: app inner"},
+		{args: []string{"help"}, want: "command: app inner"},
+		{args: []string{"--help"}, sub: []*Command{{Name: "sub"}}, want: "subcommand: app inner"},
+		{args: []string{"sub", "--help"}, sub: []*Command{{Name: "sub"}}, want: "command: app inner sub"},
+		{args: []string{"--bad"}, want: "command: app inner", wantErr: "flag provided but not defined: -bad"},
+		{args: []string{"--bad"}, sub: []*Command{{Name: "sub"}}, want: "subcommand: app inner", wantErr: "flag provided but not defined: -bad"},
+	} {
+		t.Run(strings.Join(tt.args, " ")+" "+tt.want, func(t *testing.T) {
+			inner := &Command{Name: "inner", Commands: tt.sub}
+			out := mustRun(t, &Command{
+				CommandNotFound: func(_ context.Context, _ *Command, name string) { t.Errorf("command %q not found", name) },
+				Action: func(ctx context.Context, _ *Command) error {
+					err := inner.Run(ctx, append([]string{"inner"}, tt.args...))
+					if tt.wantErr == "" {
+						return err
+					}
+					assert.EqualError(t, err, tt.wantErr)
+					return nil
+				},
+			})
+			assert.Equal(t, tt.want, out)
+		})
+	}
+}
+
 func TestHelpWithoutAction(t *testing.T) {
 	swap(t, &HelpPrinter, printHelpTopic)
 
