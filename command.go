@@ -44,7 +44,9 @@ type Command struct {
 	Commands []*Command `json:"commands"`
 	// List of flags to parse
 	Flags []Flag `json:"flags"`
-	// Boolean to hide built-in help command and help flag
+	// Boolean to hide built-in help command and help flag, and to leave the help
+	// text out of usage errors. Applies to this command and all of its
+	// subcommands.
 	HideHelp bool `json:"hideHelp"`
 	// Boolean to hide the built-in help command. Applies to this command and
 	// all of its subcommands: as with HideHelp, a true value is inherited and

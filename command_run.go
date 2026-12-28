@@ -392,20 +392,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		for pCmd := cmd; pCmd != nil; pCmd = pCmd.parent {
 			for _, grp := range pCmd.MutuallyExclusiveFlags {
 				if err := grp.check(cmd); err != nil {
-					if onUsageError := findOnUsageError(cmd); onUsageError != nil {
-						err = onUsageError(ctx, cmd, err, cmd.parent != nil)
-						err = cmd.handleExitCoder(ctx, err)
-					} else {
-						fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
-						if cmd.parent == nil {
-							_ = ShowRootCommandHelp(cmd)
-						} else {
-							if err := ShowCommandHelp(ctx, cmd.parent, cmd.Name); err != nil {
-								_ = ShowSubcommandHelp(cmd)
-							}
-						}
-					}
-					return ctx, err
+					return cmd.handleUsageError(ctx, err)
 				}
 			}
 		}
@@ -451,7 +438,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		requiredErr = err
 	}
 	if requiredErr != nil {
-		return cmd.handleRequiredError(ctx, requiredErr)
+		return cmd.handleUsageError(ctx, requiredErr)
 	}
 
 	// Run the command action.
@@ -471,7 +458,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 			if err != nil {
 				tracef("calling with %[1]v (cmd=%[2]q)", err, cmd.Name)
 				if _, ok := err.(*errRequiredArguments); ok {
-					return cmd.handleRequiredError(ctx, err)
+					return cmd.handleUsageError(ctx, err)
 				}
 				if onUsageError := findOnUsageError(cmd); onUsageError != nil {
 					err = onUsageError(ctx, cmd, err, cmd.parent != nil)
@@ -496,17 +483,19 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	return ctx, deferErr
 }
 
-func (cmd *Command) handleRequiredError(ctx context.Context, err error) (context.Context, error) {
+func (cmd *Command) handleUsageError(ctx context.Context, err error) (context.Context, error) {
 	cmd.isInError = true
 	if onUsageError := findOnUsageError(cmd); onUsageError != nil {
 		err = onUsageError(ctx, cmd, err, cmd.parent != nil)
 		err = cmd.handleExitCoder(ctx, err)
 	} else {
 		fmt.Fprintf(cmd.Root().ErrWriter, "Incorrect Usage: %s\n\n", err.Error())
-		if cmd.parent == nil {
-			_ = ShowRootCommandHelp(cmd)
-		} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
-			_ = ShowSubcommandHelp(cmd)
+		if !cmd.hideHelp() {
+			if cmd.parent == nil {
+				_ = ShowRootCommandHelp(cmd)
+			} else if helpErr := ShowCommandHelp(ctx, cmd.parent, cmd.Name); helpErr != nil {
+				_ = ShowSubcommandHelp(cmd)
+			}
 		}
 	}
 	return ctx, err
