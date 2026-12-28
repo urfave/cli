@@ -128,27 +128,14 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
-	// Parsing and dispatch may both need the match for the first positional
-	// argument. A custom matcher should see that argument only once.
-	var matchedCommand *Command
-	var matchErr error
-	var resolved bool
-	resolveFirstCommand := func(name string) (*Command, error) {
-		if !resolved {
-			matchedCommand, matchErr = cmd.findCommand(name)
-			resolved = true
-		}
-		return matchedCommand, matchErr
-	}
-
+	p := parser{cmd: cmd, rest: args, args: []string{}}
+	cmd.initAppliedFlags()
 	if cmd.SkipFlagParsing {
-		cmd.initAppliedFlags()
-		cmd.parsedArgs = args
+		p.keepRest()
 	} else {
-		cmd.parsedArgs, err = cmd.parseFlags(args, resolveFirstCommand)
+		err = p.parse()
 	}
-
-	tracef("using post-parse arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
+	cmd.parsedArgs = &stringSliceArgs{p.args}
 
 	// Completion ignores what does not parse, so that it still works.
 	if shouldRunCompletion(cmd) {
@@ -176,12 +163,12 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
-	if cmd.After != nil && !cmd.Root().shellCompletion {
+	if cmd.After != nil && !cmd.completing() {
 		// ctx is the variable, so that After gets its last value.
 		defer func() { deferErr = cmd.runAfter(ctx, deferErr) }()
 	}
 
-	subCmd, err := cmd.selectSubcommand(resolveFirstCommand)
+	subCmd, err := cmd.selectSubcommand(&p)
 	if err != nil {
 		return ctx, cmd.handleExitCoder(ctx, err)
 	}
@@ -189,7 +176,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	case subCmd != nil:
 		tracef("running sub-command %[1]q with arguments %[2]q (cmd=%[3]q)", subCmd.Name, cmd.Args(), cmd.Name)
 		ctx, err = subCmd.run(ctx, cmd.Args().Slice())
-	case cmd.Root().shellCompletion:
+	case cmd.completing():
 		// An exact name or alias can defer completion to a child that a
 		// custom matcher then rejects. If dispatch found no child, complete
 		// here before reaching the command or flag actions.
@@ -208,7 +195,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 
 // prepare sets up cmd, and the whole graph if cmd is its root, and resets the
 // state of the last run. It returns the arguments to parse.
-func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Context, Args, error) {
+func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Context, []string, error) {
 	cmd.setupDefaults(osArgs)
 
 	if cmd.StopOnNthArg != nil && *cmd.StopOnNthArg < 0 {
@@ -263,8 +250,7 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 		}
 	}
 
-	var args Args = &stringSliceArgs{osArgs}
-	return ctx, &stringSliceArgs{args.Tail()}, nil
+	return ctx, (&stringSliceArgs{osArgs}).Tail(), nil
 }
 
 // readSources gives the flags that the command line did not set their value
@@ -274,7 +260,7 @@ func (cmd *Command) readSources(flags ...Flag) error {
 	for _, f := range flags {
 		cmd.setMultiValueParsingConfig(f)
 		wasSet := f.IsSet()
-		if err := f.PostParse(); err != nil && !cmd.Root().shellCompletion {
+		if err := f.PostParse(); err != nil && !cmd.completing() {
 			return err
 		}
 		if !wasSet && f.IsSet() {
@@ -315,10 +301,10 @@ func (cmd *Command) showHelpOrVersion(ctx context.Context) (_ context.Context, s
 // selectSubcommand returns the subcommand that the arguments select, or nil if
 // cmd itself has to run. If it is the default command, its name becomes the
 // first argument.
-func (cmd *Command) selectSubcommand(resolve func(string) (*Command, error)) (*Command, error) {
+func (cmd *Command) selectSubcommand(p *parser) (*Command, error) {
 	hasArgs := cmd.parsedArgs.Present()
 	if hasArgs {
-		if subCmd, err := resolve(cmd.parsedArgs.First()); subCmd != nil || err != nil {
+		if subCmd, err := p.firstCommand(cmd.parsedArgs.First()); subCmd != nil || err != nil {
 			return subCmd, err
 		}
 	}

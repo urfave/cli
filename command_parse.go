@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"fmt"
+	"errors"
 	"slices"
 	"strings"
 	"unicode"
@@ -15,250 +15,216 @@ func (name undefinedFlagError) Error() string {
 	return "flag provided but not defined: -" + string(name)
 }
 
-const argumentNotProvidedErrMsg = "flag needs an argument: "
+// parser sets the flags of one command from its arguments, and finds out which
+// arguments are left for the command or belong to a subcommand.
+type parser struct {
+	cmd *Command
+	// the arguments that are not parsed yet
+	rest []string
+	// the arguments that are no flags of cmd
+	args []string
 
-func (cmd *Command) parseFlags(args Args, resolveFirstCommand func(string) (*Command, error)) (Args, error) {
-	tracef("parsing flags from arguments %[1]q (cmd=%[2]q)", args, cmd.Name)
+	// what firstCommand returns, once it is known
+	first    *Command
+	firstErr error
+	hasFirst bool
+}
 
-	cmd.initAppliedFlags()
+// firstCommand returns the subcommand that the first argument selects. Parsing
+// and dispatch may both need it, and a custom matcher should see that argument
+// only once.
+func (p *parser) firstCommand(name string) (*Command, error) {
+	if !p.hasFirst {
+		p.first, p.firstErr = p.cmd.findCommand(name)
+		p.hasFirst = true
+	}
+	return p.first, p.firstErr
+}
 
-	posArgs := []string{}
-	for rargs := args.Slice(); len(rargs) > 0; rargs = rargs[1:] {
-		// Check if we've reached the Nth argument and should stop flag parsing.
-		// This comes before the empty arg and "--" checks below, so that an
-		// empty arg or "--" after the Nth argument is passed through as is.
-		if cmd.StopOnNthArg != nil && len(posArgs) == *cmd.StopOnNthArg {
-			// Append current arg and all remaining args without parsing
-			posArgs = append(posArgs, rargs[0:]...)
-			return &stringSliceArgs{posArgs}, nil
-		}
+// parse parses arguments until none are left, or until the rest is not for this
+// parser. An error leaves the arguments before the wrong one in p.args.
+func (p *parser) parse() error {
+	tracef("parsing flags from arguments %[1]q (cmd=%[2]q)", p.rest, p.cmd.Name)
 
-		firstArg := strings.TrimSpace(rargs[0])
-		if len(firstArg) == 0 {
-			posArgs = append(posArgs, rargs[0])
-			continue
-		}
-
-		// stop parsing once we see a "--"
-		if firstArg == "--" {
-			// In shell completion mode, preserve "--" so that completion can detect
-			// when the user is completing "--" itself vs. completing after "--".
-			// The default command parses these args again, so it needs the "--"
-			// too, unless they start with the name of a subcommand to run instead.
-			hasDefault := cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
-			subCmdNext := false
-			if len(posArgs) == 0 && len(rargs) > 1 {
-				// resolve the name the way the dispatch in run does, which
-				// also reports an ambiguous prefix
-				subCmd, err := cmd.findCommand(rargs[1])
-				subCmdNext = subCmd != nil || err != nil
+	for len(p.rest) > 0 {
+		// The trimmed copy only classifies the argument. The action receives
+		// the argument itself, byte for byte.
+		token := strings.TrimSpace(p.rest[0])
+		switch n := p.cmd.StopOnNthArg; {
+		case n != nil && len(p.args) == *n:
+			// This comes before anything else, so that an empty argument or
+			// "--" after the Nth argument is passed through as is.
+			p.keepRest()
+		case token == "" || token == "-":
+			p.keep()
+		case token == "--":
+			p.keepTerminated()
+		case p.isFlag(token):
+			if err := p.parseFlag(token); err != nil {
+				return err
 			}
-			if cmd.Root().shellCompletion || (hasDefault && !subCmdNext) {
-				posArgs = append(posArgs, firstArg)
-			}
-			posArgs = append(posArgs, rargs[1:]...)
-			return &stringSliceArgs{posArgs}, nil
-		}
-
-		// handle positional args
-		if firstArg[0] != '-' {
-			// positional argument probably
-
-			// Only the exact first positional argument can select a command
-			// (see run), so a later argument that happens to be a command
-			// name must not stop flag parsing.
-			if len(posArgs) == 0 && cmd.selectsCommand(rargs, resolveFirstCommand) {
-				posArgs = append(posArgs, rargs...)
-				return &stringSliceArgs{posArgs}, nil
-			}
-
-			// firstArg is a trimmed copy that classifies the argument; the
-			// argument itself is what the action receives, byte for byte.
-			posArgs = append(posArgs, rargs[0])
-			continue
-		}
-
-		numMinuses := 1
-		if firstArg == "-" {
-			posArgs = append(posArgs, rargs[0])
-			continue
-		}
-
-		shortOptionHandling := cmd.useShortOptionHandling()
-
-		// stop parsing -- as short flags
-		if firstArg[1] == '-' {
-			numMinuses++
-			shortOptionHandling = false
-		} else if firstRune, _ := utf8.DecodeRuneInString(firstArg[1:]); !unicode.IsLetter(firstRune) &&
-			!startsWithFlag(cmd.appliedFlags, firstArg[1:], firstRune, shortOptionHandling) {
-			// this is not a flag, e.g. a negative number
-			// It can be a flag of the default command, or the name of a
-			// command: they parse the rest.
-			if cmd.defaultCommandHasFlag(firstArg[1:], firstRune) ||
-				(len(posArgs) == 0 && cmd.selectsCommand(rargs, resolveFirstCommand)) {
-				posArgs = append(posArgs, rargs...)
-				return &stringSliceArgs{posArgs}, nil
-			}
-			posArgs = append(posArgs, rargs[0])
-			continue
-		}
-
-		tracef("parseFlags (shortOptionHandling=%[1]v)", shortOptionHandling)
-
-		flagName := firstArg[numMinuses:]
-		flagVal := ""
-		flagName, _, valFromEqual := strings.Cut(flagName, "=")
-		if valFromEqual {
-			// Classify the flag using the trimmed token, but leave value
-			// whitespace handling to the flag's value parser.
-			_, flagVal, _ = strings.Cut(rargs[0], "=")
-		}
-
-		f := findFlag(cmd.appliedFlags, flagName)
-		// found a flag matching given flagName
-		if f != nil {
-			tracef("Trying flag type (fName=%[1]q) (type=%[2]T)", flagName, f)
-			if fb, ok := f.(boolFlag); ok && fb.IsBoolFlag() {
-				if flagVal == "" && !valFromEqual {
-					flagVal = "true"
-				}
-				if err := cmd.set(flagName, f, flagVal); err != nil {
-					return &stringSliceArgs{posArgs}, err
-				}
-				continue
-			}
-
-			// not a bool flag so need to get the next arg
-			if flagVal == "" && !valFromEqual {
-				if len(rargs) == 1 {
-					// In shell completion mode, preserve the flag so that DefaultCompleteWithFlags can use it
-					// as lastArg and offer suggestions for it.
-					if cmd.Root().shellCompletion {
-						posArgs = append(posArgs, rargs...)
-						return &stringSliceArgs{posArgs}, nil
-					}
-					return &stringSliceArgs{posArgs}, fmt.Errorf("%s%s", argumentNotProvidedErrMsg, firstArg)
-				}
-				flagVal = rargs[1]
-				rargs = rargs[1:]
-			}
-
-			if err := cmd.set(flagName, f, flagVal); err != nil {
-				return &stringSliceArgs{posArgs}, err
-			}
-
-			continue
-		}
-
-		// no flag lookup found and short handling is disabled
-		if !shortOptionHandling {
-			// In shell completion mode, preserve the partial flag so that DefaultCompleteWithFlags can use it
-			// as lastArg and offer suggestions that match the prefix.
-			if cmd.Root().shellCompletion {
-				posArgs = append(posArgs, rargs...)
-				return &stringSliceArgs{posArgs}, nil
-			}
-			// When DefaultCommand is set, pass unknown flags through as positional args
-			// so the default command can handle them (fixes #2249)
-			if cmd.DefaultCommand != "" {
-				posArgs = append(posArgs, rargs...)
-				return &stringSliceArgs{posArgs}, nil
-			}
-			return &stringSliceArgs{posArgs}, undefinedFlagError(flagName)
-		}
-
-		// ranging over flagName yields byte offsets, so the last flag starts
-		// where its rune starts, which is not len-1 for a multi-byte rune
-		_, lastSize := utf8.DecodeLastRuneInString(flagName)
-		lastIndex := len(flagName) - lastSize
-
-		// every flag of the group has to exist before any of them is set,
-		// otherwise a group holding an unknown flag is reported by whichever
-		// of its flags happens to be examined first
-		for index, c := range flagName {
-			if sf := findFlag(cmd.appliedFlags, string(c)); sf == nil {
-				if index == 0 && cmd.DefaultCommand != "" {
-					posArgs = append(posArgs, rargs...)
-					return &stringSliceArgs{posArgs}, nil
-				}
-				// Preserve an incomplete group for the completion callback,
-				// just as an unknown single flag is preserved above.
-				if cmd.Root().shellCompletion {
-					posArgs = append(posArgs, rargs...)
-					return &stringSliceArgs{posArgs}, nil
-				}
-				return &stringSliceArgs{posArgs}, undefinedFlagError(flagName)
-			}
-		}
-
-		// try to split the flags
-		for index, c := range flagName {
-			// the check above has already found every flag of the group
-			sf := findFlag(cmd.appliedFlags, string(c))
-			if fb, ok := sf.(boolFlag); ok && fb.IsBoolFlag() {
-				// the value after "=" belongs to the last flag of the group,
-				// so a bool flag before it is just set
-				fv := "true"
-				if index == lastIndex && valFromEqual {
-					fv = flagVal
-				}
-				if err := cmd.set(string(c), sf, fv); err != nil {
-					return &stringSliceArgs{posArgs}, err
-				}
-			} else if index == lastIndex { // last flag can take an arg
-				// as with a single flag, an explicit "=" with nothing after
-				// it is an empty value, not a request to read the next arg
-				if flagVal == "" && !valFromEqual {
-					if len(rargs) == 1 {
-						if cmd.Root().shellCompletion {
-							posArgs = append(posArgs, rargs...)
-							return &stringSliceArgs{posArgs}, nil
-						}
-						return &stringSliceArgs{posArgs}, fmt.Errorf("%s-%c", argumentNotProvidedErrMsg, c)
-					}
-					flagVal = rargs[1]
-					rargs = rargs[1:]
-				}
-				if err := cmd.set(string(c), sf, flagVal); err != nil {
-					return &stringSliceArgs{posArgs}, err
-				}
-			} else {
-				// only the last flag of a group can take an argument, so a flag
-				// that needs one has nothing to read it from here
-				if cmd.Root().shellCompletion {
-					posArgs = append(posArgs, rargs...)
-					return &stringSliceArgs{posArgs}, nil
-				}
-				return &stringSliceArgs{posArgs}, fmt.Errorf("%s-%c", argumentNotProvidedErrMsg, c)
-			}
+		case p.isDefaultCommandFlag(token) || p.selectsCommand():
+			p.keepRest()
+		default:
+			p.keep()
 		}
 	}
 
-	tracef("returning-2 (cmd=%[1]q) args %[2]q", cmd.Name, posArgs)
-	return &stringSliceArgs{posArgs}, nil
+	tracef("parsed positional arguments %[1]q (cmd=%[2]q)", p.args, p.cmd.Name)
+	return nil
 }
 
-// selectsCommand reports whether args starts with the name or abbreviation of a
-// child command, which then parses the flags after it.
-func (cmd *Command) selectsCommand(args []string, resolve func(string) (*Command, error)) bool {
-	return cmd.Command(args[0]) != nil || (len(args) > 1 && cmd.matchesCommandPrefix(args[0], resolve))
+// keep takes the next argument as a positional argument.
+func (p *parser) keep() {
+	p.args = append(p.args, p.rest[0])
+	p.rest = p.rest[1:]
 }
 
-func (cmd *Command) matchesCommandPrefix(arg string, resolve func(string) (*Command, error)) bool {
-	if !cmd.PrefixMatchCommands || cmd.Root().shellCompletion {
+// keepRest ends the parsing. It leaves the next argument and all after it to
+// somebody else: the subcommand, the default command, the action, or shell
+// completion, which needs an incomplete flag as the last argument to suggest
+// something for it.
+func (p *parser) keepRest() {
+	p.args = append(p.args, p.rest...)
+	p.rest = nil
+}
+
+// keepTerminated takes the arguments after a "--", which are no flags.
+func (p *parser) keepTerminated() {
+	cmd := p.cmd
+	// The default command parses these arguments again, so it needs the "--"
+	// too, unless they start with the name of a subcommand to run instead.
+	keepTerminator := cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
+	if len(p.args) == 0 && len(p.rest) > 1 {
+		// Resolve the name the way the dispatch does, which also reports an
+		// ambiguous prefix.
+		if subCmd, err := cmd.findCommand(p.rest[1]); subCmd != nil || err != nil {
+			keepTerminator = false
+		}
+	}
+	// Completion has to tell "--" itself from an argument after it.
+	if keepTerminator || cmd.completing() {
+		p.args = append(p.args, "--")
+	}
+	p.rest = p.rest[1:]
+	p.keepRest()
+}
+
+// isFlag reports whether the token is a flag, defined or not. A single dash
+// before something other than a letter, as in a negative number, starts a flag
+// only if cmd has one with that name.
+func (p *parser) isFlag(token string) bool {
+	if token[0] != '-' {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(token[1:])
+	return first == '-' || unicode.IsLetter(first) ||
+		startsWithFlag(p.cmd.appliedFlags, token[1:], p.cmd.useShortOptionHandling())
+}
+
+// isDefaultCommandFlag reports whether the token, which is no flag of cmd, is
+// one of the default command.
+func (p *parser) isDefaultCommandFlag(token string) bool {
+	if token[0] != '-' || p.cmd.DefaultCommand == "" {
+		return false
+	}
+	dc := p.cmd.Command(p.cmd.DefaultCommand)
+	return dc != nil && startsWithFlag(dc.allFlags(), token[1:], dc.useShortOptionHandling())
+}
+
+// startsWithFlag reports whether a single-dash argument, given without its
+// dash, names one of the flags. With short option handling, a group such as
+// "-46" names a flag when its first flag does.
+func startsWithFlag(flags []Flag, arg string, shortOptionHandling bool) bool {
+	name, _, _ := strings.Cut(arg, "=")
+	first, _ := utf8.DecodeRuneInString(arg)
+	return findFlag(flags, name) != nil ||
+		shortOptionHandling && findFlag(flags, string(first)) != nil
+}
+
+// parseFlag sets the flag that the token names, or each flag of a group.
+func (p *parser) parseFlag(token string) error {
+	cmd := p.cmd
+	name, isLong := strings.CutPrefix(token[1:], "-")
+	name, _, hasValue := strings.Cut(name, "=")
+	// Whether to trim the value is up to the flag.
+	_, value, _ := strings.Cut(p.rest[0], "=")
+	shortOptionHandling := !isLong && cmd.useShortOptionHandling()
+	tracef("parsing flag %[1]q (shortOptionHandling=%[2]v)", name, shortOptionHandling)
+
+	// An exact name wins over a group.
+	names := []string{name}
+	isGroup := shortOptionHandling && findFlag(cmd.appliedFlags, name) == nil
+	if isGroup {
+		names = nil
+		for _, r := range name {
+			names = append(names, string(r))
+		}
+	}
+
+	// Every flag of a group has to exist before any of them is set. Otherwise
+	// the error for a group with an undefined flag would depend on the others.
+	for i, n := range names {
+		if findFlag(cmd.appliedFlags, n) != nil {
+			continue
+		}
+		if cmd.completing() || i == 0 && cmd.DefaultCommand != "" {
+			p.keepRest()
+			return nil
+		}
+		return undefinedFlagError(name)
+	}
+
+	for i, n := range names {
+		f := findFlag(cmd.appliedFlags, n)
+		isLast := i == len(names)-1
+		v := "true"
+		switch {
+		case isLast && hasValue:
+			// An explicit "=" with nothing after it is an empty value.
+			v = value
+		case isBoolFlag(f):
+		case isLast && len(p.rest) > 1:
+			v = p.rest[1]
+			p.rest = p.rest[1:]
+		case cmd.completing():
+			p.keepRest()
+			return nil
+		case isGroup:
+			// Only the last flag of a group can take an argument.
+			return errors.New("flag needs an argument: -" + n)
+		default:
+			return errors.New("flag needs an argument: " + token)
+		}
+		if err := cmd.set(n, f, v); err != nil {
+			return err
+		}
+	}
+	p.rest = p.rest[1:]
+	return nil
+}
+
+func isBoolFlag(f Flag) bool {
+	bf, ok := f.(boolFlag)
+	return ok && bf.IsBoolFlag()
+}
+
+// selectsCommand reports whether the next argument is the first one and the
+// name or abbreviation of a subcommand, which then parses the flags after it. A
+// later argument that happens to be the name of a command does not stop flag
+// parsing.
+func (p *parser) selectsCommand() bool {
+	return len(p.args) == 0 &&
+		(p.cmd.Command(p.rest[0]) != nil || len(p.rest) > 1 && p.matchesCommandPrefix(p.rest[0]))
+}
+
+func (p *parser) matchesCommandPrefix(arg string) bool {
+	cmd := p.cmd
+	if !cmd.PrefixMatchCommands || cmd.completing() {
 		return false
 	}
 	hasPrefix := func(child *Command) bool {
-		if strings.HasPrefix(child.Name, arg) {
-			return true
-		}
-		for _, alias := range child.Aliases {
-			if strings.HasPrefix(alias, arg) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(child.Names(), func(name string) bool { return strings.HasPrefix(name, arg) })
 	}
 	// The suggestion may be a fuzzy match. Only a literal name or alias prefix
 	// hands the remaining flags to a child.
@@ -271,32 +237,6 @@ func (cmd *Command) matchesCommandPrefix(arg string, resolve func(string) (*Comm
 	}
 	// The flags after an ambiguous prefix are not for this command either.
 	// Leave them alone, so that the dispatch in run reports the prefix.
-	child, err := resolve(arg)
+	child, err := p.firstCommand(arg)
 	return err != nil || (child != nil && hasPrefix(child))
-}
-
-// defaultCommandHasFlag reports whether a single-dash argument, given without
-// its dash, names a flag of the default command. See startsWithFlag.
-func (cmd *Command) defaultCommandHasFlag(arg string, firstRune rune) bool {
-	if cmd.DefaultCommand == "" {
-		return false
-	}
-	dc := cmd.Command(cmd.DefaultCommand)
-	return dc != nil && startsWithFlag(dc.allFlags(), arg, firstRune, dc.useShortOptionHandling())
-}
-
-// startsWithFlag reports whether a single-dash argument, given without its
-// dash, names one of the flags even though it does not start with a letter, as
-// "-4" does when a flag is named "4". With short option handling, a group
-// such as "-46" names a flag when its first flag does.
-func startsWithFlag(flags []Flag, arg string, firstRune rune, shortOptionHandling bool) bool {
-	name, _, _ := strings.Cut(arg, "=")
-	for _, f := range flags {
-		names := f.Names()
-		if slices.Contains(names, name) ||
-			(shortOptionHandling && slices.Contains(names, string(firstRune))) {
-			return true
-		}
-	}
-	return false
 }

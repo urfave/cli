@@ -520,6 +520,11 @@ func (cmd *Command) checkVersion() bool {
 	return !isBool || v
 }
 
+// completing reports whether this run is a completion request.
+func (cmd *Command) completing() bool {
+	return cmd.Root().shellCompletion
+}
+
 // takeCompletionFlag removes the flag that the completion scripts add as the
 // last argument, and records whether this run of the root command is a
 // completion request. A script always adds it at the end, maybe after a flag
@@ -549,7 +554,7 @@ func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
 }
 
 func shouldRunCompletion(cmd *Command) bool {
-	if !cmd.Root().shellCompletion {
+	if !cmd.completing() {
 		return false
 	}
 
