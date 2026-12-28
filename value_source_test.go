@@ -460,6 +460,17 @@ func TestValueSourceMapListError(t *testing.T) {
 	assert.Equal(t, []int8{10, 8}, cmd.Int8Slice("f"))
 }
 
+// A pointer that only leads back to itself has no text of its own.
+func TestValueSourceMapEndlessPointer(t *testing.T) {
+	var endless any
+	endless = &endless
+	src := NewMapValueSource("key", NewMapSource("map", map[any]any{"key": []any{endless}}))
+
+	text, ok := src.Lookup()
+	assert.True(t, ok)
+	assert.Regexp(t, `^\[0x[0-9a-f]+\]$`, text)
+}
+
 // A key without a value, such as "port:" in YAML, is not found.
 func TestValueSourceMapNil(t *testing.T) {
 	tests := []struct {

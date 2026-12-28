@@ -264,12 +264,13 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// lacks, such as *url.URL, is left as it is. A pointer that only leads back
 	// to itself has no value.
 	rv := reflect.ValueOf(v)
-	seen := map[uintptr]bool{}
+	if isEndless(rv) {
+		return "", false
+	}
 	for rv.Kind() == reflect.Pointer {
-		if rv.IsNil() || seen[rv.Pointer()] {
+		if rv.IsNil() {
 			return "", false
 		}
-		seen[rv.Pointer()] = true
 		elem := rv.Elem().Interface()
 		if losesMethod[fmt.Formatter](v, elem) || losesMethod[error](v, elem) || losesMethod[fmt.Stringer](v, elem) {
 			break

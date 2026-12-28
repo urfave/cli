@@ -107,6 +107,9 @@ func appendScalar(b []byte, v reflect.Value) ([]byte, error) {
 
 	switch k {
 	case kindPointer:
+		if isEndless(v) {
+			return nil, errors.New("pointer without a value")
+		}
 		return appendScalar(b, v.Elem())
 	case kindBool:
 		return strconv.AppendBool(b, v.Bool()), nil
@@ -137,6 +140,22 @@ func appendScalar(b []byte, v reflect.Value) ([]byte, error) {
 		return nil, errNested
 	}
 	return nil, fmt.Errorf("JSON has no %s", v.Type())
+}
+
+// isEndless reports whether v only leads back to itself, as after "x = &x" for an
+// x of type any.
+func isEndless(v reflect.Value) bool {
+	seen := map[uintptr]bool{}
+	for toKind(v.Kind()) == kindPointer {
+		if v.Kind() == reflect.Pointer {
+			if seen[v.Pointer()] {
+				return true
+			}
+			seen[v.Pointer()] = true
+		}
+		v = v.Elem()
+	}
+	return false
 }
 
 func appendFloat(b []byte, f float64, bits int) ([]byte, error) {
