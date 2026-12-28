@@ -295,6 +295,46 @@ func TestCompletionSubcommand(t *testing.T) {
 	}
 }
 
+func TestCompletionAbbreviatedSubcommand(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"del", "--fo"}, want: "--force\n"},
+		{args: []string{"del", "x"}, want: "leaf\n"},
+		{args: []string{"--verbose", "del", "--fo"}, want: "--force\n"},
+		{args: []string{"del", "le", "--de"}, want: "--deep\n"},
+		// A flag that does not parse, or asks for help, changes nothing.
+		{args: []string{"--help", "del", "x", "--count=abc", "--fo"}, want: "--force\n"},
+		// The last word is the one being completed.
+		{args: []string{"del"}, want: "delete\ndescribe\n"},
+		// An ambiguous abbreviation is no error here.
+		{args: []string{"de", "--ver"}, want: "--verbose\n"},
+		{args: []string{"nope", "--ver"}, want: "--verbose\n"},
+		{args: []string{"--", "del", "--fo"}},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			assert.Equal(t, tt.want, tabComplete(t, &Command{
+				PrefixMatchCommands: true,
+				HideHelpCommand:     true,
+				Flags:               []Flag{&BoolFlag{Name: "verbose", Local: true}, &IntFlag{Name: "count"}},
+				Action:              failAction,
+				Commands: []*Command{
+					{
+						Name:                "delete",
+						PrefixMatchCommands: true,
+						HideHelpCommand:     true,
+						Flags:               []Flag{&BoolFlag{Name: "force", Local: true}},
+						Commands:            []*Command{{Name: "leaf", Flags: []Flag{&BoolFlag{Name: "deep"}}}},
+					},
+					{Name: "describe"},
+				},
+			}, tt.args...))
+		})
+	}
+}
+
 // A help or version flag before the subcommand prints nothing.
 func TestCompletionAfterHelpOrVersionFlag(t *testing.T) {
 	t.Setenv("APP_HELP", "true")

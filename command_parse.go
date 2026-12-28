@@ -226,7 +226,7 @@ func (p *parser) selectsCommand() bool {
 
 func (p *parser) matchesCommandPrefix(arg string) bool {
 	cmd := p.cmd
-	if !cmd.PrefixMatchCommands || cmd.completing() {
+	if !cmd.PrefixMatchCommands {
 		return false
 	}
 	hasPrefix := func(child *Command) bool { return child.nameWithPrefix(arg) != "" }
