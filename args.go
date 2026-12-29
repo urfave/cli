@@ -141,7 +141,7 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 
 	if len(s) > 0 {
 		if err := value.Set(s[0]); err != nil {
-			return s, fmt.Errorf("invalid value %q for argument %s: %v", s[0], a.Name, err)
+			return s, fmt.Errorf("invalid value %q for argument %s: %w", s[0], a.Name, err)
 		}
 		t = typedValue[T](value.Get())
 		tracef("set arg %[1]q to %[2]v", a.Name, t)
@@ -222,7 +222,7 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 
 	for _, arg := range s {
 		if err := value.Set(arg); err != nil {
-			return s, fmt.Errorf("invalid value %q for argument %s: %v", arg, a.Name, err)
+			return s, fmt.Errorf("invalid value %q for argument %s: %w", arg, a.Name, err)
 		}
 		tracef("set arg %[1]q to %[2]v", a.Name, value.Get())
 		values = append(values, typedValue[T](value.Get()))
