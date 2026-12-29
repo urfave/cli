@@ -634,6 +634,49 @@ func TestParseCommandName(t *testing.T) {
 	}
 }
 
+func TestParseCollectUnknownFlags(t *testing.T) {
+	cases := []struct {
+		args    []string
+		unknown []string
+		name    string
+		verbose bool
+		pos     []string
+	}{
+		{args: []string{"--name", "a", "--extra", "file"}, unknown: []string{"--extra"}, name: "a", pos: []string{"file"}},
+		{args: []string{"--extra=file", "--name=a"}, unknown: []string{"--extra=file"}, name: "a"},
+		{args: []string{"-v", "-z"}, unknown: []string{"-z"}, verbose: true},
+		{args: []string{"-vz"}, unknown: []string{"-vz"}},
+	}
+	for _, tc := range cases {
+		c := &Command{
+			CollectUnknownFlags:    true,
+			UseShortOptionHandling: true,
+			Flags: []Flag{
+				&StringFlag{Name: "name"},
+				&BoolFlag{Name: "v"},
+			},
+			Action: func(context.Context, *Command) error { return nil },
+		}
+		mustRun(t, c, tc.args...)
+		assert.Equal(t, tc.unknown, c.UnknownFlags, "%v", tc.args)
+		if len(tc.pos) == 0 {
+			assert.Empty(t, c.Args().Slice(), "%v", tc.args)
+		} else {
+			assert.Equal(t, tc.pos, c.Args().Slice(), "%v", tc.args)
+		}
+		if tc.name != "" {
+			assert.Equal(t, tc.name, c.String("name"), "%v", tc.args)
+		} else {
+			assert.False(t, c.IsSet("name"), "%v", tc.args)
+		}
+		assert.Equal(t, tc.verbose, c.Bool("v"), "%v", tc.args)
+	}
+
+	errCmd := &Command{Flags: []Flag{&StringFlag{Name: "name"}}, Action: func(context.Context, *Command) error { return nil }}
+	_, err := run(t, errCmd, "--extra")
+	assert.EqualError(t, err, "flag provided but not defined: -extra")
+}
+
 func TestParseSkipFlagParsing(t *testing.T) {
 	for _, args := range [][]string{
 		{"a", "b"},
