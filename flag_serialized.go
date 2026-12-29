@@ -384,8 +384,15 @@ func tokenText(tok string) (string, error) {
 	if !isString(tok) {
 		return tok, nil
 	}
+	// JSON permits escaping a slash, Go string literals do not. Consume
+	// escaped backslashes in pairs so a literal backslash survives.
+	if strings.Contains(tok, "\\/") {
+		tok = slashEscapes.Replace(tok)
+	}
 	return strconv.Unquote(tok)
 }
+
+var slashEscapes = strings.NewReplacer("\\\\", "\\\\", "\\/", "/")
 
 // isNumber reports whether tok is a number in JSON, which has fewer forms than
 // strconv.ParseFloat reads.

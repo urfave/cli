@@ -207,6 +207,15 @@ func TestMapValueSourceMarshalers(t *testing.T) {
 	}
 }
 
+func TestMapValueSourceEscapedSlashes(t *testing.T) {
+	list := jsonList{`["a\/b", "a\\/b", "a\\\/b"]`}
+	cmd := &Command{Flags: []Flag{
+		&StringSliceFlag{Name: "paths", Sources: mapSourceValue(list)},
+	}}
+	mustRun(t, cmd)
+	assert.Equal(t, []string{"a/b", `a\/b`, `a\/b`}, cmd.StringSlice("paths"))
+}
+
 // JSON has no form for these floats, so they are written as text.
 func TestMapFlagSerializedNotFinite(t *testing.T) {
 	dict := NewMapBase[float64, NoConfig, floatValue[float64]](map[string]float64{"a": math.Inf(1), "b": math.Inf(-1), "c": 1.5, "d": math.NaN()})
