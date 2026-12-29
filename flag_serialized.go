@@ -232,7 +232,12 @@ func serializeList(list any, nested func(i int) string) (string, error) {
 		// nil, or bytes in base64
 		return string(text), nil
 	}
+	return serializeElements(v, nested)
+}
 
+// serializeElements is serializeList for a list without a JSON of its own. It
+// writes bytes as numbers.
+func serializeElements(v reflect.Value, nested func(i int) string) (string, error) {
 	b := []byte{'['}
 	for i := range v.Len() {
 		if i > 0 {

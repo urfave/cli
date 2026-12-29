@@ -339,10 +339,15 @@ func (formatterFloat) Format(s fmt.State, _ rune) { fmt.Fprint(s, "formatter") }
 func (stringerFloat) String() string              { return "stringer" }
 func (errorFloat) Error() string                  { return "error" }
 
+type formattedBytes []byte
+
+func (formattedBytes) String() string { return "5,6" }
+
 func TestValueSourceMapValue(t *testing.T) {
 	// A slice flag gets its elements in a serialized form, which must keep them.
 	tricky := []string{"a,b", `he said "hi"`, `back\slash`, "emoji 🎉", "", "[brackets]", "line\nbreak", "tab\there"}
 	type point struct{ X int }
+	type percentiles []uint8
 	type limit float64
 	type ratio float32
 
@@ -368,6 +373,11 @@ func TestValueSourceMapValue(t *testing.T) {
 
 		{"ints", &IntSliceFlag{Name: "f", Sources: mapSourceValue([]any{80, 443})}, []int{80, 443}},
 		{"array", &IntSliceFlag{Name: "f", Sources: mapSourceValue([2]int{80, 443})}, []int{80, 443}},
+		{"bytes to a byte slice", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue([]uint8{0, 10, 255}), Config: IntegerConfig{Base: 2}}, []uint8{0, 10, 255}},
+		{"bytes to ints", &IntSliceFlag{Name: "f", Sources: mapSourceValue([]uint8{50, 90})}, []int{50, 90}},
+		{"named byte slice", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue(percentiles{50, 90, 99})}, []uint8{50, 90, 99}},
+		{"byte slice with a String method", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue(formattedBytes{1, 2})}, []uint8{5, 6}},
+		{"empty byte slice", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue([]byte{}), Value: []byte{1}}, []byte{}},
 		{"strings", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]string{"x", "y"})}, []string{"x", "y"}},
 		{"special characters", &StringSliceFlag{Name: "f", Sources: mapSourceValue(tricky)}, tricky},
 		{"empty list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]any{})}, []string{}},
@@ -377,8 +387,8 @@ func TestValueSourceMapValue(t *testing.T) {
 
 		// The internal form of a list must not reach a flag that can't read it.
 		{"list to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]string{"x", "y"})}, "x,y"},
-		{"bytes to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, "[1 2]"},
-		{"bytes to a list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, []string{"[1 2]"}},
+		{"bytes to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, "1,2"},
+		{"bytes to a list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, []string{"1", "2"}},
 		{"structs to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]any{point{1}})}, "[{X:1}]"},
 	}
 	for _, tt := range tests {
