@@ -2,6 +2,7 @@ package cli
 
 import (
 	"strconv"
+	"strings"
 	"unsafe"
 )
 
@@ -43,6 +44,16 @@ func (i intValue[T]) ToString(b T) string {
 // Below functions are to satisfy the flag.Value interface
 
 func (i *intValue[T]) Set(s string) error {
+	// A serialized bare number is a value from a typed source, not digits
+	// written in IntegerConfig.Base. Decimal 10 with Base 2 is 10, not 2.
+	if text, ok := strings.CutPrefix(s, slPfx()); ok {
+		var parsed T
+		if err := decodeScalar(strings.TrimSpace(text), &parsed); err != nil {
+			return err
+		}
+		*i.val = parsed
+		return nil
+	}
 	v, err := strconv.ParseInt(s, i.base, int(unsafe.Sizeof(T(0))*8))
 	if err != nil {
 		return err

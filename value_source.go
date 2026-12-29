@@ -282,6 +282,15 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	if !ok || v == nil {
 		return "", false
 	}
+	// An integer from a map is a value, not digits in the flag's input base.
+	// The serialized form is decoded as a decimal number. A string is left as
+	// text, so an environment-style "10" with Base 2 is still binary.
+	if rv.CanInt() {
+		return slPfx() + strconv.FormatInt(rv.Int(), 10), true
+	}
+	if rv.CanUint() {
+		return slPfx() + strconv.FormatUint(rv.Uint(), 10), true
+	}
 	k, _ := kindOf(v)
 	if (k == kindSlice || k == kindMap) && rv.IsNil() {
 		return "", false

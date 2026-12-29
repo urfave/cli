@@ -2,6 +2,7 @@ package cli
 
 import (
 	"strconv"
+	"strings"
 	"unsafe"
 )
 
@@ -38,6 +39,14 @@ func (i uintValue[T]) ToString(b T) string {
 // Below functions are to satisfy the flag.Value interface
 
 func (i *uintValue[T]) Set(s string) error {
+	if text, ok := strings.CutPrefix(s, slPfx()); ok {
+		var parsed T
+		if err := decodeScalar(strings.TrimSpace(text), &parsed); err != nil {
+			return err
+		}
+		*i.val = parsed
+		return nil
+	}
 	v, err := strconv.ParseUint(s, i.base, int(unsafe.Sizeof(T(0))*8))
 	if err != nil {
 		return err

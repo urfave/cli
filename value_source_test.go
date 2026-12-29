@@ -414,6 +414,35 @@ func TestValueSourceMapNonFiniteFloats(t *testing.T) {
 	}
 }
 
+func TestValueSourceMapIntegerBase(t *testing.T) {
+	base2 := IntegerConfig{Base: 2}
+	base16 := IntegerConfig{Base: 16}
+	tests := []struct {
+		name    string
+		flag    Flag
+		want    any
+		wantErr string
+	}{
+		{"base 2 keeps the decimal value", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue(10)}, 10, ""},
+		{"base 16 keeps the decimal value", &IntFlag{Name: "n", Config: base16, Sources: mapSourceValue(255)}, 255, ""},
+		{"int8 overflow stays an error", &Int8Flag{Name: "n", Config: base2, Value: 7, Sources: mapSourceValue(1000)}, int8(7), "cannot unmarshal number 1000"},
+		{"text is still read in the base", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue("10")}, 2, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			_, err := run(t, cmd)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				assert.Equal(t, tt.want, cmd.Value("n"))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cmd.Value("n"))
+		})
+	}
+}
+
 func TestValueSourceMapTimestamp(t *testing.T) {
 	want := time.Date(2020, time.January, 2, 3, 4, 5, 600, time.FixedZone("", 2*60*60))
 	cmd := &Command{Flags: []Flag{&TimestampFlag{
