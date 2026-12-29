@@ -13,7 +13,7 @@ The following shells are supported
  - bash
  - zsh
  - fish
- - powershell
+ - powershell (subcommand: `pwsh`)
 
 Enabling auto complete requires 2 things
 
@@ -186,33 +186,48 @@ func main() {
 
 #### ZSH Support
 
-Adding the following lines to
-your ZSH configuration file (usually `.zshrc`) will allow the auto-completion to
+Adding the following line to
+your ZSH configuration file (usually `~/.zshrc`) will allow the auto-completion to
 persist across new shells:
 
 ```sh-session
-$ PROG=<myprogram>
-$ source path/to/autocomplete/zsh_autocomplete
+$ source <(greet completion zsh)
 ```
 
 #### ZSH default auto-complete example
 ![](../../images/default-zsh-autocomplete.gif)
 
+#### Fish Support
+
+Save the completion script to your Fish completions directory so Fish loads it
+automatically in new shells:
+
+```sh-session
+$ greet completion fish > ~/.config/fish/completions/greet.fish
+```
+
 #### PowerShell Support
 
-Generate the completion script as save it to `<my program>.ps1` . This file can be moved to 
-anywhere in your file system.  The location of script does not matter, only the file name of the
-script has to match the your program's binary name.
+Generate the completion script using the `pwsh` subcommand (the subcommand name is
+`pwsh`, not `powershell`) and save it to `greet.ps1`:
+
+```sh-session
+$ greet completion pwsh > greet.ps1
+```
+
+This file can be moved anywhere in your file system. The location of the script
+does not matter, only that the `.ps1` file name matches your program's binary name
+(the script derives the command name from its own file name).
 
 To activate it, enter:
 
 ```powershell
-& path/to/autocomplete/<my program>.ps1
+& path/to/greet.ps1
 ```
 
 To persist across new shells, open the PowerShell profile (with `code $profile`
 or `notepad $profile`) and add the line:
 
 ```powershell
-& path/to/autocomplete/<my program>.ps1
+& path/to/greet.ps1
 ```
