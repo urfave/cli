@@ -11,7 +11,8 @@ type ShellCompleteFunc func(context.Context, *Command)
 type BeforeFunc func(context.Context, *Command) (context.Context, error)
 
 // AfterFunc is an action that executes after any subcommands are run and have
-// finished. The AfterFunc is run even if Action() panics.
+// finished. The AfterFunc is run even if Action() panics, but not if the run
+// ends before the BeforeFunc gets its turn.
 type AfterFunc func(context.Context, *Command) error
 
 // ActionFunc is the action to execute when no subcommands are specified

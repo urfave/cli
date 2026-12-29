@@ -175,7 +175,7 @@ func TestMutuallyExclusiveFlagsAfter(t *testing.T) {
 	}, "--json", "--yaml")
 
 	require.Error(t, err)
-	assert.True(t, afterRan)
+	assert.False(t, afterRan) // Before did not run either
 }
 
 func TestMutuallyExclusiveFlagsCategory(t *testing.T) {

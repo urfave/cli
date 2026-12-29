@@ -147,13 +147,7 @@ func TestMultiValueFlagValidationUsageError(t *testing.T) {
 			assert.Equal(t, tt.wantCmd, gotCmd)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.want, dest)
-			// As after any other usage error, only the commands before the
-			// innermost one clean up.
-			if len(tt.args) == 2 {
-				assert.Empty(t, ranAfter)
-			} else {
-				assert.Equal(t, []string{"app"}, ranAfter)
-			}
+			assert.Empty(t, ranAfter) // no Before ran either
 		})
 	}
 }
@@ -168,12 +162,12 @@ func TestMultiValueFlagValidationBeforeCallbacks(t *testing.T) {
 		wantErr string
 	}{
 		{args: []string{"-l", "a", "--undefined"}, want: 1, wantErr: "flag provided but not defined: -undefined"},
-		{args: []string{"-l", "a", "sub", "--undefined"}, want: 2, wantErr: "flag provided but not defined: -undefined"},
-		{args: []string{"-l", "a", "source"}, want: 1, wantErr: "could not parse"},
-		{args: []string{"source", "-l", "a"}, want: 1, wantErr: "could not parse"},
-		{args: []string{"-l", "a", "setup"}, want: 1, wantErr: "StopOnNthArg must be non-negative"},
-		{args: []string{"-l", "a", "s"}, want: 2, wantErr: `Command "s" is ambiguous`},
-		{args: []string{"-l", "a", "help", "sub"}, want: 2, wantErr: `invalid value "a" for flag -l`},
+		{args: []string{"-l", "a", "sub", "--undefined"}, want: 1, wantErr: "flag provided but not defined: -undefined"},
+		{args: []string{"-l", "a", "source"}, wantErr: "could not parse"},
+		{args: []string{"source", "-l", "a"}, wantErr: "could not parse"},
+		{args: []string{"-l", "a", "setup"}, wantErr: "StopOnNthArg must be non-negative"},
+		{args: []string{"-l", "a", "s"}, want: 1, wantErr: `Command "s" is ambiguous`},
+		{args: []string{"-l", "a", "help", "sub"}, want: 1, wantErr: `invalid value "a" for flag -l`},
 		{args: []string{"-l", "a", "--help"}},
 		{args: []string{"-l", "a", "sub", "--help"}},
 		{args: []string{"-l", "a", completionFlag}, want: 2},
