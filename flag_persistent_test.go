@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -206,6 +207,184 @@ func TestPersistentFlagReplacesSource(t *testing.T) {
 
 		assert.Equal(t, []string{"c", "d"}, tags)
 	})
+}
+
+type failingPostParseFlag struct{ *StringFlag }
+
+func (failingPostParseFlag) PostParse() error { return errors.New("post parse failed") }
+
+type ignoreBadSourceFlag struct{ *IntFlag }
+
+func (f ignoreBadSourceFlag) PostParse() error {
+	_ = f.IntFlag.PostParse()
+	return nil
+}
+
+// A bad value from Sources fails the run only if no command line replaced it.
+func TestPersistentFlagInvalidSourceValueInSubcommand(t *testing.T) {
+	const envErr = `from environment variable "APP_VALUE" for flag`
+
+	port := func() Flag { return &IntFlag{Name: "port", Sources: EnvVars("APP_VALUE")} }
+	portValue := func(cmd *Command) any { return cmd.Int("port") }
+	actionRan := []string{"root before", "action", "sub after", "root after"}
+
+	tests := []struct {
+		name    string
+		env     string
+		flag    func() Flag
+		args    []string
+		value   func(*Command) any
+		want    any
+		wantRan []string
+		wantErr string
+		// needs the built-in completion command
+		needsCompletion bool
+	}{
+		{name: "replaced after subcommand", env: "oops", flag: port, args: []string{"sub", "--port", "80"}, value: portValue, want: 80, wantRan: actionRan},
+		{name: "replaced after nested subcommand", env: "oops", flag: port, args: []string{"sub", "leaf", "--port", "80"}, value: portValue, want: 80, wantRan: actionRan},
+		{
+			name:    "partly parsed slice is discarded",
+			env:     "1,oops",
+			flag:    func() Flag { return &IntSliceFlag{Name: "ports", Sources: EnvVars("APP_VALUE")} },
+			args:    []string{"sub", "--ports", "80"},
+			value:   func(cmd *Command) any { return cmd.IntSlice("ports") },
+			want:    []int{80},
+			wantRan: actionRan,
+		},
+		{
+			name: "value rejected by validator",
+			env:  "-1",
+			flag: func() Flag {
+				return &IntFlag{Name: "port", Sources: EnvVars("APP_VALUE"), OnlyOnce: true, Validator: func(v int) error {
+					if v < 0 {
+						return errors.New("negative port")
+					}
+					return nil
+				}}
+			},
+			args:    []string{"sub", "--port", "80"},
+			value:   portValue,
+			want:    80,
+			wantRan: actionRan,
+		},
+		{
+			name:    "bool with inverse",
+			env:     "oops",
+			flag:    func() Flag { return &BoolWithInverseFlag{Name: "color", Sources: EnvVars("APP_VALUE")} },
+			args:    []string{"sub", "--no-color"},
+			value:   func(cmd *Command) any { return cmd.Bool("color") },
+			want:    false,
+			wantRan: actionRan,
+		},
+		{name: "subcommand help", env: "oops", flag: port, args: []string{"sub", "--help"}},
+		{name: "help command", env: "oops", flag: port, args: []string{"help", "sub"}, wantRan: []string{"root before", "root after"}},
+		{name: "completion command", env: "oops", flag: port, args: []string{"completion", "bash"}, wantRan: []string{"root before", "root after"}, needsCompletion: true},
+		{name: "shell completion", env: "oops", flag: port, args: []string{"sub", completionFlag}, wantRan: []string{"root before"}},
+		{
+			name:    "error ignored by custom flag",
+			env:     "oops",
+			flag:    func() Flag { return ignoreBadSourceFlag{port().(*IntFlag)} },
+			args:    []string{"sub"},
+			value:   portValue,
+			want:    0,
+			wantRan: actionRan,
+		},
+		{name: "no subcommand", env: "oops", flag: port, wantErr: envErr},
+		{name: "not replaced", env: "oops", flag: port, args: []string{"sub"}, wantErr: envErr},
+		{name: "not replaced in nested subcommand", env: "oops", flag: port, args: []string{"sub", "leaf"}, wantErr: envErr},
+		{
+			name:    "subcommand parse error",
+			env:     "oops",
+			flag:    port,
+			args:    []string{"sub", "--unknown"},
+			wantRan: []string{"root after"},
+			wantErr: "flag provided but not defined: -unknown",
+		},
+		{
+			name:    "local flag",
+			env:     "oops",
+			flag:    func() Flag { return &IntFlag{Name: "port", Sources: EnvVars("APP_VALUE"), Local: true} },
+			args:    []string{"sub"},
+			wantErr: envErr,
+		},
+		{
+			name:    "other PostParse error is not deferred",
+			flag:    func() Flag { return failingPostParseFlag{&StringFlag{Name: "name"}} },
+			args:    []string{"sub"},
+			wantErr: "post parse failed",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if test.needsCompletion && !completionSupported {
+				t.Skip("built with urfave_cli_no_completion")
+			}
+			t.Setenv("APP_VALUE", test.env)
+
+			var got any
+			var ran []string
+			action := func(_ context.Context, cmd *Command) error {
+				ran = append(ran, "action")
+				if test.value != nil {
+					got = test.value(cmd)
+				}
+				return nil
+			}
+			after := func(_ context.Context, cmd *Command) error {
+				ran = append(ran, cmd.Name+" after")
+				return nil
+			}
+			cmd := &Command{
+				Name:                  "root",
+				EnableShellCompletion: true,
+				Flags:                 []Flag{test.flag()},
+				After:                 after,
+				Before: func(ctx context.Context, _ *Command) (context.Context, error) {
+					ran = append(ran, "root before")
+					return ctx, nil
+				},
+				Commands: []*Command{
+					{
+						Name:     "sub",
+						Action:   action,
+						After:    after,
+						Commands: []*Command{{Name: "leaf", Action: action}},
+					},
+				},
+			}
+
+			_, err := run(t, cmd, test.args...)
+
+			assert.Equal(t, test.wantRan, ran)
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestCommandReuseAfterInvalidSourceValue(t *testing.T) {
+	var got int
+	cmd := &Command{
+		Name:  "app",
+		Flags: []Flag{&IntFlag{Name: "value", Sources: EnvVars("APP_V")}},
+		Action: func(_ context.Context, cmd *Command) error {
+			got = cmd.Int("value")
+			return nil
+		},
+	}
+
+	t.Setenv("APP_V", "oops")
+	_, err := run(t, cmd)
+	require.ErrorContains(t, err, `could not parse "oops" as int value from environment variable "APP_V" for flag value`)
+
+	t.Setenv("APP_V", "7")
+	mustRun(t, cmd)
+	assert.Equal(t, 7, got)
 }
 
 func TestPersistentFlagAction(t *testing.T) {

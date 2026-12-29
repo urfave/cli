@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -150,8 +151,17 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
-	if err := cmd.readSources(cmd.allFlags()...); err != nil {
-		return ctx, err
+	cmd.sourceErrs = nil
+	for _, f := range cmd.allFlags() {
+		if err := cmd.readSources(f); err != nil {
+			// A bad Sources value is reported after the subcommands have
+			// parsed their arguments, as they may replace it.
+			sf, ok := f.(sourceFlag)
+			if !ok || !sf.isFromSource() {
+				return ctx, err
+			}
+			cmd.sourceErrs = append(cmd.sourceErrs, sourceError{flag: sf, err: err})
+		}
 	}
 
 	if cmd.After != nil {
@@ -264,6 +274,19 @@ func (cmd *Command) readSources(flags ...Flag) error {
 	return nil
 }
 
+// unreplacedSourceError returns the error of the first flag, from the root down
+// to cmd, that still holds a Sources value it could not use.
+func (cmd *Command) unreplacedSourceError() error {
+	for _, c := range commandChain(cmd) {
+		for _, se := range c.sourceErrs {
+			if se.flag.isFromSource() {
+				return se.err
+			}
+		}
+	}
+	return nil
+}
+
 // showHelpOrVersion shows what the help or version flag asks for, if one does.
 func (cmd *Command) showHelpOrVersion(ctx context.Context) (_ context.Context, shown bool, _ error) {
 	// Both are checked before the Sources of every flag are read, so read
@@ -315,6 +338,12 @@ func (cmd *Command) selectSubcommand(p *parser) (*Command, error) {
 // execute runs cmd, the innermost command: the checks of the command line, the
 // callbacks of its lineage from the root down, and its action.
 func (cmd *Command) execute(ctx context.Context) (context.Context, error) {
+	if !cmd.isBuiltin() {
+		if err := cmd.unreplacedSourceError(); err != nil {
+			return ctx, err
+		}
+	}
+
 	// Only the innermost command checks the mutually exclusive flags of its
 	// ancestors: a subcommand parses the inherited flags that follow its name,
 	// so an ancestor that checked its group before dispatching would not see
@@ -390,6 +419,10 @@ func (cmd *Command) parseArguments() error {
 // runAfter runs After, unless a flag asked for help, and adds its error to err.
 func (cmd *Command) runAfter(ctx context.Context, err error) error {
 	if ctx.Value(helpShownKey{}) != nil {
+		return err
+	}
+	// A bad Sources value ended the run before Before was called.
+	if sourceErr := cmd.unreplacedSourceError(); sourceErr != nil && errors.Is(err, sourceErr) {
 		return err
 	}
 	afterErr := cmd.handleExitCoder(ctx, cmd.After(ctx, cmd))
