@@ -112,3 +112,38 @@ func TestHelpNindentFunc(t *testing.T) {
 		assert.Equal(t, tt.want, nindent(tt.spaces, tt.input))
 	}
 }
+
+func TestHelpCustomVisibleFlagTemplates(t *testing.T) {
+	cmd := &Command{
+		Name: "app",
+		Flags: []Flag{
+			&StringFlag{Name: "config", Aliases: []string{"c"}, Usage: "config file", Category: "Global"},
+		},
+	}
+	sub := &Command{Name: "sub"}
+	cmd.appendCommand(sub)
+	sub.Flags = []Flag{
+		&BoolFlag{Name: "force", Aliases: []string{"f"}, Usage: "force it", Local: true},
+	}
+
+	t.Run("flags", func(t *testing.T) {
+		swap(t, &VisibleFlagTemplate, `{{range .VisibleFlags}}{{join .Names "|"}}={{.GetUsage}};{{end}}`)
+		var out bytes.Buffer
+		DefaultPrintHelpCustom(&out, `{{template "visibleFlagTemplate" .}}`, sub, nil)
+		assert.Equal(t, "force|f=force it;", out.String())
+	})
+
+	t.Run("persistent flags", func(t *testing.T) {
+		swap(t, &VisiblePersistentFlagTemplate, `{{range .VisiblePersistentFlags}}{{join .Names "|"}}={{.GetUsage}};{{end}}`)
+		var out bytes.Buffer
+		DefaultPrintHelpCustom(&out, `{{template "visiblePersistentFlagTemplate" .}}`, sub, nil)
+		assert.Equal(t, "config|c=config file;", out.String())
+	})
+
+	t.Run("flag categories", func(t *testing.T) {
+		swap(t, &VisibleFlagCategoryTemplate, `{{range .VisibleFlagCategories}}{{range .Flags}}{{join .Names "|"}};{{end}}{{end}}`)
+		var out bytes.Buffer
+		DefaultPrintHelpCustom(&out, `{{template "visibleFlagCategoryTemplate" .}}`, cmd, nil)
+		assert.Equal(t, "config|c;", out.String())
+	})
+}

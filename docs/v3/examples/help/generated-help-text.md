@@ -16,6 +16,11 @@ are exposed as variables `RootCommandHelpTemplate`, `CommandHelpTemplate`, and
 `SubcommandHelpTemplate` which may be reassigned or augmented, and full override is
 possible by assigning a compatible func to the `cli.HelpPrinter` variable, e.g.:
 
+The flag lists can be customized separately with `VisibleFlagTemplate`,
+`VisiblePersistentFlagTemplate`, and `VisibleFlagCategoryTemplate`. Each is
+executed with the `*cli.Command` being rendered, so a template can read
+`.Names` and `.GetUsage` from the flags it ranges over.
+
 <!-- {
   "output": "Ha HA.  I pwnd the help!!1"
 } -->

@@ -185,6 +185,27 @@ var UsageCommandHelp = "Shows a list of commands or help for one command"
 var VersionPrinter = DefaultPrintVersion
     VersionPrinter prints the version for the root Command.
 
+var VisibleFlagCategoryTemplate = `{{range $ci, $c := .VisibleFlagCategories}}{{if $ci}}
+{{end}}
+   {{if .Name}}{{.Name}}
+
+   {{end}}{{range $i, $e := .Flags}}{{if $i}}
+   {{end}}{{hangingIndent $e.String 6}}{{end}}{{end}}`
+    VisibleFlagCategoryTemplate is the text template for the categorized flags
+    of a command. The template is executed with a Command.
+
+var VisibleFlagTemplate = `{{range $i, $e := .VisibleFlags}}
+   {{wrap $e.String 6}}{{end}}`
+    VisibleFlagTemplate is the text template for the flags of a command. Replace
+    it to change how the default help templates render flags. The template is
+    executed with a Command.
+
+var VisiblePersistentFlagTemplate = `{{range $i, $e := .VisiblePersistentFlags}}
+   {{wrap $e.String 6}}{{end}}`
+    VisiblePersistentFlagTemplate is the text template for the persistent flags
+    shown in the GLOBAL OPTIONS section of a command's help. The template is
+    executed with a Command.
+
 
 FUNCTIONS
 

@@ -119,7 +119,7 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 	w := tabwriter.NewWriter(out, 1, 8, 2, ' ', 0)
 	t := template.Must(template.New("help").Funcs(funcMap).Parse(templ))
 
-	for _, named := range namedTemplates {
+	for _, named := range namedTemplates() {
 		template.Must(t.New(named.name).Parse(named.text))
 	}
 
