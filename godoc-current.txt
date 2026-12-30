@@ -602,6 +602,10 @@ type Command struct {
 	// cli.go uses text/template to render templates. You can
 	// render custom help text by setting this variable.
 	CustomHelpTemplate string `json:"-"`
+	// AlignFlagUsage aligns the usage text of flags in a second column and
+	// wraps long usage at that column. The setting of the root command applies
+	// to the help of all of its commands.
+	AlignFlagUsage bool `json:"alignFlagUsage"`
 	// Run the command whose name or alias starts with the given argument. An
 	// exact name or alias always wins. If several commands match, none of them
 	// runs and Run returns an error. Hidden commands count only if no visible
