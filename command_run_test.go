@@ -1377,6 +1377,10 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 		{name: "trailing newline", input: "a\n", want: []string{"a"}},
 		{name: "trailing whitespace", input: "a \t\r\n\u2003", want: []string{"a"}},
 		{name: "lines", input: "a\n\nb\n", want: []string{"a", "b"}},
+		{name: "non-UTF-8 filename", input: "caf\xe9.txt\n", want: []string{"caf\xe9.txt"}},
+		{name: "quoted non-UTF-8 filename", input: "\"caf\xe9 notes.txt\"", want: []string{"caf\xe9 notes.txt"}},
+		{name: "incomplete rune at EOF", input: "a\xe2\x82", want: []string{"a\xe2\x82"}},
+		{name: "valid Unicode", input: "café-\uFFFD.txt", want: []string{"café-\uFFFD.txt"}},
 		{name: "after the command line", input: "a", args: []string{"", "b"}, want: []string{"", "b", "a"}},
 		{name: "quotes", input: `"a b" c`, want: []string{"a b", "c"}},
 		{name: "quoted newline", input: "\"a\n  b\"", want: []string{"a\n  b"}},
@@ -1481,6 +1485,7 @@ func TestRunReadFlagsFromStdin(t *testing.T) {
 			want:  `100 100.1 ["a" "b\n  c\nd"]`,
 		},
 		{name: "quoted value", input: `--strings="a b" --strings=c`, want: `0 0 ["a b" "c"]`},
+		{name: "non-UTF-8 flag value", input: "--strings=\"caf\xe9 notes.txt\"", want: `0 0 ["caf\xe9 notes.txt"]`},
 		{name: "empty quoted value before a flag", input: `--strings "" --int=100`, want: `100 0 [""]`},
 		{name: "double dash", input: "--int 100 --\n--float 100.1 --strings a", want: `100 0 []`},
 		{name: "unclosed quote", input: "--strings\n\"\na\n", want: `0 0 ["a"]`},
@@ -1516,7 +1521,7 @@ func TestRunReadFlagsFromStdin(t *testing.T) {
 
 func TestRunReadArgsFromStdinError(t *testing.T) {
 	errRead := errors.New("read failed")
-	for _, input := range []string{"", "a", "a\n"} {
+	for _, input := range []string{"", "a", "a\n", "a\xe2\x82"} {
 		t.Run(strconv.Quote(input), func(t *testing.T) {
 			out, err := run(t, &Command{
 				ReadArgsFromStdin: true,
