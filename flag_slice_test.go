@@ -343,6 +343,7 @@ func TestSliceFlagSerializedElements(t *testing.T) {
 		{name: "empty array", serialized: `[]`, want: []string{}},
 		{name: "null", serialized: `null`},
 		{name: "null element", serialized: `[80,null]`, wantErr: `null element in "[80,null]"`},
+		{name: "trailing comma", serialized: `[1,]`, wantErr: `empty element in "[1,]"`},
 		{name: "empty element", serialized: `[1,,2]`, wantErr: `empty element in "[1,,2]"`},
 		{name: "object", serialized: `{"a":1}`, wantErr: `"{\"a\":1}" is not a JSON array`},
 		{name: "nested object", serialized: `[{"a":1}]`, wantErr: `"{\"a\":1}" is not a scalar`},
