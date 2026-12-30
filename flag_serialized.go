@@ -547,19 +547,28 @@ func decodeScalar(tok string, p any) error {
 }
 
 // scalarSourceText returns the comma-joined text of a list from a map or
-// struct source, without the internal serialization prefix. Slice flags use
-// it only in errors; other flags parse it.
+// struct source, without the internal serialization prefix. Slice and map flags
+// parse the list itself; other flags parse this text.
 func scalarSourceText(val string) string {
-	s, ok := strings.CutPrefix(val, slPfx())
+	texts, ok := listTexts(val)
 	if !ok {
 		return val
 	}
+	return strings.Join(texts, defaultSliceFlagSeparator)
+}
+
+// listTexts returns the text of each element if val is a serialized list.
+func listTexts(val string) ([]string, bool) {
+	s, ok := strings.CutPrefix(val, slPfx())
+	if !ok {
+		return nil, false
+	}
 	elems, err := splitList(s)
 	if err != nil {
-		return val
+		return nil, false
 	}
 	for i, tok := range elems {
 		elems[i], _ = tokenText(tok)
 	}
-	return strings.Join(elems, defaultSliceFlagSeparator)
+	return elems, true
 }
