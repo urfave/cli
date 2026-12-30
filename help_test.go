@@ -97,6 +97,19 @@ func TestHelpTopic(t *testing.T) {
 	}
 }
 
+// The default command does not get the arguments after the help flag, so a name
+// after "--" is still a topic.
+func TestHelpTopicAfterTerminator(t *testing.T) {
+	swap(t, &HelpPrinter, printHelpTopic)
+
+	for _, defaultCommand := range []string{"", "build"} {
+		assert.Equal(t, "command: app deploy", mustRun(t, &Command{
+			DefaultCommand: defaultCommand,
+			Commands:       []*Command{{Name: "build"}, {Name: "deploy"}},
+		}, "--help", "--", "deploy"))
+	}
+}
+
 // An abbreviation that runs a command shows its help too.
 func TestHelpTopicPrefixMatch(t *testing.T) {
 	swap(t, &HelpPrinter, printHelpTopic)

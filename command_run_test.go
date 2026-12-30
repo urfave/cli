@@ -1326,16 +1326,41 @@ func TestRunSuggestCommandFuncIsSuggestCommand(t *testing.T) {
 	}
 }
 
+func TestRunSuggestCommandFuncAfterTerminator(t *testing.T) {
+	for _, defaultCommand := range []string{"", "build"} {
+		var asked []string
+		out := mustRun(t, &Command{
+			DefaultCommand: defaultCommand,
+			SuggestCommandFunc: func(_ []*Command, name string) string {
+				asked = append(asked, name)
+				return "deploy"
+			},
+			Commands: []*Command{
+				{Name: "build", Action: printArgs},
+				{Name: "deploy", Action: printArgs},
+			},
+		}, "--", "depl", "x")
+
+		assert.Equal(t, []string{"depl"}, asked)
+		assert.Equal(t, `app deploy ["x"]`, out)
+	}
+}
+
 func TestRunSuggestCommandFuncSkipped(t *testing.T) {
 	for _, args := range [][]string{
 		{"--help", "depl", "x"},
 		{"--version", "depl", "x"},
+		{"--help", "--", "depl"},
+		{"--version", "--", "depl"},
+		{"--", "depl", completionFlag},
 	} {
-		t.Run(args[0], func(t *testing.T) {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var asked []string
 			mustRun(t, &Command{
-				Version:             "1.0",
-				PrefixMatchCommands: true,
+				DefaultCommand:        "deploy",
+				EnableShellCompletion: true,
+				Version:               "1.0",
+				PrefixMatchCommands:   true,
 				SuggestCommandFunc: func(_ []*Command, name string) string {
 					asked = append(asked, name)
 					return name
