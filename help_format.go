@@ -125,3 +125,32 @@ func offsetCommands(cmds []*Command, fixed int) int {
 	}
 	return longest + fixed
 }
+
+// splitFlagString splits the text that FlagStringer returns into the name and
+// usage columns. A custom FlagStringer may not use a tab; then the whole text
+// belongs to the name column.
+func splitFlagString(flag Flag) (name, usage string) {
+	name, usage, _ = strings.Cut(flag.String(), "\t")
+	return name, usage
+}
+
+// flagName returns the name column of flag in help output.
+func flagName(flag Flag) string {
+	name, _ := splitFlagString(flag)
+	return name
+}
+
+// flagUsage returns the usage column of flag in help output.
+func flagUsage(flag Flag) string {
+	_, usage := splitFlagString(flag)
+	return usage
+}
+
+// offsetFlags returns the width of the longest flag name column plus fixed.
+func offsetFlags(flags []Flag, fixed int) int {
+	longest := 0
+	for _, flag := range flags {
+		longest = max(longest, utf8.RuneCountInString(flagName(flag)))
+	}
+	return longest + fixed
+}

@@ -745,6 +745,7 @@ func TestCommandMarshalJSON(t *testing.T) {
 	assert.JSONEq(t, `{
 		"name": "app",
 		"aliases": ["a"],
+		"alignFlagUsage": false,
 		"usage": "usage",
 		"usageText": "usage text",
 		"argsUsage": "args usage",
@@ -753,7 +754,7 @@ func TestCommandMarshalJSON(t *testing.T) {
 		"defaultCommand": "sub",
 		"category": "category",
 		"commands": [{
-			"name": "sub", "aliases": null, "usage": "", "usageText": "", "argsUsage": "", "version": "",
+			"name": "sub", "aliases": null, "usage": "", "usageText": "", "argsUsage": "", "version": "", "alignFlagUsage": false,
 			"description": "", "defaultCommand": "", "category": "", "commands": null, "flags": null,
 			"hideHelp": false, "hideHelpCommand": false, "hideVersion": false, "hidden": false,
 			"deprecated": "", "authors": null, "copyright": "", "metadata": null,

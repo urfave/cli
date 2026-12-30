@@ -16,6 +16,10 @@ are exposed as variables `RootCommandHelpTemplate`, `CommandHelpTemplate`, and
 `SubcommandHelpTemplate` which may be reassigned or augmented, and full override is
 possible by assigning a compatible func to the `cli.HelpPrinter` variable, e.g.:
 
+Set `AlignFlagUsage` on the root command to align each flag's usage in a
+second column and wrap long usage at that column. The default layout is
+unchanged when the field is false.
+
 <!-- {
   "output": "Ha HA.  I pwnd the help!!1"
 } -->

@@ -893,3 +893,91 @@ func TestHelpWriteError(t *testing.T) {
 	require.NoError(t, cmd.Run(t.Context(), []string{"app", "--help"}))
 	assert.Equal(t, "CLI TEMPLATE ERROR: &errors.errorString{s:\"closed\"}\n", errOut.String())
 }
+
+func TestHelpAlignFlagUsage(t *testing.T) {
+	cmd := &Command{
+		Name:           "app",
+		AlignFlagUsage: true,
+		Flags: []Flag{
+			&StringFlag{Name: "short", Usage: "short usage"},
+			&StringFlag{Name: "very-long-flag", Usage: "this usage text is long enough to wrap at the description column and continue"},
+		},
+	}
+	swap(t, &HelpPrinter, wrapHelpAt(50))
+	assert.Equal(t, `NAME:
+   app - A new cli application
+
+USAGE:
+   app [global options]
+
+GLOBAL OPTIONS:
+   --short string           short usage
+   --very-long-flag string  this usage text is
+                            long enough to wrap at
+                            the description column
+                            and continue
+   --help, -h               show help
+`, mustRun(t, cmd, "--help"))
+}
+
+func TestHelpAlignFlagUsageCategories(t *testing.T) {
+	cmd := &Command{
+		Name:           "app",
+		AlignFlagUsage: true,
+		Flags: []Flag{
+			&StringFlag{Name: "short", Usage: "short usage", Category: "First"},
+			&StringFlag{Name: "very-long-flag", Usage: "this usage text is long enough to wrap", Category: "First"},
+			&BoolFlag{Name: "other", Usage: "other usage", Category: "Second"},
+		},
+	}
+	swap(t, &HelpPrinter, wrapHelpAt(50))
+	assert.Equal(t, `NAME:
+   app - A new cli application
+
+USAGE:
+   app [global options]
+
+GLOBAL OPTIONS:
+   --help, -h  show help
+
+   First
+
+   --short string           short usage
+   --very-long-flag string  this usage text is
+                            long enough to wrap
+
+   Second
+
+   --other  other usage
+`, mustRun(t, cmd, "--help"))
+}
+
+func TestHelpAlignFlagUsageFromRoot(t *testing.T) {
+	root := &Command{
+		Name:           "app",
+		AlignFlagUsage: true,
+		Flags:          []Flag{&StringFlag{Name: "token", Usage: "auth token"}},
+	}
+	root.Commands = []*Command{{
+		Name: "run",
+		Flags: []Flag{
+			&StringFlag{Name: "config", Usage: "config file", Local: true},
+			&BoolFlag{Name: "verbose", Usage: "verbose output", Local: true},
+		},
+	}}
+	swap(t, &HelpPrinter, wrapHelpAt(40))
+	assert.Equal(t, `NAME:
+   app run
+
+USAGE:
+   app run [options]
+
+OPTIONS:
+   --config string  config file
+   --verbose        verbose output
+   --help, -h       show help
+
+GLOBAL OPTIONS:
+   --token string  auth token
+`, mustRun(t, root, "run", "--help"))
+}

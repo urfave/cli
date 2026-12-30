@@ -199,14 +199,23 @@ func (h *helpRenderer) flags(title string) {
 				h.WriteString("\n")
 			}
 			h.WriteString("\n   ")
+			flags := cat.Flags()
+			column := 0
+			if h.cmd.Root().AlignFlagUsage {
+				column = offsetFlags(flags, 5)
+			}
 			if cat.Name() != "" {
 				h.WriteString(cat.Name() + "\n\n   ")
 			}
-			for i, f := range cat.Flags() {
+			for i, f := range flags {
 				if i > 0 {
 					h.WriteString("\n   ")
 				}
-				h.WriteString(hangingIndent(f.String(), 6))
+				if column == 0 {
+					h.WriteString(hangingIndent(f.String(), 6))
+				} else {
+					h.writeFlag(f, column)
+				}
 			}
 		}
 	} else if flags := h.cmd.VisibleFlags(); len(flags) > 0 {
@@ -227,9 +236,27 @@ func (h *helpRenderer) persistentFlags() {
 // visibleFlags implements visibleFlagTemplate
 // and visiblePersistentFlagTemplate.
 func (h *helpRenderer) visibleFlags(flags []Flag) {
-	for _, f := range flags {
-		h.WriteString("\n   " + h.wrap(f.String(), 6))
+	column := 0
+	if h.cmd.Root().AlignFlagUsage {
+		column = offsetFlags(flags, 5)
 	}
+	for _, f := range flags {
+		h.WriteString("\n   ")
+		if column == 0 {
+			h.WriteString(h.wrap(f.String(), 6))
+		} else {
+			h.writeFlag(f, column)
+		}
+	}
+}
+
+// writeFlag writes one flag without its three-space line prefix, with its
+// usage in the given column.
+func (h *helpRenderer) writeFlag(f Flag, column int) {
+	name, usage := splitFlagString(f)
+	h.WriteString(name)
+	h.WriteString(strings.Repeat(" ", column-offset(name, 3)))
+	h.WriteString(h.wrap(usage, column))
 }
 
 // printableValue formats v the same way text/template prints a value.

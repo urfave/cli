@@ -112,6 +112,9 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 		"hangingIndent":  hangingIndent,
 		"offset":         offset,
 		"offsetCommands": offsetCommands,
+		"offsetFlags":    offsetFlags,
+		"flagName":       flagName,
+		"flagUsage":      flagUsage,
 	}
 	maps.Copy(funcMap, customFuncs)
 	funcMap["wrap"] = wrapFunc(customFuncs)
@@ -119,7 +122,11 @@ func DefaultPrintHelpCustom(out io.Writer, templ string, data any, customFuncs m
 	w := tabwriter.NewWriter(out, 1, 8, 2, ' ', 0)
 	t := template.Must(template.New("help").Funcs(funcMap).Parse(templ))
 
-	for _, named := range namedTemplates {
+	alignFlags := false
+	if cmd, ok := data.(*Command); ok {
+		alignFlags = cmd.Root().AlignFlagUsage
+	}
+	for _, named := range namedTemplates(alignFlags) {
 		template.Must(t.New(named.name).Parse(named.text))
 	}
 
