@@ -264,6 +264,12 @@ func TestMultiErrorErrors(t *testing.T) {
 	assert.Equal(t, errs, err.Errors())
 }
 
+func TestMultiErrorErrorSkipsNil(t *testing.T) {
+	err := newMultiError(errors.New("a"), nil, errors.New("b"))
+
+	assert.EqualError(t, err, "a\nb")
+}
+
 func TestMultiErrorUnwrap(t *testing.T) {
 	errA, errB := errors.New("a"), errors.New("b")
 	pathErr := &fs.PathError{Op: "close", Path: "x", Err: fs.ErrPermission}

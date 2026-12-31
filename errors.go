@@ -32,9 +32,11 @@ type multiError []error
 
 // Error implements the error interface.
 func (m *multiError) Error() string {
-	errs := make([]string, len(*m))
-	for i, err := range *m {
-		errs[i] = err.Error()
+	errs := make([]string, 0, len(*m))
+	for _, err := range *m {
+		if err != nil {
+			errs = append(errs, err.Error())
+		}
 	}
 
 	return strings.Join(errs, "\n")
