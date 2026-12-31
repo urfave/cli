@@ -617,14 +617,14 @@ func TestMapValueSourcePointerValues(t *testing.T) {
 		want  string
 		found bool
 	}{
-		{name: "int", value: &port, want: "8080", found: true},
+		{name: "int", value: &port, want: slPfx() + "8080", found: true},
 		{name: "string", value: &name, want: "app", found: true},
 		{name: "bool", value: &debug, want: "true", found: true},
 		{name: "float", value: &ratio, want: "1000000", found: true},
 		{name: "slice", value: &tags, want: slPfx() + `["a,b","c"]`, found: true},
 		{name: "time", value: &start, want: "2026-01-02T03:04:05Z", found: true},
 		{name: "duration", value: &timeout, want: "1m30s", found: true},
-		{name: "pointer to pointer", value: &portPtr, want: "8080", found: true},
+		{name: "pointer to pointer", value: &portPtr, want: slPfx() + "8080", found: true},
 		{name: "String method on the pointer", value: &url.URL{Scheme: "https", Host: "example.com"}, want: "https://example.com", found: true},
 		{name: "Error method on the pointer", value: errPtr, want: "boom", found: true},
 		{name: "Error method behind two pointers", value: &errPtr, want: "boom", found: true},

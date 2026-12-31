@@ -256,6 +256,13 @@ func losesMethod[T any](ptr, elem any) bool {
 	return ptrOK && !elemOK
 }
 
+// isPredeclaredInteger reports whether rv is a predeclared integer (int, uint,
+// and their sized forms). Named types such as time.Duration share that kind
+// but format as text.
+func isPredeclaredInteger(rv reflect.Value) bool {
+	return rv.IsValid() && rv.Type().PkgPath() == "" && (rv.CanInt() || rv.CanUint())
+}
+
 func (mvs *mapValueSource) Lookup() (string, bool) {
 	v, ok := mvs.ms.Lookup(mvs.key)
 
@@ -282,13 +289,14 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	if !ok || v == nil {
 		return "", false
 	}
-	// An integer from a map is a value, not digits in the flag's input base.
-	// The serialized form is decoded as a decimal number. A string is left as
-	// text, so an environment-style "10" with Base 2 is still binary.
-	if rv.CanInt() {
-		return slPfx() + strconv.FormatInt(rv.Int(), 10), true
-	}
-	if rv.CanUint() {
+	// A predeclared integer from a map is a value, not digits in the flag's
+	// input base. The serialized form is decoded as a decimal number. A named
+	// integer type, including time.Duration, formats as text, and a string is
+	// left as text so an environment-style "10" with Base 2 is still binary.
+	if isPredeclaredInteger(rv) {
+		if rv.CanInt() {
+			return slPfx() + strconv.FormatInt(rv.Int(), 10), true
+		}
 		return slPfx() + strconv.FormatUint(rv.Uint(), 10), true
 	}
 	k, _ := kindOf(v)
