@@ -759,7 +759,7 @@ func TestCommandMarshalJSON(t *testing.T) {
 			"deprecated": "", "authors": null, "copyright": "", "metadata": null,
 			"sliceFlagSeparator": "", "disableSliceFlagSeparator": false, "mapFlagKeyValueSeparator": "",
 			"useShortOptionHandling": false, "suggest": false, "allowExtFlags": false,
-			"skipFlagParsing": false, "prefixMatchCommands": false, "mutuallyExclusiveFlags": null,
+			"skipFlagParsing": false, "collectUnknownFlags": false, "prefixMatchCommands": false, "mutuallyExclusiveFlags": null,
 			"arguments": null, "readArgsFromStdin": false, "stopOnNthArg": null
 		}],
 		"flags": [{
@@ -783,6 +783,7 @@ func TestCommandMarshalJSON(t *testing.T) {
 		"suggest": true,
 		"allowExtFlags": true,
 		"skipFlagParsing": true,
+		"collectUnknownFlags": false,
 		"prefixMatchCommands": true,
 		"mutuallyExclusiveFlags": [{
 			"Flags": [[{
