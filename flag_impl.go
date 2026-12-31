@@ -145,7 +145,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		}
 		if err := f.Set(f.Name, val); err != nil {
 			return fmt.Errorf(
-				"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]s",
+				"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]w",
 				scalarSourceText(val), f.Value, source, f.Name, err,
 			)
 		}

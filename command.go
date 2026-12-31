@@ -337,7 +337,7 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 	cmd.setFlags[f] = struct{}{}
 	cmd.setMultiValueParsingConfig(f)
 	if err := f.Set(fName, val); err != nil {
-		return fmt.Errorf("invalid value %q for flag -%s: %v", val, fName, err)
+		return fmt.Errorf("invalid value %q for flag -%s: %w", val, fName, err)
 	}
 	return nil
 }
