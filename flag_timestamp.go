@@ -138,6 +138,9 @@ func (t *timestampValue) String() string {
 
 // Get returns the flag structure
 func (t *timestampValue) Get() any {
+	if t.timestamp == nil {
+		return time.Time{}
+	}
 	return *t.timestamp
 }
 

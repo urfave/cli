@@ -178,3 +178,10 @@ func TestTimestampValueWithoutTimestamp(t *testing.T) {
 	v := &timestampValue{layouts: []string{time.DateOnly}}
 	require.NoError(t, v.Set("2006-01-02"))
 }
+
+func TestTimestampValueGetWithoutTimestamp(t *testing.T) {
+	v := &timestampValue{layouts: []string{time.DateOnly}}
+	if got := v.Get(); got != (time.Time{}) {
+		t.Fatalf("expected zero time.Time, got %v", got)
+	}
+}
