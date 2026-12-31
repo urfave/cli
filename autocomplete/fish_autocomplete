@@ -23,7 +23,7 @@ function __%[1]s_perform_completion
 
     for line in $results
         if string match -q -- '*\\:*' "$line"
-            set -l matched (string match -r -- '^((?:[^:]|\\\\:)*)(?::(.*))?$' "$line")
+            set -l matched (string match -r -- '^((?:\\\\:|[^:])*)(?::(.*))?$' "$line")
             set -l token (string replace -a -- '\\:' ':' "$matched[2]")
             if test (count $matched) -eq 3
                 printf "%%s\t%%s\n" "$token" "$matched[3]"

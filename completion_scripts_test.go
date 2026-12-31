@@ -351,6 +351,28 @@ func TestCompletionFishScript(t *testing.T) {
 	// "app", is not left out.
 	assert.NotContains(t, script, `string match -q -- "app*"`)
 	assert.Contains(t, script, `set -l parts (string split -m 1 ":" -- "$line")`)
+
+	t.Run("escaped colons", func(t *testing.T) {
+		fish, err := exec.LookPath("fish")
+		if err != nil {
+			t.Skip("fish not found")
+		}
+		dir := t.TempDir()
+		scriptPath := filepath.Join(dir, "app.fish")
+		require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o644))
+		driverPath := filepath.Join(dir, "driver.fish")
+		const driver = `function app
+    printf '%s\n' 'db\:migrate:run migrations' 'drive\:\dir'
+end
+source $argv[1]
+complete -C"app db"
+complete -C"app drive"
+`
+		require.NoError(t, os.WriteFile(driverPath, []byte(driver), 0o644))
+		out, err := exec.Command(fish, "--no-config", driverPath, scriptPath).CombinedOutput()
+		require.NoError(t, err, string(out))
+		assert.Equal(t, "db:migrate\trun migrations\ndrive:\\dir\n", string(out))
+	})
 }
 
 func TestCompletionPowershell(t *testing.T) {
