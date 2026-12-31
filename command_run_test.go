@@ -392,6 +392,25 @@ func TestRunFlagActionError(t *testing.T) {
 	assert.Equal(t, errFirst, err)
 }
 
+func TestRunFlagActionAfterBeforeReplacesFlag(t *testing.T) {
+	var got []string
+	flag := func(id string) Flag {
+		return &StringFlag{Name: "flag", Action: func(_ context.Context, _ *Command, v string) error {
+			got = append(got, id+": "+v)
+			return nil
+		}}
+	}
+	mustRun(t, &Command{
+		Flags: []Flag{flag("parsed")},
+		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+			cmd.Flags[0] = flag("replacement")
+			return ctx, nil
+		},
+		Action: noop,
+	}, "--flag=x")
+	assert.Equal(t, []string{"parsed: x"}, got)
+}
+
 func TestRunFlagActionOfLocalFlags(t *testing.T) {
 	tests := []struct {
 		args []string

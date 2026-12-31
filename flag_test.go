@@ -494,6 +494,17 @@ func TestHasFlag(t *testing.T) {
 	assert.False(t, hasFlag(flags, &StringFlag{Name: "flag"}))
 }
 
+func TestAllFlagsKeepsCallerArray(t *testing.T) {
+	flags := []Flag{&StringFlag{Name: "a"}, &StringFlag{Name: "b"}}
+	group := &StringFlag{Name: "group"}
+	cmd := &Command{
+		Flags:                  flags[:1],
+		MutuallyExclusiveFlags: []MutuallyExclusiveFlags{{Flags: [][]Flag{{group}}}},
+	}
+	assert.Equal(t, []Flag{flags[0], group}, cmd.allFlags())
+	assert.Equal(t, []string{"b"}, flags[1].Names())
+}
+
 func TestFlagSchemaType(t *testing.T) {
 	tests := []struct {
 		name string
@@ -544,6 +555,24 @@ func TestFlagSchemaType(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, tt.flag.SchemaType())
 			assert.Equal(t, tt.wantItems, tt.flag.SchemaItemsType())
+		})
+	}
+}
+
+func BenchmarkCommandString(b *testing.B) {
+	cmd := &Command{Flags: []Flag{
+		&StringFlag{Name: "config", Value: "config.yaml"},
+		&StringFlag{Name: "host", Value: "localhost"},
+		&IntFlag{Name: "port", Value: 8080},
+		&BoolFlag{Name: "verbose"},
+		&StringFlag{Name: "output", Value: "text"},
+	}}
+	for _, name := range []string{"config", "host", "output"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				cmd.String(name)
+			}
 		})
 	}
 }
