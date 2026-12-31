@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -81,6 +82,12 @@ type requiredArgument interface {
 	required() bool
 }
 
+// usageName returns what the usage text calls an argument. Its name is optional:
+// AnyArguments has none, and an argument with a Destination does not need one.
+func usageName(name string) string {
+	return cmp.Or(name, "argument")
+}
+
 // AnyArguments to differentiate between no arguments(nil) vs aleast one
 var AnyArguments = []Argument{
 	&StringArgs{
@@ -120,10 +127,11 @@ func (a *ArgumentBase[T, C, VC]) Usage() string {
 		return a.UsageText
 	}
 
+	name := usageName(a.Name)
 	if a.Required {
-		return a.Name
+		return name
 	}
-	return "[" + a.Name + "]"
+	return "[" + name + "]"
 }
 
 // Parse parses this argument's value from s, returning the unconsumed
@@ -192,15 +200,16 @@ func (a *ArgumentsBase[T, C, VC]) Usage() string {
 		return a.UsageText
 	}
 
+	name := usageName(a.Name)
 	atLeast := max(a.Min, 0) // Parse treats a negative Min as 0
-	required := strings.Repeat(a.Name+" ", atLeast)
+	required := strings.Repeat(name+" ", atLeast)
 	switch {
 	case atLeast > 0 && a.Max == atLeast:
 		return strings.TrimSuffix(required, " ")
 	case a.Max == atLeast+1:
-		return required + "[" + a.Name + "]"
+		return required + "[" + name + "]"
 	}
-	return required + "[" + a.Name + " ...]"
+	return required + "[" + name + " ...]"
 }
 
 // Parse parses this argument's values from s, enforcing Min/Max

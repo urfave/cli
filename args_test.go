@@ -531,6 +531,11 @@ func TestArgumentUsage(t *testing.T) {
 		{name: "list with a negative minimum", argument: &IntArgs{Name: "n", Min: -1, Max: -1}, want: "[n ...]"},
 		{name: "list with a negative minimum, at most one", argument: &IntArgs{Name: "n", Min: -1, Max: 1}, want: "[n]"},
 		{name: "list with usage text", argument: &IntArgs{Name: "n", Max: 1, UsageText: "[numbers]"}, want: "[numbers]"},
+		{name: "optional without a name", argument: &IntArg{}, want: "[argument]"},
+		{name: "required without a name", argument: &IntArg{Required: true}, want: "argument"},
+		{name: "any arguments", argument: AnyArguments[0], want: "[argument ...]"},
+		{name: "list of one or more without a name", argument: &IntArgs{Min: 1, Max: -1}, want: "argument [argument ...]"},
+		{name: "list without a name, at most one", argument: &IntArgs{Max: 1}, want: "[argument]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
