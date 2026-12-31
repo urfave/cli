@@ -231,3 +231,30 @@ func TestFishCompletionShellComplete(t *testing.T) {
 		"complete -c greet -n '__fish_seen_subcommand_from config c; and __fish_seen_subcommand_from sub-config s ss' -xa '(greet config sub-config --generate-shell-completion 2>/dev/null)'",
 	}, fishCompletions(t, cmd))
 }
+
+// An action sees the default ShellComplete that Run added to greet and fish.
+// Only the function of completion, which the program set, has a rule.
+func TestFishCompletionInAction(t *testing.T) {
+	var got []string
+	cmd := &Command{
+		Name:     "greet",
+		HideHelp: true,
+		Commands: []*Command{{
+			Name:          "completion",
+			ShellComplete: func(context.Context, *Command) {},
+			Commands: []*Command{{
+				Name: "fish",
+				Action: func(_ context.Context, cmd *Command) error {
+					got = fishCompletions(t, cmd.Root())
+					return nil
+				},
+			}},
+		}},
+	}
+	mustRun(t, cmd, "completion", "fish")
+	assert.Equal(t, []string{
+		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'completion'",
+		"complete -c greet -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from fish' -xa '(greet completion --generate-shell-completion 2>/dev/null)'",
+		"complete -x -c greet -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from fish' -a 'fish'",
+	}, got)
+}

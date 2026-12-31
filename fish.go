@@ -17,7 +17,8 @@ func (cmd *Command) ToFishCompletion() (string, error) {
 	// Add global flags
 	completions := prepareFishFlags(cmd.Name, cmd)
 
-	if cmd.ShellComplete != nil {
+	// The other rules already offer what the default ShellComplete prints.
+	if cmd.ShellComplete != nil && !cmd.defaultShellComplete {
 		var completion strings.Builder
 		fmt.Fprintf(&completion,
 			"complete -c %s -n '%s' -xa '(%s %s 2>/dev/null)'",
@@ -74,7 +75,7 @@ func prepareFishCommands(binary string, parent *Command) []string {
 			completions = append(completions, completion.String())
 		}
 
-		if command.ShellComplete != nil {
+		if command.ShellComplete != nil && !command.defaultShellComplete {
 			var completion strings.Builder
 			fmt.Fprintf(&completion,
 				"complete -c %s -n '%s' -xa '(%s %s %s 2>/dev/null)'",

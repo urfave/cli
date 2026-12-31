@@ -49,6 +49,7 @@ Output the script to path/to/autocomplete/$COMMAND.ps1 and run it.
 func (cmd *Command) setupCompletion() {
 	if cmd.ShellComplete == nil {
 		cmd.ShellComplete = DefaultCompleteWithFlags
+		cmd.defaultShellComplete = true
 	}
 
 	configure := cmd.ConfigureShellCompletionCommand

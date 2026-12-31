@@ -191,6 +191,8 @@ type Command struct {
 	helpFlag Flag
 	// whether this is a completion command
 	isCompletionCommand bool
+	// whether ShellComplete is the default that setup added
+	defaultShellComplete bool
 	// whether this is the built-in help command
 	builtInHelp bool
 }
