@@ -7,10 +7,11 @@ import (
 )
 
 // allFlags returns the flags that cmd itself defines, including those in
-// mutually exclusive groups.
+// mutually exclusive groups. Without such groups, it returns the elements of
+// cmd.Flags without a copy, so the caller must not change them.
 func (cmd *Command) allFlags() []Flag {
-	var flags []Flag
-	flags = append(flags, cmd.Flags...)
+	// Clip, so that an append does not write to the array of cmd.Flags.
+	flags := slices.Clip(cmd.Flags)
 	for _, grpf := range cmd.MutuallyExclusiveFlags {
 		for _, f1 := range grpf.Flags {
 			flags = append(flags, f1...)
@@ -83,7 +84,9 @@ func (cmd *Command) inheritedFlags(own []Flag) []Flag {
 func (cmd *Command) initAppliedFlags() {
 	cmd.setFlags = map[Flag]struct{}{}
 	own := cmd.allFlags()
-	cmd.appliedFlags = append(own, cmd.inheritedFlags(own)...)
+	// Always a copy, so that a later change to cmd.Flags, such as in Before,
+	// does not change which flags the parser accepted.
+	cmd.appliedFlags = slices.Concat(own, cmd.inheritedFlags(own))
 }
 
 // lookupFlag returns the flag that the name means in cmd, for code that reads
