@@ -267,6 +267,32 @@ func TestBoolWithInverseFlagValidator(t *testing.T) {
 	assert.Zero(t, cmd.Count("env"))
 }
 
+// A value the Validator rejects is not stored, whichever name set it, and
+// does not stop the other name from being used afterwards.
+func TestBoolWithInverseFlagValidatorRejectedValueNotStored(t *testing.T) {
+	var dest bool
+	cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{
+		Name:        "env",
+		Destination: &dest,
+		Validator: func(got bool) error {
+			if got {
+				return errors.New("must be false")
+			}
+			return nil
+		},
+	}}, Action: noop}
+
+	assert.EqualError(t, cmd.Set("env", "true"), "must be false")
+	assert.False(t, dest)
+	assert.False(t, cmd.IsSet("env"))
+	assert.Zero(t, cmd.Count("env"))
+
+	require.NoError(t, cmd.Set("no-env", "true"))
+	assert.False(t, dest)
+	assert.True(t, cmd.IsSet("env"))
+	assert.Equal(t, 1, cmd.Count("env"))
+}
+
 func TestBoolWithInverseFlagGetBeforeRun(t *testing.T) {
 	for _, value := range []bool{false, true} {
 		destination := !value

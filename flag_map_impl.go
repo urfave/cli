@@ -33,6 +33,13 @@ func (i *MapBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConfig
 	i.elems.config = c
 }
 
+// markHasBeenSet makes the next Set merge into the current values instead of
+// replacing them, as it does for a flag that has already been set. It is
+// used for a scratch candidate seeded with the flag's current value.
+func (i *MapBase[T, C, VC]) markHasBeenSet() {
+	i.elems.hasBeenSet = true
+}
+
 // Set parses the value and appends it to the list of values
 func (i *MapBase[T, C, VC]) Set(value string) error {
 	if i.dict == nil {

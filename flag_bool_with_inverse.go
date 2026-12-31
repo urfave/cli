@@ -138,11 +138,11 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		val = strconv.FormatBool(!v)
 	}
 
-	if err := f.setValue(val); err != nil {
+	if err := f.setValidated(val); err != nil {
 		return err
 	}
 	bif.inverted = inverted
-	return f.validate()
+	return nil
 }
 
 // errBothSet reports that both the flag and its inverse were set, with the

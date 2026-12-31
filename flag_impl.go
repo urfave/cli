@@ -179,12 +179,16 @@ func (f *FlagBase[T, C, V]) newValue(dest *T) Value {
 }
 
 func (f *FlagBase[T, C, V]) getTypedValue() T {
-	value := f.value.Get()
+	return typedValueOf[T](f.value)
+}
+
+func typedValueOf[T any](v Value) T {
+	value := v.Get()
 	if typed, ok := value.(T); ok {
 		return typed
 	}
 	// A GenericFlag's Getter may expose a payload rather than a cli.Value.
-	if generic, ok := f.value.(*genericValue); ok {
+	if generic, ok := v.(*genericValue); ok {
 		value = generic.val
 	}
 	return typedValue[T](value)
@@ -231,10 +235,102 @@ func (f *FlagBase[T, C, V]) Set(_ string, val string) error {
 	if err := f.checkOnlyOnce(); err != nil {
 		return err
 	}
-	if err := f.setValue(val); err != nil {
+	return f.setValidated(val)
+}
+
+// setValidated parses val, validates the result, and only then records the
+// flag as set. A value the Validator rejects changes nothing, just like a
+// value that does not parse: the destination, IsSet, and Count keep their
+// previous state.
+func (f *FlagBase[T, C, V]) setValidated(val string) error {
+	if f.Validator == nil {
+		return f.setValue(val)
+	}
+
+	if isInterface[T]() {
+		// A GenericFlag or TextFlag value is an object that parsing changes
+		// in place, so it cannot be parsed into a scratch candidate the way
+		// a concrete value can. Commit, validate, and roll back on
+		// rejection, restoring the object from its previous text form the
+		// same way its Set restores it after a parse error.
+		count, hasBeenSet, fromSource := f.count, f.hasBeenSet, f.fromSource
+		value, savedDefault := f.value, f.savedDefault
+		var dest T
+		if f.Destination != nil {
+			dest = *f.Destination
+		}
+		orig := f.value.String()
+		if err := f.setValue(val); err != nil {
+			return err
+		}
+		if err := f.validate(); err != nil {
+			f.count, f.hasBeenSet, f.fromSource = count, hasBeenSet, fromSource
+			f.value, f.savedDefault = value, savedDefault
+			if f.Destination != nil {
+				*f.Destination = dest
+			}
+			if f.value.String() != orig {
+				_ = f.value.Set(orig)
+			}
+			return err
+		}
+		return nil
+	}
+
+	candidate, err := f.parseCandidate(val)
+	if err != nil {
 		return err
 	}
-	return f.validate()
+	if err := f.Validator(candidate); err != nil {
+		return err
+	}
+	return f.setValue(val)
+}
+
+// parseCandidate parses val into a scratch value seeded the way setValue
+// would commit it, without touching the flag's own value or destination:
+// from scratch for a first set or an override of a value from Sources (so a
+// slice or map replaces the default or source value), and seeded with the
+// current value for a repeat set (so a slice appends and a map merges, and
+// the Validator sees the accumulated result, as it did before).
+func (f *FlagBase[T, C, V]) parseCandidate(val string) (T, error) {
+	var dest T
+	var value Value
+	if f.fromSource || !f.hasBeenSet {
+		value = f.newCandidateValue(f.Value, &dest)
+	} else {
+		value = f.newCandidateValue(f.getTypedValue(), &dest)
+		if v, ok := value.(interface{ markHasBeenSet() }); ok {
+			v.markHasBeenSet()
+		}
+	}
+	if err := value.Set(val); err != nil {
+		var zero T
+		return zero, err
+	}
+	return typedValueOf[T](value), nil
+}
+
+// newCandidateValue is newValue for a scratch candidate: it seeds dest with
+// seed instead of the default, and a bool flag's Config.Count counts into a
+// scratch counter so that parsing a candidate neither counts a rejected
+// value nor counts an accepted one twice.
+func (f *FlagBase[T, C, V]) newCandidateValue(seed T, dest *T) Value {
+	config := f.Config
+	if bc, ok := any(config).(BoolConfig); ok {
+		scratch := 0
+		if bc.Count != nil {
+			scratch = *bc.Count
+		}
+		bc.Count = &scratch
+		config = any(bc).(C)
+	}
+	var vc V
+	value := vc.Create(seed, dest, config)
+	if cf, ok := value.(multiValueParsingConfigSetter); ok {
+		cf.setMultiValueParsingConfig(f.multiValueConfig)
+	}
+	return value
 }
 
 func (f *FlagBase[T, C, V]) checkOnlyOnce() error {

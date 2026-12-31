@@ -27,6 +27,13 @@ func (i *SliceBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConf
 	i.elems.config = c
 }
 
+// markHasBeenSet makes the next Set append to the current values instead of
+// replacing them, as it does for a flag that has already been set. It is
+// used for a scratch candidate seeded with the flag's current value.
+func (i *SliceBase[T, C, VC]) markHasBeenSet() {
+	i.elems.hasBeenSet = true
+}
+
 // Set parses the value and appends it to the list of values
 func (i *SliceBase[T, C, VC]) Set(value string) error {
 	if i.slice == nil {

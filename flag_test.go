@@ -350,6 +350,219 @@ func TestFlagValidator(t *testing.T) {
 	})
 }
 
+// A value the Validator rejects must change nothing, like a value that does
+// not parse: the destination keeps its previous value and the flag is not
+// marked set or counted.
+func TestFlagValidatorRejectedValueNotStored(t *testing.T) {
+	notBad := func(v string) error {
+		if v == "bad" {
+			return errors.New("bad value")
+		}
+		return nil
+	}
+
+	t.Run("string", func(t *testing.T) {
+		dest := "orig"
+		cmd := &Command{Flags: []Flag{&StringFlag{
+			Name: "flag", Value: "def", Destination: &dest, Validator: notBad,
+		}}, Action: noop}
+
+		_, err := run(t, cmd, "--flag=bad")
+		assert.EqualError(t, err, `invalid value "bad" for flag -flag: bad value`)
+		assert.Equal(t, "def", dest)
+		assert.Equal(t, "def", cmd.String("flag"))
+		assert.False(t, cmd.IsSet("flag"))
+		assert.Zero(t, cmd.Count("flag"))
+
+		mustRun(t, cmd, "--flag=good")
+		assert.Equal(t, "good", dest)
+		assert.True(t, cmd.IsSet("flag"))
+		assert.Equal(t, 1, cmd.Count("flag"))
+	})
+
+	t.Run("int", func(t *testing.T) {
+		var dest int64
+		cmd := &Command{Flags: []Flag{&Int64Flag{
+			Name: "flag", Value: 5, Destination: &dest,
+			Validator: func(v int64) error {
+				if v <= 0 {
+					return errors.New("must be positive")
+				}
+				return nil
+			},
+		}}, Action: noop}
+
+		_, err := run(t, cmd, "--flag=-1")
+		assert.EqualError(t, err, `invalid value "-1" for flag -flag: must be positive`)
+		assert.EqualValues(t, 5, dest)
+		assert.False(t, cmd.IsSet("flag"))
+		assert.Zero(t, cmd.Count("flag"))
+
+		mustRun(t, cmd, "--flag=7")
+		assert.EqualValues(t, 7, dest)
+		assert.True(t, cmd.IsSet("flag"))
+		assert.Equal(t, 1, cmd.Count("flag"))
+	})
+
+	t.Run("slice", func(t *testing.T) {
+		var dest []string
+		fl := &StringSliceFlag{
+			Name: "flag", Value: []string{"def"}, Destination: &dest,
+			Validator: func(v []string) error {
+				for _, s := range v {
+					if s == "bad" {
+						return errors.New("bad value")
+					}
+				}
+				return nil
+			},
+		}
+
+		assert.EqualError(t, fl.Set("", "bad"), "bad value")
+		assert.Equal(t, []string{"def"}, dest)
+		assert.False(t, fl.IsSet())
+		assert.Zero(t, fl.Count())
+
+		// The first accepted value replaces the default; it does not
+		// append to the rejected value.
+		require.NoError(t, fl.Set("", "good"))
+		assert.Equal(t, []string{"good"}, dest)
+		assert.True(t, fl.IsSet())
+		assert.Equal(t, 1, fl.Count())
+
+		// A rejected repeat set leaves the accumulated value alone.
+		assert.EqualError(t, fl.Set("", "bad"), "bad value")
+		assert.Equal(t, []string{"good"}, dest)
+		assert.Equal(t, 1, fl.Count())
+
+		require.NoError(t, fl.Set("", "more"))
+		assert.Equal(t, []string{"good", "more"}, dest)
+		assert.Equal(t, 2, fl.Count())
+
+		// One rejected value appends nothing, not even its valid elements.
+		assert.EqualError(t, fl.Set("", "x,bad"), "bad value")
+		assert.Equal(t, []string{"good", "more"}, dest)
+		assert.Equal(t, 2, fl.Count())
+	})
+
+	t.Run("map", func(t *testing.T) {
+		var dest map[string]string
+		fl := &StringMapFlag{
+			Name: "flag", Value: map[string]string{"k": "def"}, Destination: &dest,
+			Validator: func(v map[string]string) error {
+				for _, s := range v {
+					if s == "bad" {
+						return errors.New("bad value")
+					}
+				}
+				return nil
+			},
+		}
+
+		assert.EqualError(t, fl.Set("", "a=bad"), "bad value")
+		assert.Equal(t, map[string]string{"k": "def"}, dest)
+		assert.False(t, fl.IsSet())
+		assert.Zero(t, fl.Count())
+
+		require.NoError(t, fl.Set("", "a=1"))
+		assert.Equal(t, map[string]string{"a": "1"}, dest)
+
+		assert.EqualError(t, fl.Set("", "b=bad"), "bad value")
+		assert.Equal(t, map[string]string{"a": "1"}, dest)
+		assert.Equal(t, 1, fl.Count())
+
+		require.NoError(t, fl.Set("", "b=2"))
+		assert.Equal(t, map[string]string{"a": "1", "b": "2"}, dest)
+		assert.Equal(t, 2, fl.Count())
+
+		// One rejected value merges nothing, not even its valid pairs.
+		assert.EqualError(t, fl.Set("", "c=3,d=bad"), "bad value")
+		assert.Equal(t, map[string]string{"a": "1", "b": "2"}, dest)
+		assert.Equal(t, 2, fl.Count())
+	})
+
+	t.Run("bool config count", func(t *testing.T) {
+		var dest bool
+		var count int
+		cmd := &Command{Flags: []Flag{&BoolFlag{
+			Name: "flag", Destination: &dest, Config: BoolConfig{Count: &count},
+			Validator: func(v bool) error {
+				if !v {
+					return errors.New("must be true")
+				}
+				return nil
+			},
+		}}, Action: noop}
+
+		_, err := run(t, cmd, "--flag=false")
+		assert.EqualError(t, err, `invalid value "false" for flag -flag: must be true`)
+		assert.False(t, dest)
+		assert.False(t, cmd.IsSet("flag"))
+		assert.Zero(t, cmd.Count("flag"))
+		assert.Zero(t, count)
+
+		mustRun(t, cmd, "--flag")
+		assert.True(t, dest)
+		assert.Equal(t, 1, cmd.Count("flag"))
+		assert.Equal(t, 1, count)
+	})
+
+	t.Run("from source, then rejected override", func(t *testing.T) {
+		t.Setenv("APP_FLAG", "from-env")
+		dest := "orig"
+		cmd := &Command{Flags: []Flag{&StringFlag{
+			Name: "flag", Value: "def", Destination: &dest,
+			Sources: EnvVars("APP_FLAG"), Validator: notBad,
+		}}, Action: noop}
+
+		mustRun(t, cmd)
+		assert.Equal(t, "from-env", dest)
+		assert.True(t, cmd.IsSet("flag"))
+		assert.Equal(t, 1, cmd.Count("flag"))
+
+		// A rejected override keeps the source value and its count.
+		assert.EqualError(t, cmd.Set("flag", "bad"), "bad value")
+		assert.Equal(t, "from-env", dest)
+		assert.True(t, cmd.IsSet("flag"))
+		assert.Equal(t, 1, cmd.Count("flag"))
+
+		require.NoError(t, cmd.Set("flag", "good"))
+		assert.Equal(t, "good", dest)
+		assert.Equal(t, 1, cmd.Count("flag"))
+	})
+
+	t.Run("only once can be retried after rejection", func(t *testing.T) {
+		dest := "orig"
+		cmd := &Command{Flags: []Flag{&StringFlag{
+			Name: "flag", Value: "def", Destination: &dest,
+			OnlyOnce: true, Validator: notBad,
+		}}, Action: noop}
+
+		assert.EqualError(t, cmd.Set("flag", "bad"), "bad value")
+		assert.Equal(t, "def", dest)
+		assert.Zero(t, cmd.Count("flag"))
+
+		require.NoError(t, cmd.Set("flag", "good"))
+		assert.Equal(t, "good", dest)
+		assert.Equal(t, 1, cmd.Count("flag"))
+	})
+
+	t.Run("rejected source value", func(t *testing.T) {
+		t.Setenv("APP_FLAG", "bad")
+		dest := "orig"
+		cmd := &Command{Flags: []Flag{&StringFlag{
+			Name: "flag", Value: "def", Destination: &dest,
+			Sources: EnvVars("APP_FLAG"), Validator: notBad,
+		}}, Action: noop}
+
+		_, err := run(t, cmd)
+		require.Error(t, err)
+		assert.Equal(t, "def", dest)
+		assert.False(t, cmd.IsSet("flag"))
+		assert.Zero(t, cmd.Count("flag"))
+	})
+}
+
 // plainText is the creator of a value that has nothing but the methods of
 // Value. getInt makes Get return a value of another type than the flag's.
 type plainText struct{}
