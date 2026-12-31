@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -439,6 +441,91 @@ func TestGenericFlagAccumulatingDestination(t *testing.T) {
 			mustRun(t, cmd, tt.args...)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.want, tags.Value())
+		})
+	}
+}
+
+// listValue appends each value, like many flag.Value types of users.
+type listValue []string
+
+func (l *listValue) Set(s string) error { *l = append(*l, s); return nil }
+func (l *listValue) String() string     { return strings.Join(*l, ",") }
+func (l *listValue) Get() any           { return []string(*l) }
+
+func TestGenericFlagRerun(t *testing.T) {
+	fs := flag.NewFlagSet("", flag.ContinueOnError)
+	number := fs.Int("number", 5, "")
+	list := listValue{"default"}
+	cmd := &Command{Flags: []Flag{
+		&GenericFlag{Name: "number", Value: fs.Lookup("number").Value.(Value)},
+		&GenericFlag{Name: "tag", Value: &list},
+	}, Action: noop}
+
+	mustRun(t, cmd, "--number", "7", "--tag", "a", "--tag", "b")
+	assert.Equal(t, 7, *number)
+	assert.Equal(t, listValue{"default", "a", "b"}, list)
+
+	mustRun(t, cmd)
+	assert.False(t, cmd.IsSet("number"))
+	assert.Equal(t, 5, *number)
+	assert.Equal(t, listValue{"default"}, list)
+
+	mustRun(t, cmd, "--tag", "c")
+	assert.Equal(t, listValue{"default", "c"}, list)
+}
+
+// uniqueValue keeps its state in a map as well, which a copy of it shares.
+type uniqueValue struct {
+	seen [1]map[string]bool
+	list listValue
+}
+
+func (u *uniqueValue) Set(s string) error {
+	if u.seen[0][s] {
+		return nil
+	}
+	u.seen[0][s] = true
+	return u.list.Set(s)
+}
+func (u *uniqueValue) String() string { return u.list.String() }
+func (u *uniqueValue) Get() any       { return u.list.Get() }
+
+// pairsValue is a list of arrays, which a copy of it does not share.
+type pairsValue [][2]string
+
+func (p *pairsValue) Set(s string) error {
+	k, v, _ := strings.Cut(s, "=")
+	*p = append(*p, [2]string{k, v})
+	return nil
+}
+func (p *pairsValue) String() string { return fmt.Sprint(*p) }
+func (p *pairsValue) Get() any       { return [][2]string(*p) }
+
+// A value that a copy can't restore as a whole is left alone.
+func TestGenericFlagRerunSharedMemory(t *testing.T) {
+	spare := append(make(listValue, 0, 8), "default")
+	tests := []struct {
+		name  string
+		value Value
+		want  []any // after --flag a=1, no flag, and --flag a=1 again
+	}{
+		{"map", &uniqueValue{seen: [1]map[string]bool{{}}}, []any{[]string{"a=1"}, []string{"a=1"}, []string{"a=1"}}},
+		{"spare capacity", &spare, []any{
+			[]string{"default", "a=1"}, []string{"default", "a=1"}, []string{"default", "a=1", "a=1"},
+		}},
+		{"list of arrays", &pairsValue{{"k", "v"}}, []any{
+			[][2]string{{"k", "v"}, {"a", "1"}}, [][2]string{{"k", "v"}}, [][2]string{{"k", "v"}, {"a", "1"}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{&GenericFlag{Name: "flag", Value: tt.value}}, Action: noop}
+			var got []any
+			for _, args := range [][]string{{"--flag", "a=1"}, nil, {"--flag", "a=1"}} {
+				mustRun(t, cmd, args...)
+				got = append(got, tt.value.Get())
+			}
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

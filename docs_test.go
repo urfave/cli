@@ -164,32 +164,28 @@ func TestFlagStringAfterParsing(t *testing.T) {
 // Parsing changes the default of a text or generic flag itself, and not a copy.
 func TestFlagStringAfterParsingInPlace(t *testing.T) {
 	tests := []struct {
-		name     string
-		flag     Flag
-		args     []string
-		want     string
-		wantNext string // after a run without the flag, which keeps the value
+		name string
+		flag Flag
+		args []string
+		want string
 	}{
 		{
-			name:     "text",
-			flag:     &TextFlag{Name: "flag", Value: new(slog.LevelVar)},
-			args:     []string{"--flag", "ERROR", "--flag", "WARN"},
-			want:     "--flag value\t(default: INFO)",
-			wantNext: "--flag value\t(default: WARN)",
+			name: "text",
+			flag: &TextFlag{Name: "flag", Value: new(slog.LevelVar)},
+			args: []string{"--flag", "ERROR", "--flag", "WARN"},
+			want: "--flag value\t(default: INFO)",
 		},
 		{
-			name:     "generic",
-			flag:     &GenericFlag{Name: "flag", Value: &genericStub{text: "a"}},
-			args:     []string{"--flag", "b"},
-			want:     "--flag value\t(default: a)",
-			wantNext: "--flag value\t(default: b)",
+			name: "generic",
+			flag: &GenericFlag{Name: "flag", Value: &genericStub{text: "a"}},
+			args: []string{"--flag", "b"},
+			want: "--flag value\t(default: a)",
 		},
 		{
-			name:     "generic without a default",
-			flag:     &GenericFlag{Name: "flag", Value: &genericStub{}},
-			args:     []string{"--flag", "b"},
-			want:     "--flag value\t",
-			wantNext: "--flag value\t(default: b)",
+			name: "generic without a default",
+			flag: &GenericFlag{Name: "flag", Value: &genericStub{}},
+			args: []string{"--flag", "b"},
+			want: "--flag value\t",
 		},
 	}
 
@@ -199,7 +195,7 @@ func TestFlagStringAfterParsingInPlace(t *testing.T) {
 			mustRun(t, cmd, tt.args...)
 			assert.Equal(t, tt.want, tt.flag.String())
 			mustRun(t, cmd)
-			assert.Equal(t, tt.wantNext, tt.flag.String())
+			assert.Equal(t, tt.want, tt.flag.String(), "after a run without the flag")
 		})
 	}
 }

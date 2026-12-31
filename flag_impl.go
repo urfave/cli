@@ -73,6 +73,21 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	// text of the default Value of an interface type, as of a TextFlag or
 	// GenericFlag, which parsing changes in place; nil if not saved
 	savedDefault *string
+
+	// gives a sharedValue the value back that it had before this run; nil if
+	// that is not possible
+	restore func()
+	// text of the sharedValue after this run last set it; nil if it did not
+	lastText *string
+}
+
+// sharedValue is implemented by values that parse into an object of the
+// caller, as those of a TextFlag and a GenericFlag do. A new value for the next
+// run has the same object, so it doesn't start from the default by itself.
+type sharedValue interface {
+	// snapshot returns a function that gives the object the value it has now,
+	// or nil if that is not possible.
+	snapshot() func()
 }
 
 // GetValue returns the flags value as string representation and an empty
@@ -201,8 +216,21 @@ func typedValue[T any](v any) T {
 	return v.(T)
 }
 
+// restoreValue undoes what the last run changed in the object of a sharedValue.
+// It keeps a value that the object got from elsewhere since then.
+func (f *FlagBase[T, C, V]) restoreValue() {
+	if f.restore != nil && f.lastText != nil && f.value.String() == *f.lastText {
+		f.restore()
+	}
+	f.lastText = nil
+}
+
 func (f *FlagBase[T, C, V]) PreParse() error {
+	f.restoreValue()
 	f.value = f.newValue(f.Destination)
+	if v, ok := f.value.(sharedValue); ok {
+		f.restore = v.snapshot()
+	}
 	// flag state is per-run: a Command that is run again (tests, REPL,
 	// embedded use) must not carry one run's flags into the next
 	f.count = 0
@@ -260,6 +288,12 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 	if isInterface[T]() {
 		text := f.GetValue()
 		f.savedDefault = &text
+	}
+	if f.restore != nil {
+		defer func() {
+			text := f.value.String()
+			f.lastText = &text
+		}()
 	}
 
 	// A successful override replaces the source value, even for OnlyOnce
