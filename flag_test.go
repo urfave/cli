@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -377,6 +378,53 @@ func (v plainTextValue) Get() any {
 }
 
 // The creator formats the default of a flag if its value can't.
+func TestFlagErrorCause(t *testing.T) {
+	errRejected := errors.New("rejected")
+	for _, tt := range []struct {
+		name, value string
+		want        error
+	}{
+		{name: "value", value: "128", want: strconv.ErrRange},
+		{name: "Validator", value: "1", want: errRejected},
+	} {
+		cmd := &Command{
+			Flags: []Flag{&Int8Flag{
+				Name:      "flag",
+				Sources:   EnvVars("APP_FLAG"),
+				Validator: func(int8) error { return errRejected },
+			}},
+			Action: noop,
+		}
+		t.Run(tt.name+" from an argument", func(t *testing.T) {
+			_, err := run(t, cmd, "--flag="+tt.value)
+			assert.ErrorIs(t, err, tt.want)
+		})
+		t.Run(tt.name+" from a source", func(t *testing.T) {
+			t.Setenv("APP_FLAG", tt.value)
+			_, err := run(t, cmd)
+			assert.ErrorIs(t, err, tt.want)
+		})
+	}
+}
+
+func TestFlagErrorExitCode(t *testing.T) {
+	codes := captureExit(t)
+	out := captureErrWriter(t)
+	cmd := &Command{
+		Flags: []Flag{&Int8Flag{
+			Name:      "flag",
+			Validator: func(int8) error { return Exit("not allowed", 3) },
+		}},
+		OnUsageError: func(_ context.Context, _ *Command, err error, _ bool) error { return err },
+		Action:       noop,
+	}
+
+	_, err := run(t, cmd, "--flag=1")
+	require.Error(t, err)
+	assert.Equal(t, []int{3}, *codes)
+	assert.Equal(t, "invalid value \"1\" for flag -flag: not allowed\n", out.String())
+}
+
 func TestFlagCustomCreatorDefault(t *testing.T) {
 	fl := &FlagBase[string, plainTextConfig, plainText]{Name: "flag", Value: "a"}
 	assert.Equal(t, "<a>", fl.GetValue())

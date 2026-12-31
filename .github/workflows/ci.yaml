@@ -38,6 +38,10 @@ jobs:
         with:
           go-version: stable
 
+      # The completion tests skip a shell that is not installed.
+      - name: Install fish and zsh
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends fish zsh
+
       - name: Check the formatting
         run: make ensure-goimports lint
 

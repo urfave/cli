@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -450,6 +451,43 @@ func TestArgumentErrorKeepsValue(t *testing.T) {
 		assert.Equal(t, "unchanged", name)
 		assert.Equal(t, "default", cmd.StringArg("name"))
 	})
+}
+
+func TestPositionalArgumentParseError(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		arg   Argument
+		input []string
+		cause error
+	}{
+		{"single", &Int8Arg{Name: "level"}, []string{"128"}, strconv.ErrRange},
+		{"multiple", &Int8Args{Name: "level", Max: -1}, []string{"5", "bad"}, strconv.ErrSyntax},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Arguments: []Argument{tt.arg}, Action: noop}
+			_, err := run(t, cmd, tt.input...)
+			require.ErrorIs(t, err, tt.cause)
+
+			var numErr *strconv.NumError
+			require.ErrorAs(t, err, &numErr)
+			assert.Equal(t, tt.input[len(tt.input)-1], numErr.Num)
+			assert.EqualError(t, err, "invalid value "+strconv.Quote(numErr.Num)+" for argument level: "+numErr.Error())
+		})
+	}
+}
+
+func TestPositionalArgumentExitCode(t *testing.T) {
+	codes := captureExit(t)
+	out := captureErrWriter(t)
+	cause := Exit("choose another label", 64)
+	arg := &ArgumentBase[Value, NoConfig, genericValue]{
+		Name: "label", Value: &genericStub{setErr: cause},
+	}
+
+	_, err := run(t, &Command{Arguments: []Argument{arg}, Action: noop}, "reserved")
+	require.ErrorIs(t, err, cause)
+	assert.Equal(t, []int{64}, *codes)
+	assert.Equal(t, "invalid value \"reserved\" for argument label: choose another label\n", out.String())
 }
 
 func TestArgumentOnUsageError(t *testing.T) {
