@@ -207,6 +207,23 @@ func TestMapValueSourceMarshalers(t *testing.T) {
 	}
 }
 
+// strconv.Unquote rejects surrogates and "\/", which JSON allows.
+func TestMapValueSourceStringEscapes(t *testing.T) {
+	raw := json.RawMessage(`[
+		"backup-\ud83d\uDE80.zip", "a,b", "\\ud83d\\ude80", "\uD800\uDF48\ud83d\ude80",
+		"\udcff.txt", "\ud83d\ud83d\ude80\ud83d\u0041",
+		"a\/b", "a\\/b", "a\\\/b"
+	]`)
+	f := &StringSliceFlag{Name: "files", Sources: mapSourceValue(raw)}
+	require.NoError(t, f.PreParse())
+	require.NoError(t, f.PostParse())
+	assert.Equal(t, []string{
+		"backup-🚀.zip", "a,b", `\ud83d\ude80`, "𐍈🚀",
+		"\ufffd.txt", "\ufffd🚀\ufffdA",
+		"a/b", `a\/b`, `a\/b`,
+	}, f.Get())
+}
+
 // JSON has no form for these floats, so they are written as text.
 func TestMapFlagSerializedNotFinite(t *testing.T) {
 	dict := NewMapBase[float64, NoConfig, floatValue[float64]](map[string]float64{"a": math.Inf(1), "b": math.Inf(-1), "c": 1.5, "d": math.NaN()})

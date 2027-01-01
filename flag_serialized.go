@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -389,7 +390,42 @@ func tokenText(tok string) (string, error) {
 	if !isString(tok) {
 		return tok, nil
 	}
-	return strconv.Unquote(tok)
+	// strconv.Unquote reads every JSON escape except "\/" and the two halves of
+	// a UTF-16 pair. As in encoding/json, a half on its own becomes U+FFFD.
+	var b []byte
+	for s := tok; s != ""; {
+		n := 1
+		if s[0] == '\\' {
+			n = min(2, len(s))
+		}
+		if half := surrogate(s); half != 0 {
+			n = 6
+			r := utf16.DecodeRune(half, surrogate(s[n:]))
+			if r != utf8.RuneError {
+				n = 12
+			}
+			b = utf8.AppendRune(b, r)
+		} else if s[:n] == `\/` {
+			b = append(b, '/')
+		} else {
+			b = append(b, s[:n]...)
+		}
+		s = s[n:]
+	}
+	return strconv.Unquote(string(b))
+}
+
+// surrogate returns the half of a UTF-16 pair whose escape s starts with, or 0
+// if s starts with anything else.
+func surrogate(s string) rune {
+	if len(s) < 6 || s[:2] != `\u` {
+		return 0
+	}
+	n, err := strconv.ParseUint(s[2:6], 16, 16)
+	if err != nil || !utf16.IsSurrogate(rune(n)) {
+		return 0
+	}
+	return rune(n)
 }
 
 // isNumber reports whether tok is a number in JSON, which has fewer forms than
