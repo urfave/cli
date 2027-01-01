@@ -193,7 +193,9 @@ func handleMultiError(multiErr MultiError, code int) int {
 		if multiErr2, ok := merr.(MultiError); ok && !isExitCoder {
 			code = handleMultiError(multiErr2, code)
 		} else if merr != nil {
-			fmt.Fprintln(ErrWriter, merr)
+			if merr.Error() != "" {
+				fmt.Fprintln(ErrWriter, merr)
+			}
 			if exitErr, ok := findExitCoder(merr); ok {
 				code = exitErr.ExitCode()
 			}

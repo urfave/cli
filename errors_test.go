@@ -178,6 +178,12 @@ func TestHandleExitCoder(t *testing.T) {
 			wantOutput: "action\ncleanup\n",
 		},
 		{
+			name:       "multi error with an empty message",
+			err:        newMultiError(Exit("", 2), errors.New("after")),
+			wantCodes:  []int{2},
+			wantOutput: "after\n",
+		},
+		{
 			name:       "nested multi error without an exit coder",
 			err:        newMultiError(Exit("a", 75), newMultiError(errors.New("b"), errors.New("c"))),
 			wantCodes:  []int{75},
