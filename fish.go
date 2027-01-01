@@ -17,17 +17,7 @@ func (cmd *Command) ToFishCompletion() (string, error) {
 	// Add global flags
 	completions := prepareFishFlags(cmd.Name, cmd)
 
-	if cmd.ShellComplete != nil {
-		var completion strings.Builder
-		fmt.Fprintf(&completion,
-			"complete -c %s -n '%s' -xa '(%s %s 2>/dev/null)'",
-			cmd.Name,
-			fishCommandHelper(cmd.Name, cmd),
-			cmd.Name,
-			completionFlag,
-		)
-		completions = append(completions, completion.String())
-	}
+	completions = append(completions, prepareFishShellComplete(cmd.Name, cmd)...)
 
 	// Add commands and their flags
 	completions = append(
@@ -74,18 +64,10 @@ func prepareFishCommands(binary string, parent *Command) []string {
 			completions = append(completions, completion.String())
 		}
 
-		if command.ShellComplete != nil {
-			var completion strings.Builder
-			fmt.Fprintf(&completion,
-				"complete -c %s -n '%s' -xa '(%s %s %s 2>/dev/null)'",
-				binary,
-				fishCommandHelper(binary, command),
-				binary,
-				strings.Join(command.Path()[1:], " "),
-				completionFlag,
-			)
-			completions = append(completions, completion.String())
-		}
+		completions = append(
+			completions,
+			prepareFishShellComplete(binary, command, command.Path()[1:]...)...,
+		)
 
 		completions = append(
 			completions,
@@ -100,6 +82,31 @@ func prepareFishCommands(binary string, parent *Command) []string {
 	}
 
 	return completions
+}
+
+// fishSplitUsage turns the lines "name:usage" that ShellComplete prints into the
+// "name<TAB>usage" that fish reads. A colon in the name is written "\:". \x5c is
+// a backslash, which fish would need escaped once for each level of quotes.
+const fishSplitUsage = `string replace -r "(?<!\x5c):" \t | string replace -ra "\G([^\t]*?)\x5c:" "\$1:"`
+
+// prepareFishShellComplete returns the rule that asks the program what can
+// follow command, which path selects, if the program can answer that.
+func prepareFishShellComplete(binary string, command *Command, path ...string) []string {
+	// Without EnableShellCompletion, the program prints its help instead, so
+	// leave out the default that setup added. Otherwise keep its rule, because
+	// the program can still replace the default, for example in Before. Fish
+	// lists a command only once, even if another rule offers it too.
+	if command.ShellComplete == nil || command.defaultShellComplete && !command.Root().EnableShellCompletion {
+		return nil
+	}
+	return []string{fmt.Sprintf(
+		"complete -c %s -n '%s' -xa '(%s %s 2>/dev/null | %s)'",
+		binary,
+		fishCommandHelper(binary, command),
+		strings.Join(append([]string{binary}, path...), " "),
+		completionFlag,
+		fishSplitUsage,
+	)}
 }
 
 func prepareFishFlags(binary string, owner *Command) []string {
