@@ -153,11 +153,23 @@ func (cmd *Command) ensureHelp() {
 	}
 }
 
-// addBuiltinFlag adds HelpFlag or VersionFlag to cmd and returns the added
-// flag. A flag of the user wins: an alias that is taken, such as -v by
-// --verbose, is dropped (see #2229), and if the name itself is taken, or a
-// custom flag has any name that is, addBuiltinFlag adds nothing and returns nil.
+// addBuiltinFlag adds HelpFlag or VersionFlag to cmd with the names that are
+// free and returns the added flag, or nil if it adds nothing.
 func (cmd *Command) addBuiltinFlag(builtin Flag, taken flagNameSet) Flag {
+	fl := withFreeNames(builtin, taken)
+	if fl == nil {
+		return nil
+	}
+	tracef("adding flag %[1]q (cmd=%[2]q)", fl.Names(), cmd.Name)
+	cmd.appendFlag(fl)
+	return fl
+}
+
+// withFreeNames returns HelpFlag or VersionFlag as a command gets it. A flag of
+// the user wins: an alias that is taken, such as -v by --verbose, is dropped
+// (see #2229), and if the name itself is taken, or a custom flag has any name
+// that is, the command does not get the flag and withFreeNames returns nil.
+func withFreeNames(builtin Flag, taken flagNameSet) Flag {
 	if bf, ok := builtin.(*BoolFlag); ok {
 		fl := *bf // each command needs its own, to hold its value and aliases
 		fl.Aliases = slices.DeleteFunc(slices.Clone(bf.Aliases), func(alias string) bool {
@@ -165,12 +177,9 @@ func (cmd *Command) addBuiltinFlag(builtin Flag, taken flagNameSet) Flag {
 		})
 		builtin = &fl
 	}
-	names := builtin.Names()
-	if taken.hasAny(names) {
+	if taken.hasAny(builtin.Names()) {
 		return nil
 	}
-	tracef("adding flag %[1]q (cmd=%[2]q)", names, cmd.Name)
-	cmd.appendFlag(builtin)
 	return builtin
 }
 
