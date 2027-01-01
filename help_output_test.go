@@ -252,6 +252,20 @@ OPTIONS:
 `,
 		},
 		{
+			name: "any arguments",
+			cmd:  &Command{Commands: []*Command{{Name: "run", Arguments: AnyArguments}}},
+			args: []string{"run", "--help"},
+			want: `NAME:
+   app run
+
+USAGE:
+   app run [options] [argument ...]
+
+OPTIONS:
+   --help, -h  show help
+`,
+		},
+		{
 			name: "command categories",
 			cmd: &Command{
 				HideHelp: true,

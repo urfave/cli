@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -81,6 +82,21 @@ type requiredArgument interface {
 	required() bool
 }
 
+// usageName returns what the usage text calls an argument. Its name is optional:
+// AnyArguments has none, and an argument with a Destination does not need one.
+func usageName(name string) string {
+	return cmp.Or(name, "argument")
+}
+
+// errorName returns what an error message calls an argument: what it is, and
+// its name if it has one.
+func errorName(what, name string) string {
+	if name == "" {
+		return what
+	}
+	return what + " " + name
+}
+
 // AnyArguments to differentiate between no arguments(nil) vs aleast one
 var AnyArguments = []Argument{
 	&StringArgs{
@@ -120,10 +136,11 @@ func (a *ArgumentBase[T, C, VC]) Usage() string {
 		return a.UsageText
 	}
 
+	name := usageName(a.Name)
 	if a.Required {
-		return a.Name
+		return name
 	}
-	return "[" + a.Name + "]"
+	return "[" + name + "]"
 }
 
 // Parse parses this argument's value from s, returning the unconsumed
@@ -141,7 +158,7 @@ func (a *ArgumentBase[T, C, VC]) Parse(s []string) ([]string, error) {
 
 	if len(s) > 0 {
 		if err := value.Set(s[0]); err != nil {
-			return s, fmt.Errorf("invalid value %q for argument %s: %w", s[0], a.Name, err)
+			return s, fmt.Errorf("invalid value %q for %s: %w", s[0], errorName("argument", a.Name), err)
 		}
 		t = typedValue[T](value.Get())
 		tracef("set arg %[1]q to %[2]v", a.Name, t)
@@ -192,15 +209,16 @@ func (a *ArgumentsBase[T, C, VC]) Usage() string {
 		return a.UsageText
 	}
 
+	name := usageName(a.Name)
 	atLeast := max(a.Min, 0) // Parse treats a negative Min as 0
-	required := strings.Repeat(a.Name+" ", atLeast)
+	required := strings.Repeat(name+" ", atLeast)
 	switch {
 	case atLeast > 0 && a.Max == atLeast:
 		return strings.TrimSuffix(required, " ")
 	case a.Max == atLeast+1:
-		return required + "[" + a.Name + "]"
+		return required + "[" + name + "]"
 	}
-	return required + "[" + a.Name + " ...]"
+	return required + "[" + name + " ...]"
 }
 
 // Parse parses this argument's values from s, enforcing Min/Max
@@ -208,10 +226,10 @@ func (a *ArgumentsBase[T, C, VC]) Usage() string {
 func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 	tracef("calling arg %[1]q parse with args %[2]q", a.Name, s)
 	if a.Max == 0 {
-		return s, fmt.Errorf("args %s has max 0, not parsing argument", a.Name)
+		return s, fmt.Errorf("%s has max 0, not parsing argument", errorName("args", a.Name))
 	}
 	if a.Max != -1 && a.Min > a.Max {
-		return s, fmt.Errorf("args %s has min[%d] > max[%d], not parsing argument", a.Name, a.Min, a.Max)
+		return s, fmt.Errorf("%s has min[%d] > max[%d], not parsing argument", errorName("args", a.Name), a.Min, a.Max)
 	}
 
 	count := 0
@@ -222,7 +240,7 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 
 	for _, arg := range s {
 		if err := value.Set(arg); err != nil {
-			return s, fmt.Errorf("invalid value %q for argument %s: %w", arg, a.Name, err)
+			return s, fmt.Errorf("invalid value %q for %s: %w", arg, errorName("argument", a.Name), err)
 		}
 		tracef("set arg %[1]q to %[2]v", a.Name, value.Get())
 		values = append(values, typedValue[T](value.Get()))
@@ -232,7 +250,7 @@ func (a *ArgumentsBase[T, C, VC]) Parse(s []string) ([]string, error) {
 		}
 	}
 	if count < a.Min {
-		return s, fmt.Errorf("sufficient count of arg %s not provided, given %d expected %d", a.Name, count, a.Min)
+		return s, fmt.Errorf("sufficient count of %s not provided, given %d expected %d", errorName("arg", a.Name), count, a.Min)
 	}
 
 	a.values = values
