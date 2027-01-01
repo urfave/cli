@@ -128,16 +128,21 @@ func (p *parser) isFlag(token string) bool {
 // isDefaultCommandFlag reports whether the token, which is no flag of cmd, is
 // one of the default command.
 func (p *parser) isDefaultCommandFlag(token string) bool {
-	if token[0] != '-' || p.cmd.DefaultCommand == "" {
+	arg, isFlag := strings.CutPrefix(token, "-")
+	if !isFlag || p.cmd.DefaultCommand == "" {
 		return false
 	}
 	dc := p.cmd.Command(p.cmd.DefaultCommand)
-	return dc != nil && startsWithFlag(dc.allFlags(), token[1:], dc.useShortOptionHandling())
+	if dc == nil {
+		return false
+	}
+	arg, isLong := strings.CutPrefix(arg, "-")
+	return startsWithFlag(dc.allFlags(), arg, !isLong && dc.useShortOptionHandling())
 }
 
-// startsWithFlag reports whether a single-dash argument, given without its
-// dash, names one of the flags. With short option handling, a group such as
-// "-46" names a flag when its first flag does.
+// startsWithFlag reports whether an argument, given without its dashes, names
+// one of the flags. With short option handling, a group such as "-46" names a
+// flag when its first flag does.
 func startsWithFlag(flags []Flag, arg string, shortOptionHandling bool) bool {
 	name, _, _ := strings.Cut(arg, "=")
 	first, _ := utf8.DecodeRuneInString(arg)
@@ -201,7 +206,9 @@ func (p *parser) parseFlag(token string) error {
 		default:
 			return errors.New("flag needs an argument: " + token)
 		}
-		if err := cmd.set(n, f, v); err != nil {
+		// Completion ignores a value that does not parse, but not the
+		// arguments after it.
+		if err := cmd.set(n, f, v); err != nil && !cmd.completing() {
 			return err
 		}
 	}
