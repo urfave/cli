@@ -23,7 +23,16 @@ func main() {
 		Commands: []*cli.Command{
 			{Name: "add", Usage: "add a thing"},
 			{Name: "db:migrate", Usage: "run migrations"},
+			{Name: "quiet", Usage: " \nsecond line"},
 			{Name: "status", Usage: "show status"},
+			{
+				Name:  "items",
+				Usage: "list items",
+				ShellComplete: func(_ context.Context, cmd *cli.Command) {
+					_, _ = fmt.Fprintln(os.Stderr, "completion warning")
+					_, _ = fmt.Fprint(cmd.Root().Writer, "\n   \n:orphan\nalpha:\nbeta:   \ngamma:third\n")
+				},
+			},
 			{
 				Name:  "sync",
 				Usage: "sync it",
