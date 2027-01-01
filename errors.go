@@ -189,10 +189,13 @@ func HandleExitCoder(err error) {
 
 func handleMultiError(multiErr MultiError, code int) int {
 	for _, merr := range multiErr.Errors() {
-		if multiErr2, ok := merr.(MultiError); ok {
+		_, isExitCoder := merr.(ExitCoder)
+		if multiErr2, ok := merr.(MultiError); ok && !isExitCoder {
 			code = handleMultiError(multiErr2, code)
 		} else if merr != nil {
-			fmt.Fprintln(ErrWriter, merr)
+			if merr.Error() != "" {
+				fmt.Fprintln(ErrWriter, merr)
+			}
 			if exitErr, ok := findExitCoder(merr); ok {
 				code = exitErr.ExitCode()
 			}
