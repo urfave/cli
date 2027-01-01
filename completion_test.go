@@ -529,6 +529,60 @@ func TestCompletionAfterDoubleDashValue(t *testing.T) {
 	assert.Empty(t, tabComplete(t, cmd, "--delimiter", "--", "--", "--verb"))
 }
 
+func TestCompletionAfterDefaultCommandFlag(t *testing.T) {
+	// In a normal run, the default command gets these arguments, so its flags
+	// are the ones to suggest.
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"--delimiter", "--", "--ver"}, want: "--verify\n--verbose\n"},
+		{args: []string{"-d", "--", "--ver"}, want: "--verify\n--verbose\n"},
+		{args: []string{"-4d", "--", "--ver"}, want: "--verify\n--verbose\n"},
+		{args: []string{"--verbose", "--delimiter", "--", "--veri"}, want: "--verify\n"},
+		{args: []string{"arg", "--delimiter", "--", "--ver"}, want: "--verify\n--verbose\n"},
+		{args: []string{"--delimiter=--", "--ver"}, want: "--verify\n--verbose\n"},
+		{args: []string{"--delimiter", "value"}, want: "nested\n"},
+		{args: []string{"--delimiter", "--", "--", "--ver"}},
+		{args: []string{"--", "--delimiter", "--ver"}},
+		// The flag is the word being completed, so the root command answers.
+		{args: []string{"--delimiter"}, want: "--delimiter-of-root\n"},
+		// Without a flag of the default command, the root command answers.
+		{args: []string{"arg", "--ver"}, want: "--verbose\n--version-of-root\n"},
+		{args: []string{"other", "--delimiter", "--", "--ver"}},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			cmd := &Command{
+				HideHelp:               true,
+				UseShortOptionHandling: true,
+				DefaultCommand:         "sub",
+				Flags: []Flag{
+					&BoolFlag{Name: "verbose"},
+					&BoolFlag{Name: "version-of-root", Local: true},
+					&BoolFlag{Name: "delimiter-of-root", Local: true},
+				},
+				Action: failAction,
+				Commands: []*Command{
+					{
+						Name:     "sub",
+						HideHelp: true,
+						Flags: []Flag{
+							&StringFlag{Name: "delimiter", Aliases: []string{"d"}},
+							&BoolFlag{Name: "4"},
+							&BoolFlag{Name: "verify"},
+						},
+						Action:   failAction,
+						Commands: []*Command{{Name: "nested", Action: failAction}},
+					},
+					{Name: "other", HideHelp: true, Action: failAction},
+				},
+			}
+			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.args...))
+		})
+	}
+}
+
 func TestCompletionAfterInvalidFlagValue(t *testing.T) {
 	tests := []struct {
 		args []string

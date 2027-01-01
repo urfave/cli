@@ -33,7 +33,8 @@ func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
 }
 
 // completesSubcommand reports whether a subcommand has to answer a completion
-// request, because the arguments start with its name.
+// request, because the arguments start with its name or have a flag of the
+// default command.
 func (p *parser) completesSubcommand() bool {
 	if len(p.args) == 0 {
 		return false
@@ -41,18 +42,22 @@ func (p *parser) completesSubcommand() bool {
 	if p.cmd.Command(p.args[0]) != nil {
 		return true
 	}
-	// The last argument is the word being completed, so an abbreviation needs
-	// another one after it. An ambiguous one is no error here.
+	// The last argument is the word being completed, so an abbreviation or a
+	// flag of the default command needs another one after it.
+	if slices.ContainsFunc(p.args[:len(p.args)-1], p.isDefaultCommandFlag) {
+		return true
+	}
 	if !p.cmd.PrefixMatchCommands || len(p.args) < 2 {
 		return false
 	}
+	// An ambiguous abbreviation is no error here.
 	subCmd, _ := p.firstCommand(p.args[0])
 	return subCmd != nil
 }
 
 // complete answers a completion request in place of a normal run. What does not
 // parse, the help and version flags and After have no effect on it. If the
-// arguments start with the name of a subcommand, that one answers.
+// arguments are for a subcommand, that one answers.
 func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, error) {
 	// Before and ShellComplete can read the flags, so apply their Sources
 	// first, as a normal run does.
