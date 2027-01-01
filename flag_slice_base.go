@@ -67,12 +67,13 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 }
 
 func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
+	s = compactJSON(s)
 	// JSON has a list of bytes as a base64 string. Arrays from value sources
 	// still need the element parser below.
 	var parsed []T
 	if isBytes(reflect.ValueOf(parsed)) {
-		if tok := compactJSON(s); isString(tok) {
-			err := decodeScalar(tok, &parsed)
+		if isString(s) {
+			err := decodeScalar(s, &parsed)
 			return parsed, err
 		}
 	}
@@ -87,7 +88,7 @@ func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
 		// IntegerConfig.Base) cannot re-read a decimal token in another base.
 		var elem T
 		if !isString(tok) {
-			err := decodeScalar(strings.TrimSpace(tok), &elem)
+			err := decodeScalar(tok, &elem)
 			if err == nil {
 				parsed = append(parsed, elem)
 				continue
