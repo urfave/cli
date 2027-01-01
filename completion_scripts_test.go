@@ -403,21 +403,24 @@ func TestCompletionPowershell(t *testing.T) {
 	out, err := exec.Command(goTool, "build", "-o", filepath.Join(binDir, exe), "./testdata/pwsh-completion-app").CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	tests := []struct{ line, completions string }{
-		{"myapp st", "status"},
-		{"myapp sync", "sync"},
-		{"myapp sync ", "args="},
-		{"myapp --n", "--name,--number"},
-		{"myapp db", "db:migrate"},
-		{"myapp sync 'my file' ", "args=my file"},
-		{`myapp sync "$(Set-Content ran x)" `, "args=$(Set-Content ran x)"},
+	tests := []struct{ line, completions, tooltips string }{
+		{"myapp st", "status", "show status"},
+		{"myapp sync", "sync", "sync it"},
+		{"myapp sync ", "args=", "args="},
+		{"myapp --n", "--name,--number", "the name,a number"},
+		{"myapp db", "db:migrate", "run migrations"},
+		{"myapp q", "quiet", "quiet"},
+		{"myapp items ", "alpha,beta,gamma", "alpha,beta,third"},
+		{"myapp sync 'my file' ", "args=my file", "args=my file"},
+		{`myapp sync "$(Set-Content ran x)" `, "args=$(Set-Content ran x)", "args=$(Set-Content ran x)"},
 	}
 	var driver strings.Builder
-	driver.WriteString(". $args[0]\n")
+	driver.WriteString("$ErrorActionPreference = 'Stop'\n. $args[0]\n")
 	for _, tt := range tests {
-		fmt.Fprintf(&driver, "(TabExpansion2 -inputScript '%[1]s' -cursorColumn '%[1]s'.Length).CompletionMatches.CompletionText -join ','\n",
+		fmt.Fprintf(&driver, "$m = (TabExpansion2 -inputScript '%[1]s' -cursorColumn '%[1]s'.Length).CompletionMatches; ($m.CompletionText -join ',') + \"`t\" + ($m.ToolTip -join ',')\n",
 			strings.ReplaceAll(tt.line, "'", "''"))
 	}
+	driver.WriteString("if ($Error.Count -ne 0) { throw $Error[0] }\n")
 	driverPath := filepath.Join(dir, "driver.ps1")
 	require.NoError(t, os.WriteFile(driverPath, []byte(driver.String()), 0o644))
 
@@ -433,7 +436,7 @@ func TestCompletionPowershell(t *testing.T) {
 			got := strings.Split(strings.TrimRight(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
 			require.Len(t, got, len(tests), string(out))
 			for i, tt := range tests {
-				assert.Equal(t, tt.completions, got[i], "completing %q", tt.line)
+				assert.Equal(t, tt.completions+"\t"+tt.tooltips, got[i], "completing %q", tt.line)
 			}
 			// Completing must not run code typed on the command line.
 			assert.NoFileExists(t, filepath.Join(workDir, "ran"))
