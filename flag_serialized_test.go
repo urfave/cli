@@ -197,7 +197,7 @@ func TestMapValueSourceMarshalers(t *testing.T) {
 		{"text", net.IPv4(127, 0, 0, 1), "127.0.0.1"},
 		{"elements with a text", []textLevel{1}, slPfx() + `["\u003c1\u003e"]`},
 		{"nested", []any{1, []int{2}}, "[1 [2]]"},
-		{"bytes", []byte("a"), "[97]"},
+		{"bytes", []byte("a"), slPfx() + "[97]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, ok := NewMapValueSource("k", NewMapSource("m", map[any]any{"k": tt.value})).Lookup()
