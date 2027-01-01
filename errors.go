@@ -60,11 +60,15 @@ type errRequired struct {
 }
 
 func (e *errRequired) Error() string {
-	plural := ""
+	what := e.what
 	if len(e.missing) != 1 {
-		plural = "s"
+		what += "s"
 	}
-	return fmt.Sprintf("Required %s%s %q not set", e.what, plural, strings.Join(e.missing, ", "))
+	// Unlike a flag, an argument does not need a name.
+	if e.what == "argument" && slices.Contains(e.missing, "") {
+		return "Required " + what + " not set"
+	}
+	return fmt.Sprintf("Required %s %q not set", what, strings.Join(e.missing, ", "))
 }
 
 type mutuallyExclusiveGroup struct {

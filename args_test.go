@@ -508,6 +508,67 @@ func TestArgumentOnUsageError(t *testing.T) {
 	assert.Equal(t, []string{"sufficient count of arg names not provided, given 1 expected 2"}, got)
 }
 
+func TestArgumentErrorWithoutName(t *testing.T) {
+	required := &StringArg{Required: true}
+	tests := []struct {
+		name      string
+		arguments []Argument
+		args      []string
+		want      string
+	}{
+		{name: "required", arguments: []Argument{required}, want: "Required argument not set"},
+		{name: "all required", arguments: []Argument{required, required}, want: "Required arguments not set"},
+		{
+			name:      "one of the required has a name",
+			arguments: []Argument{&StringArg{Name: "first", Required: true}, required},
+			want:      "Required arguments not set",
+		},
+		{
+			// The list takes the value, so only parsing the arguments finds the error.
+			name:      "required after a list",
+			arguments: []Argument{&StringArgs{Max: -1}, required},
+			args:      []string{"a"},
+			want:      "Required argument not set",
+		},
+		{
+			name:      "invalid value",
+			arguments: []Argument{&IntArg{}},
+			args:      []string{"x"},
+			want:      `invalid value "x" for argument: ` + errParseInt.Error(),
+		},
+		{
+			name:      "invalid value in a list",
+			arguments: []Argument{&IntArgs{Max: -1}},
+			args:      []string{"1", "x"},
+			want:      `invalid value "x" for argument: ` + errParseInt.Error(),
+		},
+		{
+			name:      "no maximum",
+			arguments: []Argument{&StringArgs{}},
+			args:      []string{"a"},
+			want:      "args has max 0, not parsing argument",
+		},
+		{
+			name:      "minimum above the maximum",
+			arguments: []Argument{&StringArgs{Min: 2, Max: 1}},
+			args:      []string{"a"},
+			want:      "args has min[2] > max[1], not parsing argument",
+		},
+		{
+			name:      "too few given",
+			arguments: []Argument{&StringArgs{Min: 2, Max: 2}},
+			args:      []string{"a"},
+			want:      "sufficient count of arg not provided, given 1 expected 2",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := run(t, &Command{Arguments: tt.arguments, Action: noop}, tt.args...)
+			assert.EqualError(t, err, tt.want)
+		})
+	}
+}
+
 func TestArgumentUsage(t *testing.T) {
 	tests := []struct {
 		name     string
