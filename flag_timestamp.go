@@ -85,9 +85,7 @@ func (t *timestampValue) Set(value string) error {
 		return err
 	}
 
-	if t.timestamp != nil {
-		*t.timestamp = timestamp
-	}
+	*t.timestamp = timestamp
 	return nil
 }
 
