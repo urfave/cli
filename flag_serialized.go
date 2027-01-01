@@ -325,11 +325,11 @@ func splitList(s string) ([]string, error) {
 			return nil, errList("%w in %q", err, s)
 		case err != nil:
 			return nil, errList("%w", err)
-		case tok == "":
+		case tok == "" || after == ",":
 			return nil, errList("empty element in %q", s)
 		case tok == "null":
 			return nil, errList("null element in %q", s)
-		case after != "" && after[0] != ',':
+		case after != "" && after[0] != ',' || !isString(tok) && !isBare(tok):
 			return nil, errList("%q is not a JSON array", s)
 		}
 		if _, err := tokenText(tok); err != nil {
