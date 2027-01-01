@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // newHelpTestCommand returns a root command with the command "leaf" and the
@@ -792,4 +793,128 @@ func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {
 	}
 
 	assert.Contains(t, mustRun(t, cmd), "USAGE:\n   app [command [command options]] <file>\n")
+}
+
+func TestShowCommandHelp_HiddenCommand_SubcommandsHidden(t *testing.T) {
+	newCmd := func() *Command {
+		return &Command{
+			Name: "app",
+			Commands: []*Command{
+				{
+					Name:   "visible",
+					Action: noop,
+				},
+				{
+					Name:   "secret",
+					Hidden: true,
+					Commands: []*Command{
+						{
+							Name:   "subsecret",
+							Usage:  "classified operation",
+							Action: noop,
+							Commands: []*Command{
+								{
+									Name:   "deepsecret",
+									Usage:  "deep classified operation",
+									Action: noop,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("root help omits hidden command and its subcommands", func(t *testing.T) {
+		out := mustRun(t, newCmd(), "--help")
+
+		assert.Contains(t, out, "visible")
+		assert.NotContains(t, out, "secret")
+		assert.NotContains(t, out, "subsecret")
+		assert.NotContains(t, out, "deepsecret")
+	})
+
+	t.Run("subcommand help on hidden command omits its subcommands", func(t *testing.T) {
+		out := mustRun(t, newCmd(), "secret", "--help")
+
+		assert.NotContains(t, out, "COMMANDS:")
+		assert.NotContains(t, out, "subsecret")
+		assert.NotContains(t, out, "deepsecret")
+	})
+}
+
+func TestCommandHelpSuggestHiddenParentSubcommand(t *testing.T) {
+	newApp := func() *Command {
+		return &Command{
+			Name: "app",
+			Commands: []*Command{
+				{
+					Name:    "secret",
+					Hidden:  true,
+					Suggest: true,
+					Commands: []*Command{
+						{
+							Name:    "subsecret",
+							Suggest: true,
+							Commands: []*Command{
+								{
+									Name: "deepsecret",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("hidden command help does not suggest hidden child", func(t *testing.T) {
+		codes := captureExit(t)
+		_, err := run(t, newApp(), "secret", "help", "subsecrt")
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "subsecret")
+		assert.EqualError(t, err, `No help topic for 'subsecrt'. Did you mean "help"?`)
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+		assert.Equal(t, []int{3}, *codes)
+	})
+
+	t.Run("hidden command help with HideHelpCommand returns no suggestion", func(t *testing.T) {
+		cmd := newApp()
+		secret := cmd.Commands[0]
+		secret.HideHelpCommand = true
+
+		cmd.setupDefaults([]string{"app"})
+		cmd.setupCommandGraph()
+
+		err := ShowCommandHelp(t.Context(), secret, "subsecrt")
+		assert.EqualError(t, err, "No help topic for 'subsecrt'")
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+	})
+
+	t.Run("grandchild of hidden command is not suggested", func(t *testing.T) {
+		codes := captureExit(t)
+		_, err := run(t, newApp(), "secret", "subsecret", "help", "deepsecrt")
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "deepsecret")
+		assert.EqualError(t, err, `No help topic for 'deepsecrt'. Did you mean "help"?`)
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+		assert.Equal(t, []int{3}, *codes)
+	})
+
+	t.Run("hidden command help still suggests built-in help", func(t *testing.T) {
+		codes := captureExit(t)
+		_, err := run(t, newApp(), "secret", "help", "hlep")
+		assert.EqualError(t, err, `No help topic for 'hlep'. Did you mean "help"?`)
+		var exitErr ExitCoder
+		require.ErrorAs(t, err, &exitErr)
+		assert.Equal(t, 3, exitErr.ExitCode())
+		assert.Equal(t, []int{3}, *codes)
+	})
 }

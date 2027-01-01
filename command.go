@@ -83,7 +83,8 @@ type Command struct {
 	OnUsageError OnUsageErrorFunc `json:"-"`
 	// Execute this function when an invalid flag is accessed from the context
 	InvalidFlagAccessHandler InvalidFlagAccessFunc `json:"-"`
-	// Boolean to hide this command from help or completion
+	// Boolean to hide this command (and its descendants once parent links are
+	// initialized) from help or completion
 	Hidden bool `json:"hidden"`
 	// Deprecation message for this command. If non-empty, a warning is
 	// printed to ErrWriter when the command is invoked. Setting it does not
@@ -276,9 +277,14 @@ func (cmd *Command) HasName(name string) bool {
 	return cmd.Name == name || slices.Contains(cmd.Aliases, name)
 }
 
-// VisibleCategories returns a slice of categories and commands that are
-// Hidden=false
+// VisibleCategories returns a slice of categories containing visible commands.
+// It returns nil if cmd or any ancestor is hidden, and omits commands with a
+// hidden ancestor. Checking ancestors requires initialized parent links (set
+// by Run, Walk, or internal command setup).
 func (cmd *Command) VisibleCategories() []CommandCategory {
+	if cmd.isHidden() {
+		return nil
+	}
 	ret := []CommandCategory{}
 	for _, category := range newCommandCategories(cmd).Categories() {
 		if len(category.VisibleCommands()) > 0 {
@@ -288,11 +294,17 @@ func (cmd *Command) VisibleCategories() []CommandCategory {
 	return ret
 }
 
-// VisibleCommands returns a slice of the Commands with Hidden=false
+// VisibleCommands returns a slice of the direct subcommands that are visible.
+// It returns nil if cmd or any ancestor is hidden, and omits commands with a
+// hidden ancestor as well as the help command. Checking ancestors requires
+// initialized parent links (set by Run, Walk, or internal command setup).
 func (cmd *Command) VisibleCommands() []*Command {
+	if cmd.isHidden() {
+		return nil
+	}
 	var ret []*Command
 	for _, command := range cmd.Commands {
-		if command.Hidden || command.Name == helpName {
+		if command.isHidden() || command.Name == helpName {
 			continue
 		}
 		ret = append(ret, command)
@@ -314,6 +326,33 @@ func (cmd *Command) appendFlag(fl Flag) {
 	if !hasFlag(cmd.Flags, fl) {
 		cmd.Flags = append(cmd.Flags, fl)
 	}
+}
+
+// HasHiddenParent returns true if any ancestor of this command has Hidden set
+// to true. It walks parent pointers and therefore requires initialized parent
+// links (set by Run, Walk, or internal command setup). On an uninitialized
+// command tree, it returns false.
+func (cmd *Command) HasHiddenParent() bool {
+	if cmd == nil {
+		return false
+	}
+	for c := cmd.parent; c != nil; c = c.parent {
+		if c.Hidden {
+			return true
+		}
+	}
+	return false
+}
+
+// isHidden reports whether cmd is hidden directly or via a hidden ancestor.
+// It relies on initialized parent links for ancestor checks. Built-in help is
+// deliberately exempt so help remains accessible and suggestable on hidden
+// commands, matching shell completion behavior.
+func (cmd *Command) isHidden() bool {
+	if cmd == nil || cmd.builtInHelp {
+		return false
+	}
+	return cmd.Hidden || cmd.HasHiddenParent()
 }
 
 func (cmd *Command) appendCommand(aCmd *Command) {
@@ -487,6 +526,21 @@ func (cmd *Command) FlagNames() []string {
 
 // Walk visits cmd and every descendant. If fn returns a non-nil error, the
 // walk terminates and the error is returned to the caller.
+//
+// Walk initializes nil parent links on visited subcommands so ancestor-based
+// helpers such as HasHiddenParent work before Run is called. Existing non-nil
+// parent links are left unchanged.
+//
+// To skip subcommands of hidden commands in the walk, check both Hidden and
+// HasHiddenParent in the callback:
+//
+//	cmd.Walk(func(c *cli.Command) error {
+//	    if c.Hidden || c.HasHiddenParent() {
+//	        return nil
+//	    }
+//	    // process visible commands only
+//	    return nil
+//	})
 func (cmd *Command) Walk(fn func(*Command) error) error {
 	if fn == nil {
 		return nil
@@ -495,6 +549,9 @@ func (cmd *Command) Walk(fn func(*Command) error) error {
 		return err
 	}
 	for _, sub := range cmd.Commands {
+		if sub.parent == nil {
+			sub.parent = cmd
+		}
 		if err := sub.Walk(fn); err != nil {
 			return err
 		}
