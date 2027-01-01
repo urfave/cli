@@ -2,6 +2,9 @@ package cli
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,6 +26,24 @@ func fishCompletions(t *testing.T, cmd *Command) []string {
 		}
 	}
 	return completions
+}
+
+// runFish runs driver in fish, with the path of script as its argument.
+func runFish(t *testing.T, script, driver string) string {
+	t.Helper()
+
+	fish, err := exec.LookPath("fish")
+	if err != nil {
+		t.Skip("fish not found")
+	}
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "app.fish")
+	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o644))
+	driverPath := filepath.Join(dir, "driver.fish")
+	require.NoError(t, os.WriteFile(driverPath, []byte(driver), 0o644))
+	out, err := exec.Command(fish, "--no-config", driverPath, scriptPath).CombinedOutput()
+	require.NoError(t, err, string(out))
+	return string(out)
 }
 
 func TestFishCompletion(t *testing.T) {
@@ -210,6 +231,9 @@ func TestFishCompletionSharedAlias(t *testing.T) {
 	assert.Contains(t, got, "complete -c greet -n '__fish_seen_subcommand_from history h; and __fish_seen_subcommand_from show; and not __fish_seen_subcommand_from help' -f -l all")
 }
 
+// fishSplit is what the rules of ShellComplete do with its output.
+const fishSplit = `string replace -r "(?<!\x5c):" \t | string replace -ra "\G([^\t]*?)\x5c:" "\$1:"`
+
 func TestFishCompletionShellComplete(t *testing.T) {
 	complete := func(context.Context, *Command) {}
 	cmd := &Command{
@@ -224,11 +248,11 @@ func TestFishCompletionShellComplete(t *testing.T) {
 		}},
 	}
 	assert.Equal(t, []string{
-		"complete -c greet -n '__fish_greet_no_subcommand' -xa '(greet --generate-shell-completion 2>/dev/null)'",
+		"complete -c greet -n '__fish_greet_no_subcommand' -xa '(greet --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
 		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'config'",
-		"complete -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss' -xa '(greet config --generate-shell-completion 2>/dev/null)'",
+		"complete -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss' -xa '(greet config --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
 		"complete -x -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss' -a 'sub-config'",
-		"complete -c greet -n '__fish_seen_subcommand_from config c; and __fish_seen_subcommand_from sub-config s ss' -xa '(greet config sub-config --generate-shell-completion 2>/dev/null)'",
+		"complete -c greet -n '__fish_seen_subcommand_from config c; and __fish_seen_subcommand_from sub-config s ss' -xa '(greet config sub-config --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
 	}, fishCompletions(t, cmd))
 }
 
@@ -254,7 +278,47 @@ func TestFishCompletionInAction(t *testing.T) {
 	mustRun(t, cmd, "completion", "fish")
 	assert.Equal(t, []string{
 		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'completion'",
-		"complete -c greet -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from fish' -xa '(greet completion --generate-shell-completion 2>/dev/null)'",
+		"complete -c greet -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from fish' -xa '(greet completion --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
 		"complete -x -c greet -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from fish' -a 'fish'",
 	}, got)
+}
+
+// With completion on, the default keeps its rule, so a function that replaces it
+// during the run has one too.
+func TestFishCompletionShellCompleteInBefore(t *testing.T) {
+	var got []string
+	cmd := &Command{
+		Name:                  "greet",
+		EnableShellCompletion: true,
+		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+			cmd.ShellComplete = func(context.Context, *Command) {}
+			return ctx, nil
+		},
+		Action: func(_ context.Context, cmd *Command) error {
+			got = fishCompletions(t, cmd)
+			return nil
+		},
+	}
+	mustRun(t, cmd)
+	assert.Contains(t, got, "complete -c greet -n '__fish_greet_no_subcommand' -xa '(greet --generate-shell-completion 2>/dev/null | "+fishSplit+")'")
+}
+
+func TestFishCompletionShellCompleteOutput(t *testing.T) {
+	cmd := &Command{
+		Name:          "greet",
+		HideHelp:      true,
+		ShellComplete: func(context.Context, *Command) {},
+		Commands:      []*Command{{Name: "build", Usage: "build it"}},
+	}
+	script, err := cmd.ToFishCompletion()
+	require.NoError(t, err)
+
+	// Two rules offer build.
+	out := runFish(t, script, `function greet
+    printf '%s\n' 'build:build it' 'db\:migrate:run migrations' 'drive\:\dir' 'match:\d or \: or a: b' 'plain'
+end
+source $argv[1]
+complete -C"greet "
+`)
+	assert.Equal(t, "build\tbuild it\ndb:migrate\trun migrations\ndrive:\\dir\nmatch\t\\d or \\: or a: b\nplain\n", out)
 }
