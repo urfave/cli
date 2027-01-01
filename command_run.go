@@ -211,6 +211,7 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 	}
 	isRoot := cmd.parent == nil
 
+	var stdinArgs []string
 	if isRoot {
 		osArgs = cmd.takeCompletionFlag(osArgs)
 		tracef("setting cmd.shellCompletion=%[1]v (cmd=%[2]q)", cmd.shellCompletion, cmd.Name)
@@ -220,11 +221,11 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 		// So would reading it for the completion command, which a shell runs
 		// when it starts, as in "source <(app completion bash)".
 		if cmd.ReadArgsFromStdin && !cmd.shellCompletion && !cmd.runsCompletionCommand(osArgs) {
-			args, err := cmd.parseArgsFromStdin()
+			var err error
+			stdinArgs, err = cmd.parseArgsFromStdin()
 			if err != nil {
 				return ctx, nil, err
 			}
-			osArgs = slices.Concat(osArgs, args) // osArgs is the caller's
 		}
 	}
 
@@ -251,7 +252,10 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 		}
 	}
 
-	return ctx, (&stringSliceArgs{osArgs}).Tail(), nil
+	// Skip the program name before appending stdin. Tail returns a copy,
+	// so the append can't change the caller's slice.
+	args := (&stringSliceArgs{osArgs}).Tail()
+	return ctx, append(args, stdinArgs...), nil
 }
 
 // readSources gives the flags that the command line did not set their value
