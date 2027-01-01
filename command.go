@@ -183,10 +183,6 @@ type Command struct {
 	inheritedErrWriter io.Writer
 	// whether in shell completion mode
 	shellCompletion bool
-	// whether the shell completion request came after a "--" separator,
-	// after which only positional arguments are accepted and nothing is
-	// suggested. The request is still a completion, never a command run.
-	shellCompletionPastDoubleDash bool
 	// whether the last argument is the value of the flag before it
 	lastArgIsValue bool
 	// the version flag that setup added to the root command, if any

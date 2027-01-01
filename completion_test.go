@@ -508,6 +508,58 @@ func TestCompletionAfterDoubleDash(t *testing.T) {
 	})
 }
 
+func TestCompletionAfterDoubleDashValue(t *testing.T) {
+	cmd := &Command{
+		Flags: []Flag{
+			&StringFlag{Name: "delimiter"},
+			&BoolFlag{Name: "verbose"},
+		},
+		Action:   failAction,
+		Commands: []*Command{{Name: "sub", Action: failAction}},
+	}
+	for _, args := range [][]string{
+		{"--delimiter", "--", "--verb"},
+		{"--delimiter", "--", "sub", "--verb"},
+		{"sub", "--delimiter", "--", "--verb"},
+	} {
+		assert.Equal(t, "--verbose\n", tabComplete(t, cmd, args...), args)
+		assert.Equal(t, "--", cmd.String("delimiter"))
+	}
+	// A second double dash still ends flag parsing.
+	assert.Empty(t, tabComplete(t, cmd, "--delimiter", "--", "--", "--verb"))
+}
+
+func TestCompletionAfterInvalidFlagValue(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"--number", "bad", "--verb"}, want: "--verbose\n"},
+		{args: []string{"--number", "--", "--verb"}, want: "--verbose\n"},
+		{args: []string{"--number", "bad", "--delimiter", "--", "--verb"}, want: "--verbose\n"},
+		{args: []string{"--number", "bad", "sub", "--q"}, want: "--quiet\n"},
+		// The word being completed is the value of the flag before it.
+		{args: []string{"--number", "bad", "--delimiter", "--verb"}, want: "sub\n"},
+		{args: []string{"--number", "bad", "--", "--verb"}},
+		{args: []string{"--verbose=bad", "--", "--verb"}},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			cmd := &Command{
+				HideHelp: true,
+				Flags: []Flag{
+					&IntFlag{Name: "number"},
+					&StringFlag{Name: "delimiter"},
+					&BoolFlag{Name: "verbose"},
+				},
+				Action:   failAction,
+				Commands: []*Command{{Name: "sub", Flags: []Flag{&BoolFlag{Name: "quiet"}}, Action: failAction}},
+			}
+			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.args...))
+		})
+	}
+}
+
 func TestCompletionNotRequested(t *testing.T) {
 	const undefined = "flag provided but not defined: "
 
@@ -681,6 +733,7 @@ func TestCompletionCustomFunction(t *testing.T) {
 		{name: "unknown flag after an argument", args: []string{"value", "--undefined"}, want: []string{"value", "--undefined"}},
 		{name: "flag without its value", args: []string{"--number"}, want: []string{"--number"}},
 		{name: "flag with an invalid value", args: []string{"--number", "forty-two"}, want: []string{}},
+		{name: "argument after an invalid value", args: []string{"--number", "forty-two", "arg"}, want: []string{"arg"}},
 		{name: "flag with a value", args: []string{"--number", "42"}, want: []string{}},
 		{name: "argument after a flag", args: []string{"--number", "42", "arg"}, want: []string{"arg"}},
 		{name: "short flags without a value", args: []string{"-an"}, want: []string{"-an"}},

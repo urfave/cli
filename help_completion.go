@@ -26,20 +26,9 @@ func (cmd *Command) completing() bool {
 func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
 	last := len(osArgs) - 1
 	cmd.shellCompletion = cmd.EnableShellCompletion && last >= 0 && osArgs[last] == completionFlag
-	cmd.shellCompletionPastDoubleDash = false
 	if !cmd.shellCompletion {
 		return osArgs
 	}
-
-	// If the token being completed, which is the one before the flag, is
-	// preceded by a "--", only positional arguments are accepted after it, so
-	// nothing will be suggested.
-	// https://unix.stackexchange.com/a/11382
-	// A "--" that is itself the token being completed is no separator, so
-	// completing "--" still suggests flags.
-	// The request is still recognized as a completion so that the command
-	// action is never executed (https://github.com/urfave/cli/issues/1993).
-	cmd.shellCompletionPastDoubleDash = last >= 1 && slices.Contains(osArgs[:last-1], "--")
 	return osArgs[:last]
 }
 
@@ -81,10 +70,11 @@ func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, e
 		return ctx, err
 	}
 
-	// Nothing is suggested past a "--": after it, only positional arguments
-	// are accepted. The request is still treated as a completion so that the
-	// command action is never executed (https://github.com/urfave/cli/issues/1993).
-	if cmd.Root().shellCompletionPastDoubleDash {
+	// Only positional arguments are accepted after a "--", so suggest nothing.
+	// The parser leaves that "--" in the arguments, but not one that is the
+	// value of a flag. A "--" that is itself the word being completed can still
+	// become a flag.
+	if n := len(p.args); n > 1 && slices.Contains(p.args[:n-1], "--") {
 		return ctx, nil
 	}
 	if cmd.ShellComplete != nil {

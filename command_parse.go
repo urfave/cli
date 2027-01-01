@@ -201,7 +201,9 @@ func (p *parser) parseFlag(token string) error {
 		default:
 			return errors.New("flag needs an argument: " + token)
 		}
-		if err := cmd.set(n, f, v); err != nil {
+		// Completion ignores a value that does not parse, but not the
+		// arguments after it.
+		if err := cmd.set(n, f, v); err != nil && !cmd.completing() {
 			return err
 		}
 	}
