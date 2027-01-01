@@ -184,6 +184,12 @@ func TestHandleExitCoder(t *testing.T) {
 			wantOutput: "after\n",
 		},
 		{
+			name:       "multi error with a nil error",
+			err:        newMultiError(errors.New("a"), nil, Exit("b", 3)),
+			wantCodes:  []int{3},
+			wantOutput: "a\nb\n",
+		},
+		{
 			name:       "nested multi error without an exit coder",
 			err:        newMultiError(Exit("a", 75), newMultiError(errors.New("b"), errors.New("c"))),
 			wantCodes:  []int{75},
