@@ -28,6 +28,13 @@ type formattedExit struct {
 
 func (e formattedExit) ExitCode() int { return e.code }
 
+type multiExit struct {
+	MultiError
+	code int
+}
+
+func (e multiExit) ExitCode() int { return e.code }
+
 // asError has no Unwrap method, only its own As method.
 type asError struct{ error }
 
@@ -157,6 +164,18 @@ func TestHandleExitCoder(t *testing.T) {
 			err:        newMultiError(formattedError{"a"}, formattedExit{formattedError{"b"}, 12}),
 			wantCodes:  []int{12},
 			wantOutput: "formatted a\nformatted b\n",
+		},
+		{
+			name:       "multi error keeps its own exit code",
+			err:        multiExit{newMultiError(Exit("a", 3)), 75},
+			wantCodes:  []int{75},
+			wantOutput: "a\n",
+		},
+		{
+			name:       "nested multi error keeps its own exit code",
+			err:        newMultiError(Exit("action", 0), multiExit{newMultiError(Exit("cleanup", 3)), 75}),
+			wantCodes:  []int{75},
+			wantOutput: "action\ncleanup\n",
 		},
 		{
 			name:       "nested multi error without an exit coder",
