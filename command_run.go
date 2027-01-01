@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type (
@@ -34,7 +35,7 @@ func (cmd *Command) parseArgsFromStdin() ([]string, error) {
 
 outer:
 	for {
-		ch, _, err := breader.ReadRune()
+		ch, size, err := breader.ReadRune()
 		if err == io.EOF {
 			switch st {
 			case stateSearchForToken:
@@ -51,6 +52,14 @@ outer:
 		}
 		if err != nil {
 			return nil, err
+		}
+		if ch == utf8.RuneError && size == 1 {
+			// Preserve the original byte just consumed by ReadRune. With no
+			// intervening read, it can be unread and read back from the buffer.
+			_ = breader.UnreadRune()
+			b, _ := breader.ReadByte()
+			token.WriteByte(b)
+			continue
 		}
 		switch st {
 		case stateSearchForToken:
