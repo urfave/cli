@@ -66,7 +66,8 @@ type Command struct {
 	// If a non-nil error is returned, no subcommands are run
 	Before BeforeFunc `json:"-"`
 	// An action to execute after any subcommands are run, but after the subcommand has finished
-	// It is run even if Action() panics
+	// It is run even if Before fails or Action() panics, but not if the run ends
+	// before Before gets its turn, as it does after most usage errors
 	After AfterFunc `json:"-"`
 	// An action to validate arguments before the command is run. If non-nil, it
 	// is called before Before and Action. If the current command does not set

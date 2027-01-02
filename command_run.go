@@ -12,10 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-type (
-	helpShownKey struct{}
-	runStateKey  struct{}
-)
+type runStateKey struct{}
 
 func (cmd *Command) parseArgsFromStdin() ([]string, error) {
 	type state int
@@ -110,6 +107,7 @@ type runState struct {
 	outer    *runState    // the call whose action made this one, or nil
 	given    []*givenFlag // the flags whose Validator has not run yet
 	counters []runCounter
+	began    []*Command // the commands whose Before had its turn, even if they have none
 }
 
 // Run is the entry point to the command graph. The positional
@@ -138,20 +136,21 @@ func (cmd *Command) runsCompletionCommand(osArgs []string) bool {
 // context that After gets: the one that the innermost command ended with.
 func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context, deferErr error) {
 	tracef("running with arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
-	cmd.current = ctx.Value(runStateKey{}).(*runState)
+	r := ctx.Value(runStateKey{}).(*runState)
+	cmd.current = r
 
 	ctx, args, err := cmd.prepare(ctx, osArgs)
 	if err != nil {
 		return ctx, err
 	}
 
-	runsAfter := false
+	runsAfter := false // stays false for completion, which runs Before but not After
 	// ctx is the variable, so that After gets its last value.
 	defer func() {
 		// An error, or a flag that asks for help, can end the run before the
 		// Validators have seen every value.
 		_, _ = cmd.current.validateGiven()
-		if runsAfter {
+		if runsAfter && slices.Contains(r.began, cmd) {
 			deferErr = cmd.runAfter(ctx, deferErr)
 		}
 	}()
@@ -173,7 +172,6 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		_, _ = cmd.current.validateGiven() // OnUsageError can read the flags
 		// "app --help --undefined" asks for help, so show it and no error.
 		if cmd.checkHelp() {
-			ctx = context.WithValue(ctx, helpShownKey{}, true)
 			cmd.showUsage(ctx)
 			return ctx, nil
 		}
@@ -336,7 +334,6 @@ func (cmd *Command) showHelpOrVersion(ctx context.Context) (_ context.Context, s
 	}
 
 	if cmd.checkHelp() {
-		ctx = context.WithValue(ctx, helpShownKey{}, true)
 		return ctx, true, cmd.showRequestedHelp(ctx, true)
 	}
 	if cmd.checkVersion() {
@@ -442,11 +439,8 @@ func (cmd *Command) parseArguments() error {
 	return nil
 }
 
-// runAfter runs After, unless a flag asked for help, and adds its error to err.
+// runAfter runs After and adds its error to err.
 func (cmd *Command) runAfter(ctx context.Context, err error) error {
-	if ctx.Value(helpShownKey{}) != nil {
-		return err
-	}
 	afterErr := cmd.handleExitCoder(ctx, cmd.After(ctx, cmd))
 	if err != nil && afterErr != nil {
 		return newMultiError(err, afterErr)
@@ -506,6 +500,12 @@ func printDeprecationWarnings(cmdChain []*Command) {
 
 func runBefore(ctx context.Context, cmdChain []*Command) (context.Context, error) {
 	for _, cmd := range cmdChain {
+		// An ancestor of the command that Run was called on can be part of an
+		// outer run, or of none. An action can run commands in a loop, so
+		// record an ancestor only once.
+		if r := cmd.current; r != nil && !slices.Contains(r.began, cmd) {
+			r.began = append(r.began, cmd)
+		}
 		if cmd.Before == nil {
 			continue
 		}
