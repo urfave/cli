@@ -1033,10 +1033,86 @@ func TestRunDefaultCommandFlags(t *testing.T) {
 	}
 }
 
+// A group can hold flags of the root command and of the default command.
+func TestRunDefaultCommandShortOptionGroup(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr string
+	}{
+		{name: "root flag first", args: []string{"-vx"}, want: `verbose=1 extra=true foo=false local=false out= args=[]`},
+		{name: "root flag last", args: []string{"-xv"}, want: `verbose=1 extra=true foo=false local=false out= args=[]`},
+		{name: "value", args: []string{"-vo", "a", "b"}, want: `verbose=1 extra=false foo=false local=false out=a args=["b"]`},
+		{name: "value after an equals sign", args: []string{"-vo=a"}, want: `verbose=1 extra=false foo=false local=false out=a args=[]`},
+		{name: "missing value", args: []string{"-vo"}, wantErr: "flag needs an argument: -o"},
+		{name: "undefined flag", args: []string{"-vz"}, wantErr: "flag provided but not defined: -vz"},
+		{
+			name: "long name that starts with a root flag",
+			args: []string{"-foo"},
+			want: `verbose=0 extra=false foo=true local=false out= args=[]`,
+		},
+		{
+			name: "local root flag that the default command has too",
+			args: []string{"-lx"},
+			want: `verbose=0 extra=true foo=false local=true out= args=[]`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{
+				DefaultCommand:         "build",
+				UseShortOptionHandling: true,
+				Flags: []Flag{
+					&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+					&BoolFlag{Name: "f"},
+					&BoolFlag{Name: "l", Local: true},
+				},
+				Commands: []*Command{{
+					Name: "build",
+					Flags: []Flag{
+						&BoolFlag{Name: "extra", Aliases: []string{"x"}},
+						&BoolFlag{Name: "foo"},
+						&BoolFlag{Name: "l"},
+						&StringFlag{Name: "out", Aliases: []string{"o"}},
+					},
+					Action: func(_ context.Context, cmd *Command) error {
+						_, err := fmt.Fprintf(cmd.Writer, "verbose=%d extra=%t foo=%t local=%t out=%s args=%q",
+							cmd.Count("verbose"), cmd.Bool("extra"), cmd.Bool("foo"), cmd.Bool("l"),
+							cmd.String("out"), cmd.Args().Slice())
+						return err
+					},
+				}},
+			}
+			if tt.wantErr != "" {
+				_, err := run(t, cmd, tt.args...)
+				require.EqualError(t, err, tt.wantErr)
+				return
+			}
+			assert.Equal(t, tt.want, mustRun(t, cmd, tt.args...))
+			// The default command parsed the whole group.
+			assert.False(t, cmd.IsSet("f"))
+			assert.False(t, cmd.IsSet("l"))
+		})
+	}
+}
+
 func TestRunDefaultCommandThatDoesNotExist(t *testing.T) {
 	cmd := &Command{DefaultCommand: "unknown", Action: printArgs}
 	assert.Equal(t, `app []`, mustRun(t, cmd))
 	assert.Equal(t, `app ["x"]`, mustRun(t, cmd, "x"))
+
+	// Nothing else can take an undefined flag.
+	for _, arg := range []string{"--undefined", "-x", "-vx"} {
+		_, err := run(t, &Command{
+			DefaultCommand:         "unknown",
+			UseShortOptionHandling: true,
+			Flags:                  []Flag{&BoolFlag{Name: "v"}},
+			Action:                 printArgs,
+		}, arg)
+		require.EqualError(t, err, "flag provided but not defined: -"+strings.TrimLeft(arg, "-"))
+	}
 }
 
 func TestRunPrefixMatch(t *testing.T) {
