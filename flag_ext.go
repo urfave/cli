@@ -11,22 +11,28 @@ type extFlag struct {
 	// all its methods, such as Parse, adding ~40 KB to every binary.
 	set      func(name, value string) error
 	category string
-	// whether this run set the flag, and its value before that
+	// whether this run set the flag, and its values before and after
 	hasBeenSet bool
 	orig       string
+	last       string
 }
 
 func (e *extFlag) PreParse() error {
+	e.restoreValue()
+	return nil
+}
+
+func (e *extFlag) restoreValue() {
 	// A Go flag belongs to another package, so only undo what the previous
 	// run set, and keep a value the program set itself, e.g. with flag.Set.
 	// Restoring sets the old text again, so a value that rejects it, such
 	// as klog's -log_backtrace_at (":0"), keeps the value that run set.
 	if e.hasBeenSet {
 		e.hasBeenSet = false
-		e.restore(e.orig)
+		if e.f.Value.String() == e.last {
+			e.restore(e.orig)
+		}
 	}
-
-	return nil
 }
 
 func (e *extFlag) restore(orig string) {
@@ -43,16 +49,16 @@ func (e *extFlag) PostParse() error {
 
 func (e *extFlag) Set(_ string, val string) error {
 	orig := e.f.Value.String()
-	if err := e.set(e.f.Name, val); err != nil {
+	err := e.set(e.f.Name, val)
+	if err != nil {
 		// flag.Int and other Go flags can write a value even on error.
 		e.restore(orig)
-		return err
-	}
-	if !e.hasBeenSet {
+	} else if !e.hasBeenSet {
 		e.hasBeenSet = true
 		e.orig = orig
 	}
-	return nil
+	e.last = e.f.Value.String()
+	return err
 }
 
 func (e *extFlag) Get() any {

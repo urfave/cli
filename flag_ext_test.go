@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +110,50 @@ func TestExtFlagRerun(t *testing.T) {
 		assert.Equal(t, 7, *number)
 	})
 
+	t.Run("restores a Go flag set by a sibling", func(t *testing.T) {
+		swapCommandLine(t)
+		number := flag.Int("number", 2, "")
+		require.NoError(t, flag.Set("number", "7"))
+
+		cmd := &Command{Commands: []*Command{
+			{Name: "one", AllowExtFlags: true, Action: noop},
+			{Name: "two", AllowExtFlags: true, Action: noop},
+		}}
+		mustRun(t, cmd, "one", "--number", "5")
+		assert.Equal(t, 5, *number)
+
+		mustRun(t, cmd, "two")
+		assert.False(t, cmd.Command("two").IsSet("number"))
+		assert.Equal(t, 7, cmd.Command("two").Int("number"))
+		assert.Equal(t, 7, *number)
+	})
+
+	t.Run("keeps a program update between sibling runs", func(t *testing.T) {
+		swapCommandLine(t)
+		number := flag.Int("number", 2, "")
+		cmd := &Command{Commands: []*Command{
+			{Name: "one", AllowExtFlags: true, Action: noop},
+			{Name: "two", AllowExtFlags: true, Action: noop},
+		}}
+		mustRun(t, cmd, "one", "--number", "5")
+		require.NoError(t, flag.Set("number", "9"))
+		mustRun(t, cmd, "two")
+		assert.False(t, cmd.Command("two").IsSet("number"))
+		assert.Equal(t, 9, *number)
+	})
+
+	t.Run("restores the value after a later one does not parse", func(t *testing.T) {
+		swapCommandLine(t)
+		limit := sizeValue(1)
+		flag.Var(&limit, "limit", "")
+
+		cmd := &Command{AllowExtFlags: true, Action: noop}
+		_, err := run(t, cmd, "--limit", "5", "--limit", "x")
+		require.Error(t, err)
+		mustRun(t, cmd)
+		assert.Equal(t, sizeValue(1), limit)
+	})
+
 	t.Run("ignores a default that Set rejects", func(t *testing.T) {
 		swapCommandLine(t)
 		flag.Var(&traceLocation{}, "log_backtrace_at", "")
@@ -153,6 +199,23 @@ func (l *traceLocation) Set(s string) error {
 	}
 	l.loc = s
 	return nil
+}
+
+// sizeValue does not accept the text of a value above 1, and is 0 after a value
+// that does not parse, like an int of the flag package.
+type sizeValue int
+
+func (s *sizeValue) String() string {
+	if *s == 1 {
+		return "1"
+	}
+	return fmt.Sprintf("%d MiB", int(*s))
+}
+
+func (s *sizeValue) Set(text string) error {
+	n, err := strconv.Atoi(text)
+	*s = sizeValue(n)
+	return err
 }
 
 func TestExtFlagSubcommand(t *testing.T) {
