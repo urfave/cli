@@ -101,7 +101,7 @@ func (cmd *Command) setupCommandGraph() {
 	_ = cmd.Walk(func(sub *Command) error {
 		// help can show a command's flags before it runs, or without running
 		// it, and a map flag's help shows the key-value separator
-		sub.setMultiValueParsingConfig(sub.allFlags()...)
+		sub.useSeparators(sub.allFlags()...)
 		for _, subCmd := range sub.Commands {
 			subCmd.parent = sub
 			subCmd.addGoFlags()

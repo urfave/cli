@@ -338,7 +338,7 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 		}
 	}
 	cmd.setFlags[f] = struct{}{}
-	cmd.setMultiValueParsingConfig(f)
+	cmd.useSeparators(f)
 	cmd.deferValidator(f, fName, val)
 	if err := f.Set(fName, val); err != nil {
 		return invalidValueError(val, fName, err)
@@ -477,23 +477,10 @@ func (cmd *Command) NumFlags() int {
 	return count
 }
 
-func (cmd *Command) setMultiValueParsingConfig(flags ...Flag) {
-	config := multiValueParsingConfig{
-		SliceFlagSeparator:        cmd.sliceFlagSeparator(),
-		DisableSliceFlagSeparator: cmd.DisableSliceFlagSeparator,
-		MapFlagKeyValueSeparator:  cmd.mapFlagKeyValueSeparator(),
-	}
-	for _, f := range flags {
-		if cf, ok := f.(multiValueParsingConfigSetter); ok {
-			cf.setMultiValueParsingConfig(config)
-		}
-	}
-}
-
 // Set sets a context flag to a value.
 func (cmd *Command) Set(name, value string) error {
 	if f := cmd.lookupFlag(name); f != nil {
-		cmd.setMultiValueParsingConfig(f)
+		cmd.useSeparators(f)
 		return f.Set(name, value)
 	}
 

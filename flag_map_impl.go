@@ -29,8 +29,8 @@ func NewMapBase[T any, C any, VC ValueCreator[T, C]](defaults map[string]T) *Map
 	return &MapBase[T, C, VC]{&defaults, false, newMultiValue[T, C, VC](c)}
 }
 
-func (i *MapBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	i.elems.config = c
+func (i *MapBase[T, C, VC]) useSeparatorsOf(cmd *Command) {
+	i.elems.command = cmd
 }
 
 // Set parses the value and appends it to the list of values
@@ -56,11 +56,10 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		i.elems.hasBeenSet = true
 		return nil
 	default:
-		tracef("splitting map value %[1]q with %+[2]v", value, i.elems.config)
-		items = i.elems.config.split(value)
+		items = i.elems.command.splitElements(value)
 	}
 
-	separator := i.elems.config.mapKeyValueSeparator()
+	separator := i.elems.command.mapFlagKeyValueSeparator()
 	// Don't change the destination until every pair has parsed successfully.
 	parsed := map[string]T{}
 	for _, item := range items {
@@ -182,7 +181,7 @@ func (i *MapBase[T, C, VC]) Get() any {
 func (i MapBase[T, C, VC]) ToString(t map[string]T) string {
 	var defaultVals []string
 	for _, k := range sortedKeys(t, strings.Compare) {
-		defaultVals = append(defaultVals, k+i.elems.config.mapKeyValueSeparator()+i.elems.format(t[k]))
+		defaultVals = append(defaultVals, k+i.elems.command.mapFlagKeyValueSeparator()+i.elems.format(t[k]))
 	}
 	return strings.Join(defaultVals, ", ")
 }

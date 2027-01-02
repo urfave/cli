@@ -5,51 +5,57 @@ import (
 	"strings"
 )
 
-// multiValueParsingConfig is how a command wants the text of slice and map
-// flags to be split.
-type multiValueParsingConfig struct {
-	// SliceFlagSeparator is used to customize the separator for SliceFlag, the default is ","
-	SliceFlagSeparator string
-	// DisableSliceFlagSeparator is used to disable SliceFlagSeparator, the default is false
-	DisableSliceFlagSeparator bool
-	// MapFlagKeyValueSeparator is used to customize the separator for MapFlag, the default is "="
-	MapFlagKeyValueSeparator string
+// separated is implemented by flags and values that split text at the separators
+// of the command that parses it. Without a command, they use the default ones.
+type separated interface {
+	useSeparatorsOf(cmd *Command)
 }
 
-// mapKeyValueSeparator returns the separator between a map flag's keys and values
-func (c multiValueParsingConfig) mapKeyValueSeparator() string {
+// useSeparators makes the flags split text at the separators of cmd.
+func (cmd *Command) useSeparators(flags ...Flag) {
+	for _, f := range flags {
+		if s, ok := f.(separated); ok {
+			s.useSeparatorsOf(cmd)
+		}
+	}
+}
+
+func (cmd *Command) sliceFlagSeparator() string {
+	c := cmd.nearest(func(c *Command) bool { return c.SliceFlagSeparator != "" })
+	return cmp.Or(c.SliceFlagSeparator, defaultSliceFlagSeparator)
+}
+
+// mapFlagKeyValueSeparator returns the separator between a map flag's keys and values
+func (cmd *Command) mapFlagKeyValueSeparator() string {
+	c := cmd.nearest(func(c *Command) bool { return c.MapFlagKeyValueSeparator != "" })
 	return cmp.Or(c.MapFlagKeyValueSeparator, defaultMapFlagKeyValueSeparator)
 }
 
-// split splits the text of one flag into its elements.
-func (c multiValueParsingConfig) split(text string) []string {
-	if c.DisableSliceFlagSeparator {
+// splitElements splits the text of one flag into its elements.
+func (cmd *Command) splitElements(text string) []string {
+	if cmd != nil && cmd.DisableSliceFlagSeparator {
 		return []string{text}
 	}
-	return strings.Split(text, cmp.Or(c.SliceFlagSeparator, defaultSliceFlagSeparator))
+	return strings.Split(text, cmd.sliceFlagSeparator())
 }
 
 // trimSeparator drops a separator that is white space from the end of a text from
 // Sources: a file with one element per line usually ends in a newline, which does
 // not start another element.
-func (c multiValueParsingConfig) trimSeparator(text string) string {
-	if c.DisableSliceFlagSeparator || strings.TrimSpace(c.SliceFlagSeparator) != "" {
+func (cmd *Command) trimSeparator(text string) string {
+	separator := cmd.sliceFlagSeparator()
+	if cmd != nil && cmd.DisableSliceFlagSeparator || strings.TrimSpace(separator) != "" {
 		return text
 	}
-	return strings.TrimSuffix(text, c.SliceFlagSeparator)
-}
-
-type multiValueParsingConfigSetter interface {
-	// configuration of parsing
-	setMultiValueParsingConfig(c multiValueParsingConfig)
+	return strings.TrimSuffix(text, separator)
 }
 
 // multiValue is what SliceBase and MapBase have in common: they hold several
 // values of type T, which are parsed and printed one by one.
 type multiValue[T any, C any, VC ValueCreator[T, C]] struct {
-	element    Value // parses one element
-	config     multiValueParsingConfig
-	hasBeenSet bool // whether the defaults have been replaced
+	element    Value    // parses one element
+	command    *Command // has the separators, see separated
+	hasBeenSet bool     // whether the defaults have been replaced
 }
 
 func newMultiValue[T any, C any, VC ValueCreator[T, C]](c C) multiValue[T, C, VC] {

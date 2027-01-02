@@ -298,7 +298,7 @@ func (cmd *Command) readSources(flags ...Flag) error {
 	for _, f := range flags {
 		// Not before the loop: if an earlier flag fails, this one keeps what a
 		// command that shares it has set, and help shows that.
-		cmd.setMultiValueParsingConfig(f)
+		cmd.useSeparators(f)
 		wasSet := f.IsSet()
 		if err := f.PostParse(); err != nil && !cmd.completing() {
 			return err

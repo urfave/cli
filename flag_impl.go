@@ -73,7 +73,7 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	value      Value          // value representing this flag's value
 	stringer   FlagStringFunc // optional per-flag override of FlagStringer
 
-	multiValueConfig multiValueParsingConfig // how the command wants value to be parsed
+	command *Command // has the separators of a slice or map, see separated
 
 	// undoes every Set that the Validator has not seen; nil if there is none
 	undoGiven func()
@@ -106,8 +106,8 @@ func (f *FlagBase[T, C, V]) GetValue() string {
 	}
 	var v V
 	// Format through a value created with the flag's Config, so that e.g.
-	// IntegerConfig.Base is honored, and given its parsing config, so that a
-	// map flag's default shows the command's key-value separator
+	// IntegerConfig.Base is honored, and given the command, so that a
+	// map flag's default shows its key-value separator
 	if tv, ok := f.newValue(f.Value, nil).(interface{ ToString(T) string }); ok {
 		return tv.ToString(f.Value)
 	}
@@ -120,7 +120,7 @@ func (f *FlagBase[T, C, V]) TypeName() string {
 	if k, _ := kindOf(f.Value); k != kindMap {
 		return name
 	}
-	return key + f.multiValueConfig.mapKeyValueSeparator() + name
+	return key + f.command.mapFlagKeyValueSeparator() + name
 }
 
 // PostParse populates the flag given the flag set and environment
@@ -145,7 +145,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 	// be strings, but a map of nothing else is empty. A custom flag that doesn't
 	// parse its slice or map with SliceBase or MapBase gets the value unchanged.
 	_, isTime := any(f.Value).(time.Time)
-	_, isMultiValue := f.value.(multiValueParsingConfigSetter)
+	_, isMultiValue := f.value.(separated)
 	trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
 	isMap := isMultiValue && k == kindMap
 
@@ -160,7 +160,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		case trimSpace:
 			val = strings.TrimSpace(val)
 		case isMultiValue:
-			val = f.multiValueConfig.trimSeparator(val)
+			val = f.command.trimSeparator(val)
 		}
 		if !found || val == "" && !emptyIsValue {
 			continue
@@ -181,11 +181,10 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 	return nil
 }
 
-// pass configuration of parsing to value
-func (f *FlagBase[T, C, V]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	f.multiValueConfig = c
-	if cf, ok := f.value.(multiValueParsingConfigSetter); ok {
-		cf.setMultiValueParsingConfig(c)
+func (f *FlagBase[T, C, V]) useSeparatorsOf(cmd *Command) {
+	f.command = cmd
+	if v, ok := f.value.(separated); ok {
+		v.useSeparatorsOf(cmd)
 	}
 }
 
@@ -198,8 +197,8 @@ func (f *FlagBase[T, C, V]) newValue(initial T, dest *T) Value {
 	var vc V
 	value := vc.Create(initial, dest, f.Config)
 	// Command.Set can supply the separators before the first value exists.
-	if cf, ok := value.(multiValueParsingConfigSetter); ok {
-		cf.setMultiValueParsingConfig(f.multiValueConfig)
+	if v, ok := value.(separated); ok {
+		v.useSeparatorsOf(f.command)
 	}
 	return value
 }

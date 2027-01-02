@@ -99,16 +99,16 @@ func printCommandHelp(cmd *Command) {
 // printHelp prints the help of cmd, which is not the root command, with tmpl or
 // its own template.
 func (cmd *Command) printHelp(tmpl string) {
-	cmd.useParsingConfig()
+	cmd.useSeparatorsInHelp()
 	HelpPrinter(cmd.rootWriter(), cmp.Or(cmd.CustomHelpTemplate, tmpl), cmd)
 }
 
-// useParsingConfig gives the flags that cmd accepts its separators. The help of a
-// map flag shows one, and that of an ancestor can be different.
-func (cmd *Command) useParsingConfig() {
+// useSeparatorsInHelp makes the help of the flags that cmd accepts show its
+// separators. An ancestor that defines a map flag can have another one.
+func (cmd *Command) useSeparatorsInHelp() {
 	own := cmd.allFlags()
-	cmd.setMultiValueParsingConfig(own...)
-	cmd.setMultiValueParsingConfig(cmd.inheritedFlags(own)...)
+	cmd.useSeparators(own...)
+	cmd.useSeparators(cmd.inheritedFlags(own)...)
 }
 
 // helpCommandAction is the Action of the help command, and of a command that has
@@ -197,7 +197,7 @@ var ShowAppHelpAndExit = ShowRootCommandHelpAndExit
 // DefaultShowRootCommandHelp is the default implementation of ShowRootCommandHelp.
 func DefaultShowRootCommandHelp(cmd *Command) error {
 	tmpl := cmp.Or(cmd.CustomRootCommandHelpTemplate, RootCommandHelpTemplate)
-	cmd.Root().useParsingConfig()
+	cmd.Root().useSeparatorsInHelp()
 	if cmd.ExtraInfo == nil {
 		HelpPrinter(cmd.rootWriter(), tmpl, cmd.Root())
 		return nil
