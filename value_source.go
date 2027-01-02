@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -293,10 +294,14 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// Only a list of scalars has a form a flag can decode: a slice of structs
 	// marshals to objects, which would carry the internal prefix into a flag
 	// that cannot strip it. A []byte marshals to a string; see below.
+	var withNull string
 	if k == kindSlice || k == kindArray {
 		if text, err := serializeList(v, nil); err == nil {
-			if _, err := splitList(text); err == nil {
+			switch _, err := splitList(text); {
+			case err == nil:
 				return slPfx() + text, true
+			case errors.Is(err, errNullElement):
+				withNull = slPfx() + text
 			}
 		}
 	}
@@ -317,6 +322,10 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 		if isBytes(rv) {
 			text, _ := serializeElements(rv, nil) // a byte is always a number
 			return slPfx() + text, true
+		}
+		// Lookup can't return an error, so the flag reports the null element.
+		if withNull != "" {
+			return withNull, true
 		}
 	}
 

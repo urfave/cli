@@ -155,6 +155,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 
 	for _, source := range f.Sources.Chain {
 		val, found := source.Lookup()
+		err := checkSourceList(val)
 		if k != kindSlice && k != kindArray && !isMap {
 			val = scalarSourceText(val)
 		}
@@ -173,10 +174,13 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		if val == "" && k == kindBool {
 			val = "false"
 		}
-		if err := f.Set(f.Name, val); err != nil {
+		if err == nil {
+			err = f.Set(f.Name, val)
+		}
+		if err != nil {
 			return fmt.Errorf(
 				"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]w",
-				scalarSourceText(val), f.Value, source, f.Name, err,
+				strings.TrimPrefix(scalarSourceText(val), slPfx()), f.Value, source, f.Name, err,
 			)
 		}
 		f.fromSource = true
