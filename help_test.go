@@ -196,6 +196,28 @@ func TestHelpFlagWithCommandRunByShowCommandHelp(t *testing.T) {
 	assert.EqualError(t, err, "No help topic for 'nope'")
 }
 
+// The action of a subcommand can show the version of the root command.
+func TestShowVersionFromSubcommand(t *testing.T) {
+	showVersion := func(_ context.Context, cmd *Command) error {
+		ShowVersion(cmd)
+		return nil
+	}
+	leaf := &Command{Name: "leaf", Action: showVersion}
+	cmd := &Command{Name: "app", Version: "1.2", Commands: []*Command{
+		{Name: "version", Action: showVersion},
+		{Name: "group", Commands: []*Command{leaf}},
+	}}
+
+	assert.Equal(t, "app version 1.2\n", mustRun(t, cmd, "--version"))
+	assert.Equal(t, "app version 1.2\n", mustRun(t, cmd, "version"))
+	assert.Equal(t, "app version 1.2\n", mustRun(t, cmd, "group", "leaf"))
+
+	leaf.Version = "3.4"
+	assert.Equal(t, "leaf version 3.4\n", mustRun(t, cmd, "group", "leaf"))
+	cmd.Version, leaf.Version = "", ""
+	assert.Equal(t, "app version \n", mustRun(t, cmd, "group", "leaf"))
+}
+
 // The parent of a command that an action runs does not list it.
 func TestHelpOfCommandRunByAction(t *testing.T) {
 	swap(t, &HelpPrinter, printHelpTopic)

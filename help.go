@@ -261,6 +261,11 @@ func ShowVersion(cmd *Command) {
 
 // DefaultPrintVersion is the default implementation of VersionPrinter.
 func DefaultPrintVersion(cmd *Command) {
+	// The action of a subcommand can call this. A command that an action runs
+	// has a parent too, but can have its own version.
+	if cmd.Version == "" {
+		cmd = cmd.Root()
+	}
 	_, _ = fmt.Fprintf(cmd.rootWriter(), "%v version %v\n", cmd.Name, cmd.Version)
 }
 
