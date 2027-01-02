@@ -374,8 +374,8 @@ func GfmrunActionFunc(ctx context.Context, cmd *cli.Command) error {
 		defer file.Close()
 
 		scanner := bufio.NewScanner(file)
-		for scanner.Scan() {
-			line := scanner.Text()
+		for lineNumber := 1; scanner.Scan(); lineNumber++ {
+			line := strings.TrimSpace(scanner.Text())
 			fenceMatch := fenceRe.FindString(line)
 			if fenceMatch == "" {
 				if inGoBlock && strings.HasPrefix(line, "package main") {
@@ -403,6 +403,9 @@ func GfmrunActionFunc(ctx context.Context, cmd *cli.Command) error {
 				counter++
 			case "bash":
 				counter++
+			case "java", "javascript", "json", "python", "ruby", "shell", "zsh":
+				// gfmrun would run it, so its count would not match.
+				return fmt.Errorf("%s:%d: can't test a %s block, use go, sh or bash, or leave out the language", src, lineNumber, lang)
 			}
 		}
 
