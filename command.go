@@ -172,6 +172,8 @@ type Command struct {
 	setFlags map[Flag]struct{}
 	// flags of cmd and its ancestors whose Validator has not run yet
 	given []*givenFlag
+	// the last call of Run that is over
+	lastRun *runState
 	// The parent of this command. This value will be nil for the
 	// command at the root of the graph.
 	parent *Command

@@ -14,7 +14,7 @@ import (
 
 type (
 	helpShownKey struct{}
-	runArgsKey   struct{}
+	runStateKey  struct{}
 )
 
 func (cmd *Command) parseArgsFromStdin() ([]string, error) {
@@ -108,7 +108,11 @@ outer:
 // arguments are parsed according to the Flag and Command
 // definitions and the matching Action functions are run.
 func (cmd *Command) Run(ctx context.Context, osArgs []string) (deferErr error) {
-	_, deferErr = cmd.run(context.WithValue(ctx, runArgsKey{}, osArgs), osArgs)
+	outer, _ := ctx.Value(runStateKey{}).(*runState)
+	r := &runState{args: osArgs, outer: outer}
+	r.startCounters(cmd)
+	defer r.stopCounters(cmd)
+	_, deferErr = cmd.run(context.WithValue(ctx, runStateKey{}, r), osArgs)
 	return deferErr
 }
 

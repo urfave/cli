@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 )
 
@@ -9,9 +10,9 @@ type BoolFlag = FlagBase[bool, BoolConfig, boolValue]
 
 // BoolConfig defines the configuration for bool flags
 type BoolConfig struct {
-	// Count, if not nil, is increased by one each time the flag is set. Run
-	// does not reset it, so set it back before running the command again, or
-	// use [Command.Count], which counts the current run.
+	// Count, if not nil, is increased by one each time the flag is set. Each
+	// Run starts from the number that the last one started from, unless you
+	// have changed it since then.
 	Count *int
 }
 
@@ -28,6 +29,65 @@ func (c *BoolConfig) counter() *int {
 type countingFlag interface {
 	// counter returns BoolConfig.Count, or nil if the flag has none.
 	counter() *int
+}
+
+// runCounter is a BoolConfig.Count with its number before and after a run.
+type runCounter struct {
+	count         *int
+	before, after int
+}
+
+// runState is the state of one call of Run.
+type runState struct {
+	args     []string
+	outer    *runState // the call whose action made this one, or nil
+	counters []runCounter
+}
+
+// startCounters takes what the last Run of cmd counted back out of each
+// BoolConfig.Count in its graph. Flags of several commands can share one, so this
+// happens before any command parses its arguments.
+func (r *runState) startCounters(cmd *Command) {
+	_ = cmd.Walk(func(sub *Command) error {
+		for _, f := range sub.allFlags() {
+			cf, ok := f.(countingFlag)
+			if !ok {
+				continue
+			}
+			count := cf.counter()
+			if count == nil || r.hasCounter(count) {
+				continue
+			}
+			if cmd.lastRun != nil {
+				for _, last := range cmd.lastRun.counters {
+					if last.count == count && last.after == *count {
+						*count = last.before
+					}
+				}
+			}
+			r.counters = append(r.counters, runCounter{count: count, before: *count})
+		}
+		return nil
+	})
+}
+
+// hasCounter reports whether this run or an outer one, which is not over yet,
+// has started the counter.
+func (r *runState) hasCounter(count *int) bool {
+	for ; r != nil; r = r.outer {
+		if slices.ContainsFunc(r.counters, func(c runCounter) bool { return c.count == count }) {
+			return true
+		}
+	}
+	return false
+}
+
+// stopCounters records the numbers that the caller gets from this run.
+func (r *runState) stopCounters(cmd *Command) {
+	for i, c := range r.counters {
+		r.counters[i].after = *c.count
+	}
+	cmd.lastRun = r
 }
 
 // boolValue needs to implement the boolFlag internal interface in flag

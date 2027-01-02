@@ -115,8 +115,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	}
 
 	args := os.Args
-	if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
-		args = runArgs
+	if r, ok := ctx.Value(runStateKey{}).(*runState); ok {
+		args = r.args
 	} else if cmd.parent != nil {
 		args = cmd.Args().Slice()
 	}
