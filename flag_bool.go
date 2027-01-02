@@ -23,6 +23,17 @@ func (c *BoolConfig) uncount(n int) {
 	}
 }
 
+// rollback returns a function that puts Count back to what it is now. A Value
+// of a user's own type doesn't have to count, so uncount can't undo a Set.
+func (c *BoolConfig) rollback() func() {
+	// c is nil for a config type that embeds a nil *BoolConfig
+	if c == nil || c.Count == nil {
+		return func() {}
+	}
+	count := *c.Count
+	return func() { *c.Count = count }
+}
+
 // boolValue needs to implement the boolFlag internal interface in flag
 // to be able to capture bool fields and values
 //

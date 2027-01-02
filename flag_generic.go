@@ -35,6 +35,9 @@ func (f *genericValue) Set(s string) error {
 	if f.val == nil {
 		return nil
 	}
+	if isNil(f.val) {
+		return f.val.Set(s)
+	}
 	orig := f.val.String()
 	err := f.val.Set(s)
 	// flag.Int's Value and others can write a value even on error. An

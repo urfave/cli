@@ -142,7 +142,7 @@ func (bif *BoolWithInverseFlag) Set(name, val string) error {
 		return err
 	}
 	bif.inverted = inverted
-	return f.validate()
+	return nil
 }
 
 // errBothSet reports that both the flag and its inverse were set, with the

@@ -83,6 +83,21 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 	return nil
 }
 
+// rollback returns a function that undoes the next Set. Set adds to the map in
+// place, so its old content is put back there, for other references to it.
+func (i *MapBase[T, C, VC]) rollback() func() {
+	before, dict := *i, i.Value()
+	saved := maps.Clone(dict)
+	return func() {
+		clear(dict)
+		maps.Copy(dict, saved)
+		*i = before
+		if i.dict != nil {
+			*i.dict = dict
+		}
+	}
+}
+
 func (i *MapBase[T, C, VC]) deserialize(s string) (map[string]T, error) {
 	s = compactJSON(s)
 	if s == "null" {
