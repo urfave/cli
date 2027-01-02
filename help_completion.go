@@ -47,12 +47,23 @@ func (p *parser) completesSubcommand() bool {
 	if slices.ContainsFunc(p.args[:len(p.args)-1], p.isDefaultCommandFlag) {
 		return true
 	}
+	// The default command parses what StopOnNthArg leaves.
+	if p.cmd.pastNthArg() && p.cmd.Command(p.cmd.DefaultCommand) != nil {
+		return true
+	}
 	if !p.cmd.PrefixMatchCommands || len(p.args) < 2 {
 		return false
 	}
 	// An ambiguous abbreviation is no error here.
 	subCmd, _ := p.firstCommand(p.args[0])
 	return subCmd != nil
+}
+
+// pastNthArg reports whether StopOnNthArg ended the parsing before the last
+// argument, which then is no flag of cmd. A command that did not run has no
+// arguments.
+func (cmd *Command) pastNthArg() bool {
+	return cmd.StopOnNthArg != nil && cmd.parsedArgs != nil && cmd.parsedArgs.Len() > *cmd.StopOnNthArg
 }
 
 // complete answers a completion request in place of a normal run. What does not
@@ -117,6 +128,9 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	}
 
 	if strings.HasPrefix(lastArg, "-") && lastArg != completionFlag && !cmd.lastArgIsValue {
+		if cmd.pastNthArg() {
+			return
+		}
 		tracef("printing flag suggestion for flag[%v] on command %[2]q", lastArg, cmd.Name)
 		flags := cmd.allFlags()
 		known := flags

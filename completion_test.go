@@ -775,6 +775,16 @@ func TestCompletionNilCommand(t *testing.T) {
 	}
 }
 
+// A custom function may pass a Command that never ran, which has no arguments.
+func TestCompletionStopOnNthArgWithoutRun(t *testing.T) {
+	swap(t, &os.Args, []string{"app", "--verb", completionFlag})
+
+	var out strings.Builder
+	cmd := &Command{StopOnNthArg: new(0), Flags: []Flag{&BoolFlag{Name: "verbose"}}, Writer: &out}
+	DefaultCompleteWithFlags(t.Context(), cmd)
+	assert.Equal(t, "--verbose\n", out.String())
+}
+
 func TestCompletionCustomFunction(t *testing.T) {
 	// The function gets the arguments that are left after parsing. A flag that
 	// is unknown, or whose value is missing or invalid, is not an error.
@@ -1017,4 +1027,99 @@ func TestCompletionSharedFlagSources(t *testing.T) {
 		{Name: "list", Flags: []Flag{zones}},
 	}}
 	assert.Equal(t, "[a b]\n", tabComplete(t, cmd, "deploy"))
+}
+
+// Once StopOnNthArg stops flag parsing, remaining dash-prefixed tokens are
+// positional arguments and must not be completed as flags.
+func TestCompletionStopOnNthArg(t *testing.T) {
+	newCmd := func(stop *int) *Command {
+		return &Command{
+			HideHelp:     true,
+			StopOnNthArg: stop,
+			Flags: []Flag{
+				&BoolFlag{Name: "verbose"},
+				&StringFlag{Name: "name"},
+			},
+			Action: failAction,
+			Commands: []*Command{{
+				Name:     "sub",
+				HideHelp: true,
+				Flags:    []Flag{&BoolFlag{Name: "quiet"}},
+				Action:   failAction,
+			}},
+		}
+	}
+
+	tests := []struct {
+		name string
+		stop *int
+		args []string
+		want string
+	}{
+		{name: "zero stops partial flag", stop: new(0), args: []string{"--ver"}, want: ""},
+		{name: "zero stops complete flag", stop: new(0), args: []string{"--verbose"}, want: ""},
+		{name: "zero stops double dash", stop: new(0), args: []string{"--"}, want: ""},
+		{name: "zero still completes commands", stop: new(0), want: "sub\n"},
+		{name: "zero still completes subcommand flags", stop: new(0), args: []string{"sub", "--q"}, want: "--quiet\n"},
+		{name: "one completes flag before arg", stop: new(1), args: []string{"--ver"}, want: "--verbose\n"},
+		{name: "one completes flag after flag value", stop: new(1), args: []string{"--name", "val", "--ver"}, want: "--verbose\n"},
+		{name: "one stops partial flag after arg", stop: new(1), args: []string{"arg1", "--ver"}, want: ""},
+		{name: "one stops complete flag after arg", stop: new(1), args: []string{"arg1", "--verbose"}, want: ""},
+		{name: "one stops double dash after arg", stop: new(1), args: []string{"arg1", "--"}, want: ""},
+		{name: "one stops single dash after arg", stop: new(1), args: []string{"arg1", "-"}, want: ""},
+		{name: "one stops flag after flag value and arg", stop: new(1), args: []string{"--name", "val", "arg1", "--ver"}, want: ""},
+		{name: "two completes flag after first arg", stop: new(2), args: []string{"arg1", "--ver"}, want: "--verbose\n"},
+		{name: "two stops flag after second arg", stop: new(2), args: []string{"arg1", "arg2", "--ver"}, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tabComplete(t, newCmd(tt.stop), tt.args...))
+		})
+	}
+
+	t.Run("subcommand StopOnNthArg stops persistent and local flags", func(t *testing.T) {
+		cmd := &Command{
+			HideHelp: true,
+			Flags:    []Flag{&BoolFlag{Name: "global"}},
+			Commands: []*Command{{
+				Name:         "exec",
+				HideHelp:     true,
+				StopOnNthArg: new(1),
+				Flags:        []Flag{&BoolFlag{Name: "local"}},
+				Action:       failAction,
+			}},
+		}
+		assert.Equal(t, "--global\n", tabComplete(t, cmd, "exec", "--g"))
+		assert.Equal(t, "--local\n", tabComplete(t, cmd, "exec", "--l"))
+		assert.Empty(t, tabComplete(t, cmd, "exec", "host", "--g"))
+		assert.Empty(t, tabComplete(t, cmd, "exec", "host", "--l"))
+	})
+
+	// In a normal run, the default command parses the arguments that are left.
+	t.Run("default command completes its flags", func(t *testing.T) {
+		cmd := newCmd(new(1))
+		cmd.DefaultCommand = "sub"
+		assert.Equal(t, "--quiet\n--verbose\n--name\n", tabComplete(t, cmd, "arg1", "--"))
+		cmd.Commands[0].StopOnNthArg = new(1)
+		assert.Empty(t, tabComplete(t, cmd, "arg1", "--"))
+	})
+
+	t.Run("does not affect the next run", func(t *testing.T) {
+		cmd := newCmd(new(1))
+		assert.Empty(t, tabComplete(t, cmd, "arg1", "--ver"))
+		assert.Equal(t, "--verbose\n", tabComplete(t, cmd, "--ver"))
+	})
+
+	t.Run("custom ShellComplete still runs after StopOnNthArg", func(t *testing.T) {
+		cmd := &Command{
+			HideHelp:     true,
+			StopOnNthArg: new(1),
+			Flags:        []Flag{&BoolFlag{Name: "verbose"}},
+			ShellComplete: func(_ context.Context, cmd *Command) {
+				fmt.Fprintln(cmd.Writer, strings.Join(cmd.Args().Slice(), ","))
+			},
+			Action: failAction,
+		}
+		assert.Equal(t, "host,--remote\n", tabComplete(t, cmd, "host", "--remote"))
+	})
 }
