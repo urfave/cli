@@ -65,15 +65,9 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	ValidateDefaults bool                                     `json:"validateDefaults"` // whether to validate defaults or not
 
 	// unexported fields for internal use
-	count      int            // number of times the flag has been set
-	hasBeenSet bool           // whether the flag has been set, by the command line or from Sources
-	fromSource bool           // whether the current value came from Sources
-	applied    bool           // whether PreParse has succeeded
-	isGiven    bool           // whether the Validator waits for validateGiven
-	value      Value          // value representing this flag's value
-	stringer   FlagStringFunc // optional per-flag override of FlagStringer
-
-	command *Command // has the separators of a slice or map, see separated
+	flagState
+	stringer FlagStringFunc // optional per-flag override of FlagStringer
+	command  *Command       // has the separators of a slice or map, see separated
 
 	// undoes every Set that the Validator has not seen; nil if there is none
 	undoGiven func()
@@ -87,6 +81,16 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	restore func()
 	// text of the sharedValue after this run last set it; nil if it did not
 	lastText *string
+}
+
+// flagState is what a flag goes back to if its Validator rejects a value.
+type flagState struct {
+	value      Value // holds and parses the value of the flag
+	count      int   // number of times the flag has been set
+	hasBeenSet bool  // whether the flag has been set, by the command line or from Sources
+	fromSource bool  // whether the current value came from Sources
+	applied    bool  // whether PreParse has succeeded
+	isGiven    bool  // whether the Validator waits for validateGiven
 }
 
 // sharedValue is implemented by values that parse into an object of the
@@ -243,11 +247,8 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 	}
 	// flag state is per-run: a Command that is run again (tests, REPL,
 	// embedded use) must not carry one run's flags into the next
-	f.count = 0
-	f.hasBeenSet = false
-	f.fromSource = false
+	f.flagState = flagState{value: f.value}
 	f.savedDefault = nil
-	f.isGiven = false
 	f.undoGiven = nil
 
 	// Set validates every other value, including one from Sources.
@@ -299,16 +300,13 @@ func (f *FlagBase[T, C, V]) deferValidator() bool {
 
 // validateGiven runs the Validator on all the values that Set got since
 // deferValidator. If it rejects them, the flag goes back to what it was before.
-func (f *FlagBase[T, C, V]) validateGiven() error {
-	undo := f.undoGiven
+func (f *FlagBase[T, C, V]) validateGiven() (err error) {
+	if f.undoGiven != nil {
+		if err = f.validate(); err != nil {
+			f.undoGiven()
+		}
+	}
 	f.isGiven, f.undoGiven = false, nil
-	if undo == nil {
-		return nil
-	}
-	err := f.validate()
-	if err != nil {
-		undo()
-	}
 	return err
 }
 
@@ -318,20 +316,34 @@ type rollbacker interface {
 	rollback() func()
 }
 
-// rollback returns a function that undoes every Set of the value after it. It
-// leaves an object of the caller alone if snapshot can't restore that.
-func (f *FlagBase[T, C, V]) rollback() func() {
+// checkpoint returns a function that undoes every Set after it. It leaves an
+// object of the caller alone if snapshot can't restore that.
+func (f *FlagBase[T, C, V]) checkpoint() func() {
+	state := f.flagState
+	counter, counted := f.counted()
+	var restore func()
+	var previous T
+	create := false
 	switch v := f.value.(type) {
 	case sharedValue:
-		if restore := v.snapshot(); restore != nil {
-			return restore
-		}
-		return func() {}
+		restore = v.snapshot()
 	case rollbacker:
-		return v.rollback()
+		restore = v.rollback()
+	default:
+		previous, create = f.getTypedValue(), true
 	}
-	previous := f.getTypedValue()
-	return func() { f.value = f.newValue(previous, f.Destination) }
+	return func() {
+		f.flagState = state
+		if create {
+			f.value = f.newValue(previous, f.Destination)
+		}
+		if restore != nil {
+			restore()
+		}
+		if counter != nil {
+			*counter = counted
+		}
+	}
 }
 
 func (f *FlagBase[T, C, V]) counter() *int {
@@ -339,6 +351,14 @@ func (f *FlagBase[T, C, V]) counter() *int {
 		return c.counter()
 	}
 	return nil
+}
+
+// counted returns the counter of the flag, if it has one, and its number.
+func (f *FlagBase[T, C, V]) counted() (counter *int, n int) {
+	if counter = f.counter(); counter != nil {
+		n = *counter
+	}
+	return counter, n
 }
 
 // setValue parses and validates val, and records that the flag is set. If val
@@ -358,67 +378,38 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 		}()
 	}
 
-	counter, counted := f.counter(), 0
-	if counter != nil {
-		counted = *counter
+	// The Validator gets the value after Set has stored it.
+	undo := f.undoGiven
+	if undo == nil && (f.Validator != nil || f.fromSource) {
+		undo = f.checkpoint()
 	}
-	undoCount := func() {
-		if counter != nil {
-			*counter = counted
-		}
-	}
-
-	// The Validator gets the value after Set has stored it. A value that does
-	// not parse is not stored, so there is nothing to undo.
-	undo := func() {}
-	if f.Validator != nil && f.undoGiven == nil {
-		undo = f.rollback()
-	}
+	counter, counted := f.counted()
 
 	// A successful override replaces the source value, even for OnlyOnce
 	// flags. Parse it from scratch so slices and maps don't accumulate.
 	if f.fromSource {
-		// newValue also writes the default to the caller's destination.
-		var saved T
-		if f.Destination != nil {
-			saved = *f.Destination
-		}
-		source, undoSet := f.value, undo
-		undo = func() {
-			undoSet()
-			f.value = source
-			if f.Destination != nil {
-				*f.Destination = saved
-			}
-		}
 		f.value = f.newValue(f.Value, f.Destination)
 	}
-
 	if err := f.value.Set(val); err != nil {
+		// Otherwise a value that does not parse is not stored.
 		if f.fromSource {
 			undo()
 		}
 		return err
 	}
-	if !f.isGiven {
-		if err := f.validate(); err != nil {
-			undo()
-			undoCount()
-			return err
-		}
-	} else if f.undoGiven == nil {
-		count, hasBeenSet, fromSource := f.count, f.hasBeenSet, f.fromSource
-		f.undoGiven = func() {
-			undo()
-			undoCount()
-			f.count, f.hasBeenSet, f.fromSource = count, hasBeenSet, fromSource
-		}
+	if f.isGiven {
+		f.undoGiven = undo
+	} else if err := f.validate(); err != nil {
+		undo()
+		return err
 	}
 	if f.fromSource {
 		// This value counts in place of the one from Sources.
 		f.fromSource = false
 		f.count = 0
-		undoCount()
+		if counter != nil {
+			*counter = counted
+		}
 	}
 	f.count++
 	f.hasBeenSet = true
