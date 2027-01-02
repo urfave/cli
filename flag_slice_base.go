@@ -36,7 +36,8 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 		i.slice, i.elems.element = empty.slice, empty.elems.element
 	}
 
-	if s, ok := strings.CutPrefix(value, slPfx()); ok {
+	s, serialized := strings.CutPrefix(value, slPfx())
+	if serialized && !isNumber(s) {
 		// Deserializing assumes overwrite, as it always has.
 		parsed, err := i.deserialize(s)
 		if err != nil {
@@ -53,7 +54,11 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	if i.elems.hasBeenSet {
 		parsed = *i.slice
 	}
-	for _, s := range i.elems.command.splitElements(value) {
+	texts := []string{value} // a number from a source, which the element reads
+	if !serialized {
+		texts = i.elems.command.splitElements(value)
+	}
+	for _, s := range texts {
 		elem, err := i.elems.parse(s)
 		if err != nil {
 			return err
@@ -65,6 +70,8 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	i.elems.hasBeenSet = true
 	return nil
 }
+
+func (i SliceBase[T, C, VC]) readsNumbers() bool { return readsNumbers[VC]() }
 
 // rollback returns a function that undoes every Set after it. An append can write
 // to the spare capacity of the slice, which the caller can see through a longer

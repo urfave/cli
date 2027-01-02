@@ -38,13 +38,16 @@ func (i uintValue[T]) ToString(b T) string {
 // Below functions are to satisfy the flag.Value interface
 
 func (i *uintValue[T]) Set(s string) error {
-	v, err := strconv.ParseUint(s, i.base, int(unsafe.Sizeof(T(0))*8))
+	s, base := integerText(s, i.base)
+	v, err := strconv.ParseUint(s, base, int(unsafe.Sizeof(T(0))*8))
 	if err != nil {
 		return err
 	}
 	*i.val = T(v)
 	return err
 }
+
+func (i uintValue[T]) readsNumbers() bool { return true }
 
 func (i *uintValue[T]) Get() any { return *i.val }
 

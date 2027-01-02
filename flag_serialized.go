@@ -17,8 +17,9 @@ import (
 )
 
 // A ValueSource returns text, and so does Serialize. A list or a map is
-// therefore passed to the Set method of a flag as JSON behind slPfx. This file
-// has everything that knows about that text.
+// therefore passed to the Set method of a flag as JSON behind slPfx. So is a
+// number from a source for an integer flag, which would read text in its own base.
+// This file has everything that knows about that text.
 //
 // It reads and writes flat JSON only: strings, numbers, bools and null in one
 // array or object. For these it does the same as encoding/json, which it does
@@ -255,6 +256,38 @@ func serializeElements(v reflect.Value, nested func(i int) string) (string, erro
 		}
 	}
 	return string(append(b, ']')), nil
+}
+
+// numberReader is implemented by values whose Set can read the text of
+// serializeNumber. A slice can if its elements can.
+type numberReader interface{ readsNumbers() bool }
+
+func readsNumbers[V any]() bool {
+	var v V
+	r, ok := any(v).(numberReader)
+	return ok && r.readsNumbers()
+}
+
+// serializeNumber returns the serialized text of v if v is a number. Like in a
+// list, a named integer is its number, not what its String method returns.
+func serializeNumber(v any) (string, bool) {
+	var text string
+	if rv := reflect.ValueOf(v); rv.CanFloat() {
+		// JSON can have an exponent, which integer flags can't parse.
+		text = strconv.FormatFloat(rv.Float(), 'f', -1, rv.Type().Bits())
+	} else if b, err := appendScalar(nil, rv); err == nil {
+		text = string(b)
+	}
+	return slPfx() + text, isNumber(text)
+}
+
+// integerText returns the digits that an integer flag parses for s, and their
+// base. A serialized number is decimal, whatever the base of the flag is.
+func integerText(s string, base int) (string, int) {
+	if number, ok := strings.CutPrefix(s, slPfx()); ok {
+		return number, 10
+	}
+	return s, base
 }
 
 // compactJSON removes the white space between the tokens of s.

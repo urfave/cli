@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -442,6 +444,149 @@ func TestValueSourceMapNonFiniteFloats(t *testing.T) {
 			assert.Equal(t, tt.want, fmt.Sprint(cmd.Value("f")))
 		})
 	}
+}
+
+// Named integer types that format themselves.
+type (
+	stringerInt  int
+	stringerUint uint
+)
+
+func (stringerInt) String() string  { return "stringer" }
+func (stringerUint) String() string { return "stringer" }
+
+func TestValueSourceIntegerBase(t *testing.T) {
+	t.Setenv("APP_N", "10")
+	type level int
+	base2, base10, base16 := IntegerConfig{Base: 2}, IntegerConfig{Base: 10}, IntegerConfig{Base: 16}
+	nested := func(chains ...ValueSourceChain) (outer ValueSourceChain) {
+		for _, c := range chains {
+			outer.Chain = append(outer.Chain, &c)
+		}
+		return outer
+	}
+
+	tests := []struct {
+		name string
+		flag Flag
+		want any
+	}{
+		// A number is a value, not digits in the base of the flag.
+		{"int in base 2", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue(10)}, 10},
+		{"int in base 16", &IntFlag{Name: "n", Config: base16, Sources: mapSourceValue(255)}, 255},
+		{"negative int", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue(-10)}, -10},
+		{"int to uint8", &Uint8Flag{Name: "n", Config: base2, Sources: mapSourceValue(10)}, uint8(10)},
+		{"uint", &UintFlag{Name: "n", Config: base2, Sources: mapSourceValue(uint(10))}, uint(10)},
+		{"float64", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue(float64(10))}, 10},
+		{"large float64", &IntFlag{Name: "n", Config: base16, Sources: mapSourceValue(float64(1000000))}, 1000000},
+		{"float64 to uint8", &Uint8Flag{Name: "n", Config: base2, Sources: mapSourceValue(float64(10))}, uint8(10)},
+		{"json.Number", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue(json.Number("10"))}, 10},
+		{"named int", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue(level(10))}, 10},
+
+		// A String method doesn't matter, whatever the base is.
+		{"int with a String method", &IntFlag{Name: "n", Sources: mapSourceValue(stringerInt(10))}, 10},
+		{"int with a String method in base 2", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue(stringerInt(10))}, 10},
+		{"int with a String method in base 10", &IntFlag{Name: "n", Config: base10, Sources: mapSourceValue(stringerInt(10))}, 10},
+		{"uint with a String method", &UintFlag{Name: "n", Sources: mapSourceValue(stringerUint(10))}, uint(10)},
+		{"uint with a String method in base 2", &UintFlag{Name: "n", Config: base2, Sources: mapSourceValue(stringerUint(10))}, uint(10)},
+
+		// Text is digits that someone wrote in the base of the flag.
+		{"text", &IntFlag{Name: "n", Config: base2, Sources: mapSourceValue("10")}, 2},
+		{"environment variable", &IntFlag{Name: "n", Config: base2, Sources: EnvVars("APP_N")}, 2},
+
+		{"chain in a chain", &IntFlag{Name: "n", Config: base2, Sources: nested(mapSourceValue(nil), mapSourceValue(10))}, 10},
+		{"text from a chain in a chain", &IntFlag{Name: "n", Config: base2, Sources: nested(EnvVars("APP_N"))}, 2},
+		{"chain in a chain without a value", &IntFlag{Name: "n", Value: 7, Config: base2, Sources: nested(mapSourceValue(nil))}, 7},
+
+		// Other flags get the text. They can't read a serialized number.
+		{"int to string", &StringFlag{Name: "n", Sources: mapSourceValue(8080)}, "8080"},
+		{"int with a String method to string", &StringFlag{Name: "n", Sources: mapSourceValue(stringerInt(10))}, "stringer"},
+		{"int to float", &FloatFlag{Name: "n", Sources: mapSourceValue(3)}, 3.0},
+		{"int to bool", &BoolFlag{Name: "n", Sources: mapSourceValue(1)}, true},
+		{"int to duration", &DurationFlag{Name: "n", Sources: mapSourceValue(0)}, time.Duration(0)},
+		{"int to a list of strings", &StringSliceFlag{Name: "n", Sources: mapSourceValue(7)}, []string{"7"}},
+		{"int with a String method to a list of strings", &StringSliceFlag{Name: "n", Sources: mapSourceValue(stringerInt(10))}, []string{"stringer"}},
+
+		// One number for a list flag is a list of one.
+		{"int to a list of ints", &IntSliceFlag{Name: "n", Value: []int{1}, Sources: mapSourceValue(7)}, []int{7}},
+		{"int to a list of ints in base 2", &IntSliceFlag{Name: "n", Config: base2, Sources: mapSourceValue(10)}, []int{10}},
+		{"int to a list of uint8 in base 2", &Uint8SliceFlag{Name: "n", Config: base2, Sources: mapSourceValue(10)}, []uint8{10}},
+		{"float64 to a list of ints in base 2", &IntSliceFlag{Name: "n", Config: base2, Sources: mapSourceValue(float64(10))}, []int{10}},
+		{"int with a String method to a list of ints", &IntSliceFlag{Name: "n", Sources: mapSourceValue(stringerInt(10))}, []int{10}},
+		{"text to a list of ints in base 2", &IntSliceFlag{Name: "n", Config: base2, Sources: mapSourceValue("10,11")}, []int{2, 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			mustRun(t, cmd)
+			assert.Equal(t, tt.want, cmd.Value("n"))
+		})
+	}
+}
+
+func TestValueSourceMapNumberIsNotSplit(t *testing.T) {
+	cmd := &Command{
+		SliceFlagSeparator: "0",
+		Flags:              []Flag{&IntSliceFlag{Name: "n", Sources: mapSourceValue(101)}},
+	}
+	mustRun(t, cmd)
+	assert.Equal(t, []int{101}, cmd.IntSlice("n"))
+}
+
+func TestValueSourceIntegerBaseError(t *testing.T) {
+	base2 := IntegerConfig{Base: 2}
+	tests := []struct {
+		name    string
+		flag    Flag
+		want    any
+		wantErr error
+	}{
+		// 1000 doesn't fit, but as binary text it would be 8.
+		{"int8 overflow", &Int8Flag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(1000)}, int8(7), strconv.ErrRange},
+		{"int8 overflow without a base", &Int8Flag{Name: "n", Value: 7, Sources: mapSourceValue(1000)}, int8(7), strconv.ErrRange},
+		{"uint8 overflow", &Uint8Flag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(1000)}, uint8(7), strconv.ErrRange},
+		{"float64 above int", &IntFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(1e21)}, 7, strconv.ErrRange},
+		{"float64 below int", &IntFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(-2e19)}, 7, strconv.ErrRange},
+		{"float64 above uint", &UintFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(2e19)}, uint(7), strconv.ErrRange},
+		{"int8 overflow in a list", &Int8SliceFlag{Name: "n", Value: []int8{7}, Config: base2, Sources: mapSourceValue(1000)}, []int8{7}, strconv.ErrRange},
+		{"negative to uint", &UintFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(-1)}, uint(7), strconv.ErrSyntax},
+		{"fraction", &IntFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(10.5)}, 7, strconv.ErrSyntax},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Flags: []Flag{tt.flag}}
+			_, err := run(t, cmd)
+			assert.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, cmd.Value("n"))
+		})
+	}
+
+	t.Run("message", func(t *testing.T) {
+		_, err := run(t, &Command{Flags: []Flag{&Int8Flag{Name: "n", Config: base2, Sources: mapSourceValue(1000)}}})
+		assert.EqualError(t, err, `could not parse "1000" as int8 value from key "key" from map source "config" for flag n: strconv.ParseInt: parsing "1000": value out of range`)
+	})
+}
+
+// changingMapSource has another value on every lookup.
+type changingMapSource struct{ values []any }
+
+func (*changingMapSource) String() string   { return "changing" }
+func (*changingMapSource) GoString() string { return "changing" }
+
+func (s *changingMapSource) Lookup(string) (any, bool) {
+	v := s.values[0]
+	s.values = s.values[1:]
+	return v, true
+}
+
+func TestValueSourceMapSingleLookup(t *testing.T) {
+	src := &changingMapSource{values: []any{10, "10"}}
+	cmd := &Command{Flags: []Flag{&IntFlag{
+		Name: "n", Config: IntegerConfig{Base: 2}, Sources: NewValueSourceChain(NewMapValueSource("key", src)),
+	}}}
+	mustRun(t, cmd)
+	assert.Equal(t, 10, cmd.Int("n"))
+	assert.Len(t, src.values, 1)
 }
 
 func TestValueSourceMapTimestamp(t *testing.T) {
