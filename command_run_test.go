@@ -1415,6 +1415,18 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 	}
 }
 
+func TestRunReadArgsFromStdinWithoutProgramName(t *testing.T) {
+	cmd := &Command{
+		ReadArgsFromStdin: true,
+		Reader:            strings.NewReader("--dry-run report.csv"),
+		Flags:             []Flag{&BoolFlag{Name: "dry-run"}},
+		Action:            noop,
+	}
+	require.NoError(t, cmd.Run(t.Context(), nil))
+	assert.True(t, cmd.Bool("dry-run"))
+	assert.Equal(t, []string{"report.csv"}, cmd.Args().Slice())
+}
+
 func TestRunReadArgsFromStdinKeepsArguments(t *testing.T) {
 	args := append(make([]string, 0, 4), "app", "a")
 	var out bytes.Buffer
