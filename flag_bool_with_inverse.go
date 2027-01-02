@@ -199,6 +199,10 @@ func (bif *BoolWithInverseFlag) IsBoolFlag() bool {
 	return true
 }
 
+func (bif *BoolWithInverseFlag) counter() *int {
+	return bif.Config.counter()
+}
+
 // Count returns the number of times this flag has been invoked
 func (bif *BoolWithInverseFlag) Count() int {
 	return bif.flag.Count()

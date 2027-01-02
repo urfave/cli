@@ -15,23 +15,19 @@ type BoolConfig struct {
 	Count *int
 }
 
-// uncount takes n back out of Count
-func (c *BoolConfig) uncount(n int) {
+// counter returns Count
+func (c *BoolConfig) counter() *int {
 	// c is nil for a config type that embeds a nil *BoolConfig
-	if c != nil && c.Count != nil {
-		*c.Count -= n
+	if c == nil {
+		return nil
 	}
+	return c.Count
 }
 
-// rollback returns a function that puts Count back to what it is now. A Value
-// of a user's own type doesn't have to count, so uncount can't undo a Set.
-func (c *BoolConfig) rollback() func() {
-	// c is nil for a config type that embeds a nil *BoolConfig
-	if c == nil || c.Count == nil {
-		return func() {}
-	}
-	count := *c.Count
-	return func() { *c.Count = count }
+// countingFlag is implemented by flags that can count in a BoolConfig.Count.
+type countingFlag interface {
+	// counter returns BoolConfig.Count, or nil if the flag has none.
+	counter() *int
 }
 
 // boolValue needs to implement the boolFlag internal interface in flag

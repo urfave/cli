@@ -874,6 +874,34 @@ func TestFlagValidatorErrorWithUncountedValue(t *testing.T) {
 	assert.Zero(t, count)
 }
 
+// The config of a custom flag type can embed a BoolConfig that is not set.
+type embeddedBoolConfig struct{ *BoolConfig }
+
+type embeddedBoolCreator struct{ boolValue }
+
+func (embeddedBoolCreator) Create(v bool, p *bool, _ embeddedBoolConfig) Value {
+	return boolValue{}.Create(v, p, BoolConfig{})
+}
+
+func TestFlagWithNilBoolConfig(t *testing.T) {
+	f := &FlagBase[bool, embeddedBoolConfig, embeddedBoolCreator]{Name: "flag", Validator: func(bool) error { return errors.New("rejected") }}
+	assert.EqualError(t, f.Set("", "true"), "rejected")
+	assert.Equal(t, false, f.Get())
+	assert.Zero(t, f.Count())
+}
+
+func TestFlagSourceReplacedWithUncountedValue(t *testing.T) {
+	t.Setenv("APP_FLAG", "true")
+	count := 0
+	cmd := &Command{Flags: []Flag{&FlagBase[bool, BoolConfig, uncounted]{
+		Name: "flag", Config: BoolConfig{Count: &count}, Sources: EnvVars("APP_FLAG"),
+	}}, Action: func(_ context.Context, cmd *Command) error { return cmd.Set("flag", "false") }}
+	mustRun(t, cmd)
+	assert.False(t, cmd.Bool("flag"))
+	assert.Equal(t, 1, cmd.Count("flag"))
+	assert.Zero(t, count)
+}
+
 // zeroSlice and zeroMap create a zero value, which has no list or map yet.
 type (
 	zeroSlice struct{}

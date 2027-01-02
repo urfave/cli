@@ -313,8 +313,7 @@ func (f *FlagBase[T, C, V]) validateGiven() error {
 	return err
 }
 
-// rollbacker is implemented by what Set changes besides the objects of the
-// caller: the values of slices and maps, and the config of a bool flag.
+// rollbacker is implemented by the values of slices and maps.
 type rollbacker interface {
 	// rollback returns a function that undoes every Set after it.
 	rollback() func()
@@ -323,25 +322,24 @@ type rollbacker interface {
 // rollback returns a function that undoes every Set of the value after it. It
 // leaves an object of the caller alone if snapshot can't restore that.
 func (f *FlagBase[T, C, V]) rollback() func() {
-	undoSet, undoCount := func() {}, func() {}
-	if c, ok := any(&f.Config).(rollbacker); ok {
-		undoCount = c.rollback()
-	}
 	switch v := f.value.(type) {
 	case sharedValue:
 		if restore := v.snapshot(); restore != nil {
-			undoSet = restore
+			return restore
 		}
+		return func() {}
 	case rollbacker:
-		undoSet = v.rollback()
-	default:
-		previous := f.getTypedValue()
-		undoSet = func() { f.value = f.newValue(previous, f.Destination) }
+		return v.rollback()
 	}
-	return func() {
-		undoSet()
-		undoCount()
+	previous := f.getTypedValue()
+	return func() { f.value = f.newValue(previous, f.Destination) }
+}
+
+func (f *FlagBase[T, C, V]) counter() *int {
+	if c, ok := any(&f.Config).(countingFlag); ok {
+		return c.counter()
 	}
+	return nil
 }
 
 // setValue parses and validates val, and records that the flag is set. If val
@@ -359,6 +357,16 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 			text := f.value.String()
 			f.lastText = &text
 		}()
+	}
+
+	counter, counted := f.counter(), 0
+	if counter != nil {
+		counted = *counter
+	}
+	undoCount := func() {
+		if counter != nil {
+			*counter = counted
+		}
 	}
 
 	// The Validator gets the value after Set has stored it. A value that does
@@ -396,23 +404,22 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 	if !f.isGiven {
 		if err := f.validate(); err != nil {
 			undo()
+			undoCount()
 			return err
 		}
 	} else if f.undoGiven == nil {
 		count, hasBeenSet, fromSource := f.count, f.hasBeenSet, f.fromSource
 		f.undoGiven = func() {
 			undo()
+			undoCount()
 			f.count, f.hasBeenSet, f.fromSource = count, hasBeenSet, fromSource
 		}
 	}
 	if f.fromSource {
+		// This value counts in place of the one from Sources.
 		f.fromSource = false
-		// the value from Sources was counted in Config as well, e.g. in
-		// BoolConfig.Count, so it is taken back out of there too
-		if u, ok := any(&f.Config).(interface{ uncount(int) }); ok {
-			u.uncount(f.count)
-		}
 		f.count = 0
+		undoCount()
 	}
 	f.count++
 	f.hasBeenSet = true
