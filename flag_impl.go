@@ -65,14 +65,12 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	ValidateDefaults bool                                     `json:"validateDefaults"` // whether to validate defaults or not
 
 	// unexported fields for internal use
-	count      int            // number of times the flag has been set
-	hasBeenSet bool           // whether the flag has been set, by the command line or from Sources
-	fromSource bool           // whether the current value came from Sources
-	applied    bool           // whether PreParse has succeeded
-	value      Value          // value representing this flag's value
-	stringer   FlagStringFunc // optional per-flag override of FlagStringer
+	flagState
+	stringer FlagStringFunc // optional per-flag override of FlagStringer
+	command  *Command       // has the separators of a slice or map, see separated
 
-	multiValueConfig multiValueParsingConfig // how the command wants value to be parsed
+	// undoes every Set that the Validator has not seen; nil if there is none
+	undoGiven func()
 
 	// text of the default Value of an interface type, as of a TextFlag or
 	// GenericFlag, which parsing changes in place; nil if not saved
@@ -83,6 +81,16 @@ type FlagBase[T any, C any, VC ValueCreator[T, C]] struct {
 	restore func()
 	// text of the sharedValue after this run last set it; nil if it did not
 	lastText *string
+}
+
+// flagState is what a flag goes back to if its Validator rejects a value.
+type flagState struct {
+	value      Value // holds and parses the value of the flag
+	count      int   // number of times the flag has been set
+	hasBeenSet bool  // whether the flag has been set, by the command line or from Sources
+	fromSource bool  // whether the current value came from Sources
+	applied    bool  // whether PreParse has succeeded
+	isGiven    bool  // whether the Validator waits for validateGiven
 }
 
 // sharedValue is implemented by values that parse into an object of the
@@ -102,8 +110,8 @@ func (f *FlagBase[T, C, V]) GetValue() string {
 	}
 	var v V
 	// Format through a value created with the flag's Config, so that e.g.
-	// IntegerConfig.Base is honored, and given its parsing config, so that a
-	// map flag's default shows the command's key-value separator
+	// IntegerConfig.Base is honored, and given the command, so that a
+	// map flag's default shows its key-value separator
 	if tv, ok := f.newValue(f.Value, nil).(interface{ ToString(T) string }); ok {
 		return tv.ToString(f.Value)
 	}
@@ -116,7 +124,7 @@ func (f *FlagBase[T, C, V]) TypeName() string {
 	if k, _ := kindOf(f.Value); k != kindMap {
 		return name
 	}
-	return key + f.multiValueConfig.mapKeyValueSeparator() + name
+	return key + f.command.mapFlagKeyValueSeparator() + name
 }
 
 // PostParse populates the flag given the flag set and environment
@@ -137,23 +145,27 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 	// No bool, number, duration or timestamp can contain surrounding
 	// whitespace, such as the newline a file usually ends in, so it is dropped
 	// from a source's value for those and for slices of them. Strings keep it
-	// unless StringConfig.TrimSpace is set. For maps see trimMapText. A custom
-	// flag that doesn't parse its slice or map with SliceBase or MapBase gets
-	// the value unchanged.
+	// unless StringConfig.TrimSpace is set, and so do maps, as their values can
+	// be strings, but a map of nothing else is empty. A custom flag that doesn't
+	// parse its slice or map with SliceBase or MapBase gets the value unchanged.
 	_, isTime := any(f.Value).(time.Time)
-	_, isMultiValue := f.value.(multiValueParsingConfigSetter)
+	_, isMultiValue := f.value.(separated)
 	trimSpace := k.isNumberOrBool() || isTime || isMultiValue && k == kindSlice && elem != kindString
 	isMap := isMultiValue && k == kindMap
 
 	for _, source := range f.Sources.Chain {
 		val, found := source.Lookup()
+		err := checkSourceList(val)
 		if k != kindSlice && k != kindArray && !isMap {
 			val = scalarSourceText(val)
 		}
-		if trimSpace {
+		switch {
+		case isMap && strings.TrimSpace(scalarSourceText(val)) == "":
+			val = ""
+		case trimSpace:
 			val = strings.TrimSpace(val)
-		} else if isMap {
-			val = f.multiValueConfig.trimMapText(val)
+		case isMultiValue:
+			val = f.command.trimSeparator(val)
 		}
 		if !found || val == "" && !emptyIsValue {
 			continue
@@ -162,10 +174,13 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		if val == "" && k == kindBool {
 			val = "false"
 		}
-		if err := f.Set(f.Name, val); err != nil {
+		if err == nil {
+			err = f.Set(f.Name, val)
+		}
+		if err != nil {
 			return fmt.Errorf(
 				"could not parse %[1]q as %[2]T value from %[3]s for flag %[4]s: %[5]w",
-				scalarSourceText(val), f.Value, source, f.Name, err,
+				strings.TrimPrefix(scalarSourceText(val), slPfx()), f.Value, source, f.Name, err,
 			)
 		}
 		f.fromSource = true
@@ -174,13 +189,14 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 	return nil
 }
 
-// pass configuration of parsing to value
-func (f *FlagBase[T, C, V]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	f.multiValueConfig = c
-	if cf, ok := f.value.(multiValueParsingConfigSetter); ok {
-		cf.setMultiValueParsingConfig(c)
+func (f *FlagBase[T, C, V]) useSeparatorsOf(cmd *Command) {
+	f.command = cmd
+	if v, ok := f.value.(separated); ok {
+		v.useSeparatorsOf(cmd)
 	}
 }
+
+func (f *FlagBase[T, C, V]) helpCommand() *Command { return f.command }
 
 // newValue creates a value that holds initial and stores what it parses in
 // dest, unless that is nil.
@@ -191,8 +207,8 @@ func (f *FlagBase[T, C, V]) newValue(initial T, dest *T) Value {
 	var vc V
 	value := vc.Create(initial, dest, f.Config)
 	// Command.Set can supply the separators before the first value exists.
-	if cf, ok := value.(multiValueParsingConfigSetter); ok {
-		cf.setMultiValueParsingConfig(f.multiValueConfig)
+	if v, ok := value.(separated); ok {
+		v.useSeparatorsOf(f.command)
 	}
 	return value
 }
@@ -237,10 +253,9 @@ func (f *FlagBase[T, C, V]) PreParse() error {
 	}
 	// flag state is per-run: a Command that is run again (tests, REPL,
 	// embedded use) must not carry one run's flags into the next
-	f.count = 0
-	f.hasBeenSet = false
-	f.fromSource = false
+	f.flagState = flagState{value: f.value}
 	f.savedDefault = nil
+	f.undoGiven = nil
 
 	// Set validates every other value, including one from Sources.
 	if f.ValidateDefaults {
@@ -281,39 +296,80 @@ func (f *FlagBase[T, C, V]) validate() error {
 	return f.Validator(f.getTypedValue())
 }
 
-// rollbacker is implemented by what Set changes besides the objects of the
-// caller: the values of slices and maps, and the config of a bool flag.
+// deferValidator makes the next calls of Set leave the Validator to
+// validateGiven, and reports whether the flag needs that: if it has a Validator
+// and the command line can add more values.
+func (f *FlagBase[T, C, V]) deferValidator() bool {
+	f.isGiven = f.Validator != nil && f.IsMultiValueFlag()
+	return f.isGiven
+}
+
+// validateGiven runs the Validator on all the values that Set got since
+// deferValidator. If it rejects them, the flag goes back to what it was before.
+func (f *FlagBase[T, C, V]) validateGiven() (err error) {
+	if f.undoGiven != nil {
+		if err = f.validate(); err != nil {
+			f.undoGiven()
+		}
+	}
+	f.isGiven, f.undoGiven = false, nil
+	return err
+}
+
+// rollbacker is implemented by the values of slices and maps.
 type rollbacker interface {
-	// rollback returns a function that undoes the next Set.
+	// rollback returns a function that undoes every Set after it.
 	rollback() func()
 }
 
-// rollback returns a function that undoes the next Set of the value. It leaves
-// an object of the caller alone if snapshot can't restore that.
-func (f *FlagBase[T, C, V]) rollback() func() {
-	undoSet, undoCount := func() {}, func() {}
-	if c, ok := any(&f.Config).(rollbacker); ok {
-		undoCount = c.rollback()
-	}
+// checkpoint returns a function that undoes every Set after it. It leaves an
+// object of the caller alone if snapshot can't restore that.
+func (f *FlagBase[T, C, V]) checkpoint() func() {
+	state := f.flagState
+	counter, counted := f.counted()
+	var restore func()
+	var previous T
+	create := false
 	switch v := f.value.(type) {
 	case sharedValue:
-		if restore := v.snapshot(); restore != nil {
-			undoSet = restore
-		}
+		restore = v.snapshot()
 	case rollbacker:
-		undoSet = v.rollback()
+		restore = v.rollback()
 	default:
-		previous := f.getTypedValue()
-		undoSet = func() { f.value = f.newValue(previous, f.Destination) }
+		previous, create = f.getTypedValue(), true
 	}
 	return func() {
-		undoSet()
-		undoCount()
+		f.flagState = state
+		if create {
+			f.value = f.newValue(previous, f.Destination)
+		}
+		if restore != nil {
+			restore()
+		}
+		if counter != nil {
+			*counter = counted
+		}
 	}
 }
 
+func (f *FlagBase[T, C, V]) counter() *int {
+	if c, ok := any(&f.Config).(countingFlag); ok {
+		return c.counter()
+	}
+	return nil
+}
+
+// counted returns the counter of the flag, if it has one, and its number.
+func (f *FlagBase[T, C, V]) counted() (counter *int, n int) {
+	if counter = f.counter(); counter != nil {
+		n = *counter
+	}
+	return counter, n
+}
+
 // setValue parses and validates val, and records that the flag is set. If val
-// does not parse or the Validator rejects it, nothing changes.
+// does not parse or the Validator rejects it, nothing changes. After
+// deferValidator, the Validator runs later.
 func (f *FlagBase[T, C, V]) setValue(val string) error {
 	// save the text of the default before the first value changes it; on
 	// later calls GetValue returns the saved text
@@ -328,50 +384,38 @@ func (f *FlagBase[T, C, V]) setValue(val string) error {
 		}()
 	}
 
-	// The Validator gets the value after Set has stored it. A value that does
-	// not parse is not stored, so there is nothing to undo.
-	undo := func() {}
-	if f.Validator != nil {
-		undo = f.rollback()
+	// The Validator gets the value after Set has stored it.
+	undo := f.undoGiven
+	if undo == nil && (f.Validator != nil || f.fromSource) {
+		undo = f.checkpoint()
 	}
+	counter, counted := f.counted()
 
 	// A successful override replaces the source value, even for OnlyOnce
 	// flags. Parse it from scratch so slices and maps don't accumulate.
 	if f.fromSource {
-		// newValue also writes the default to the caller's destination.
-		var saved T
-		if f.Destination != nil {
-			saved = *f.Destination
-		}
-		source, undoSet := f.value, undo
-		undo = func() {
-			undoSet()
-			f.value = source
-			if f.Destination != nil {
-				*f.Destination = saved
-			}
-		}
 		f.value = f.newValue(f.Value, f.Destination)
 	}
-
 	if err := f.value.Set(val); err != nil {
+		// Otherwise a value that does not parse is not stored.
 		if f.fromSource {
 			undo()
 		}
 		return err
 	}
-	if err := f.validate(); err != nil {
+	if f.isGiven {
+		f.undoGiven = undo
+	} else if err := f.validate(); err != nil {
 		undo()
 		return err
 	}
 	if f.fromSource {
+		// This value counts in place of the one from Sources.
 		f.fromSource = false
-		// the value from Sources was counted in Config as well, e.g. in
-		// BoolConfig.Count, so it is taken back out of there too
-		if u, ok := any(&f.Config).(interface{ uncount(int) }); ok {
-			u.uncount(f.count)
-		}
 		f.count = 0
+		if counter != nil {
+			*counter = counted
+		}
 	}
 	f.count++
 	f.hasBeenSet = true

@@ -81,6 +81,7 @@ func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, e
 		}
 	}
 
+	_, _ = cmd.current.validateGiven()
 	ctx, err := runBefore(ctx, commandChain(cmd))
 	if err != nil {
 		return ctx, err
@@ -114,8 +115,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	}
 
 	args := os.Args
-	if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
-		args = runArgs
+	if r, ok := ctx.Value(runStateKey{}).(*runState); ok {
+		args = r.args
 	} else if cmd.parent != nil {
 		args = cmd.Args().Slice()
 	}
@@ -136,11 +137,12 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 		known := flags
 		if !cmd.SkipFlagParsing {
 			flags = append(flags, cmd.VisiblePersistentFlags()...)
-			// The parser also accepts persistent flags that are not suggested:
-			// hidden ones, and those with a name taken by a nearer flag.
-			known = slices.Concat(flags, cmd.appliedFlags)
+			// Also those that are not suggested: hidden ones, and those that the
+			// parser accepted before a Before replaced cmd.Flags.
+			known = slices.Concat(known, cmd.inheritedFlags(known), cmd.appliedFlags)
 		}
-		printFlagSuggestions(lastArg, flags, known, cmd.Root().Writer)
+		dcFlags := cmd.defaultCommandFlags()
+		printFlagSuggestions(lastArg, append(flags, dcFlags...), append(known, dcFlags...), cmd.Root().Writer)
 		// The last argument may be the flag being typed, as in "app --debug<TAB>",
 		// or one before the cursor, as in "app --debug <TAB>". The bash, zsh and
 		// fish scripts keep only the suggestions that match the word being typed,
@@ -157,7 +159,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 }
 
 // printFlagSuggestions prints the flags that lastArg can be the start of. known
-// holds every flag that the parser accepts, including those not in flags.
+// holds every flag that the parser accepts, including those not in flags. A name
+// means the first of them that has it.
 func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer) {
 	// Trim to handle both "-short" and "--long" flags.
 	cur := strings.TrimLeft(lastArg, "-")
@@ -176,8 +179,12 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 			}
 		}
 	}
-	for _, flag := range flags {
-		if isHidden(flag) {
+	for i, flag := range flags {
+		names := ownNames(known, flag, flag)
+		// In the same way, a long alias written out is its flag. "--c" can still
+		// be the start of "--config", even if "c" is an alias.
+		isWrittenOut := utf8.RuneCountInString(cur) > 1 && slices.Contains(names, cur)
+		if isHidden(flag) || isWrittenOut || hasFlag(flags[:i], flag) {
 			continue
 		}
 
@@ -186,9 +193,8 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 			usage = flagCompletionUsage(docFlag)
 		}
 
-		for _, name := range completionNames(flag, lastArg) {
-			// match if last argument matches this flag and it is not repeated
-			if strings.HasPrefix(name, cur) && cur != name {
+		for _, name := range completionNames(flag, names, lastArg) {
+			if strings.HasPrefix(name, cur) && slices.Contains(names, name) {
 				flagCompletion := completionEscapeName(prefixFor(name) + name)
 				if usage != "" {
 					flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)
@@ -199,16 +205,20 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 	}
 }
 
-// completionNames returns the names to suggest for flag: its first name, or
+// completionNames returns those of names to suggest for flag: the first one, or
 // after "--" its first long name, since a short name is written "-v". For a
 // BoolWithInverseFlag it also returns the inverse of that name, or after "--"
 // only the inverse of its first name if it has no long name. The fish
 // completion offers these long names too.
-func completionNames(flag Flag, lastArg string) []string {
-	names := flag.Names()
+func completionNames(flag Flag, names []string, lastArg string) []string {
 	bif, isInverse := flag.(*BoolWithInverseFlag)
 	if isInverse {
-		names = append([]string{bif.Name}, bif.Aliases...)
+		// Leave out the inverse names, which are added below.
+		n := 0
+		for n < len(names) && (names[n] == bif.Name || slices.Contains(bif.Aliases, names[n])) {
+			n++
+		}
+		names = names[:n]
 	}
 
 	if len(names) == 0 {

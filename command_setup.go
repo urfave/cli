@@ -101,7 +101,7 @@ func (cmd *Command) setupCommandGraph() {
 	_ = cmd.Walk(func(sub *Command) error {
 		// help can show a command's flags before it runs, or without running
 		// it, and a map flag's help shows the key-value separator
-		sub.setMultiValueParsingConfig(sub.allFlags()...)
+		sub.useSeparators(sub.allFlags()...)
 		for _, subCmd := range sub.Commands {
 			subCmd.parent = sub
 			subCmd.addGoFlags()
@@ -142,13 +142,13 @@ func (cmd *Command) ensureHelp() {
 		// persistent flags it inherits, except for the help flag of an
 		// ancestor.
 		taken := newFlagNameSet(cmd.allFlags())
-		for owner, f := range cmd.persistentFlags() {
+		cmd.eachPersistentFlag(func(owner *Command, f Flag) {
 			// If a nearer flag shadows any name, don't reserve the other
 			// aliases of this flag.
 			if names := f.Names(); f != owner.helpFlag && !taken.hasAny(names) {
 				taken.add(names)
 			}
-		}
+		})
 		cmd.helpFlag = cmd.addBuiltinFlag(HelpFlag, taken)
 	}
 }
@@ -192,9 +192,7 @@ func (cmd *Command) addGoFlags() {
 		return
 	}
 	taken := newFlagNameSet(cmd.allFlags())
-	for _, f := range cmd.persistentFlags() {
-		taken.add(f.Names())
-	}
+	cmd.eachPersistentFlag(func(_ *Command, f Flag) { taken.add(f.Names()) })
 	flag.VisitAll(func(f *flag.Flag) {
 		if !strings.HasPrefix(f.Name, ignoreFlagPrefix) && !taken.hasAny([]string{f.Name}) {
 			cmd.Flags = append(cmd.Flags, &extFlag{f: f, set: flag.CommandLine.Set})

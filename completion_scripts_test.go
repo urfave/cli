@@ -93,6 +93,7 @@ complete_app() { printf '<%s>' "$@" >args; printf '%s\n' "$suggestions"; }
 eval "$app() { complete_app \"\$@\"; }"
 eval "$script"
 COMP_LINE=$line COMP_WORDS=("$app" "$@") COMP_CWORD=$#
+COMP_WORDBREAKS=${word_breaks-$' \t\n"\'@><=;|&(:'}
 for COMPREPLY in old new; do "__${app}_bash_autocomplete"; done
 if ((${#COMPREPLY[@]})); then printf '%s\n' "${COMPREPLY[@]}"; fi
 `
@@ -247,13 +248,15 @@ func TestCompletionBashDoesNotRunTheLine(t *testing.T) {
 }
 
 // The word being typed is joined too. Bash inserts a completion after the last
-// colon, so the text before it is left out.
+// word break, or in place of a "@", so the text before that is left out.
 func TestCompletionBashJoinsWordBeingTyped(t *testing.T) {
 	const suggestions = `db\:migrate
 db\:seed
 plain
 port
 mode=test
+me@host
+me@h\:80
 --foo\:bar`
 
 	tests := []struct {
@@ -274,7 +277,14 @@ mode=test
 		{name: "value", compType: "9", line: "--format=po", words: []string{"--format", "=", "po"}, wantArgs: "<--format=>", want: "port\n"},
 		// Without completions, bash suggests file names.
 		{name: "no value yet", compType: "9", line: "--format=", words: []string{"--format", "="}, wantArgs: "<--format>"},
-		{name: "equals sign in a name", compType: "9", line: "mode=t", words: []string{"mode", "=", "t"}, wantArgs: "<mode=>"},
+		{name: "equals sign", compType: "9", line: "mode=", words: []string{"mode", "="}, want: "test\n"},
+		{name: "after the equals sign", compType: "9", line: "mode=t", words: []string{"mode", "=", "t"}, want: "test\n"},
+		{name: "equals sign not split by bash 3", compType: "9", line: "mode=t", words: []string{"mode=t"}, want: "test\n"},
+		{name: "equals sign in a value", compType: "9", line: "--format=mode=t", words: []string{"--format", "=", "mode", "=", "t"}, wantArgs: "<--format=>", want: "test\n"},
+		{name: "at sign", compType: "9", line: "me@", words: []string{"me", "@"}, want: "@host\n@h:80\n"},
+		{name: "after the at sign", compType: "9", line: "me@ho", words: []string{"me", "@", "ho"}, want: "@host\n"},
+		{name: "colon after the at sign", compType: "9", line: "me@h:8", words: []string{"me", "@", "h", ":", "8"}, want: "80\n"},
+		{name: "at sign without a match", compType: "9", line: "you@ho", words: []string{"you", "@", "ho"}},
 	}
 	// A bash function can have a hyphen in its name, but a variable can't.
 	for _, app := range []string{"app", "my-app"} {
@@ -285,6 +295,31 @@ mode=test
 				assert.Equal(t, tt.want, completions)
 			})
 		}
+	}
+}
+
+// Users can remove characters from COMP_WORDBREAKS. Then bash replaces more of
+// the word, so the completion has to start with that part.
+func TestCompletionBashCustomWordBreaks(t *testing.T) {
+	tests := []struct {
+		breaks string
+		line   string
+		words  []string
+		want   string
+	}{
+		{breaks: " :", line: "--format=po", words: []string{"--format=po"}, want: "--format=port\n"},
+		{breaks: " :", line: "--format=db:m", words: []string{"--format=db", ":", "m"}, want: "migrate\n"},
+		{breaks: " =", line: "--format=db:m", words: []string{"--format", "=", "db:m"}, want: "db:migrate\n"},
+		{breaks: " =", line: "db:m", words: []string{"db:m"}, want: "db:migrate\n"},
+		{breaks: " ", line: "--format=db:m", words: []string{"--format=db:m"}, want: "--format=db:migrate\n"},
+		{breaks: " ", line: "me@ho", words: []string{"me@ho"}, want: "me@host\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.line+tt.breaks, func(t *testing.T) {
+			t.Setenv("word_breaks", tt.breaks)
+			_, completions := bashCompletion{"app", "9", "app " + tt.line, tt.words}.run(t, "db\\:migrate\nport\nme@host")
+			assert.Equal(t, tt.want, completions)
+		})
 	}
 }
 

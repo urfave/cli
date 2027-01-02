@@ -170,25 +170,29 @@ type Command struct {
 	appliedFlags []Flag
 	// flags that have been set
 	setFlags map[Flag]struct{}
+	// the run that cmd is part of, or was part of last
+	current *runState
+	// the flags that cmd inherits, while it prints its help, see shownNames
+	helpFlags *[]Flag
 	// The parent of this command. This value will be nil for the
 	// command at the root of the graph.
 	parent *Command
 	// parsed args
 	parsedArgs Args
-	// track state of defaults
-	didSetupDefaults bool
 	// the streams inherited from the parent, to tell them from the caller's
 	inheritedReader    io.Reader
 	inheritedWriter    io.Writer
 	inheritedErrWriter io.Writer
-	// whether in shell completion mode
-	shellCompletion bool
-	// whether the last argument is the value of the flag before it
-	lastArgIsValue bool
 	// the version flag that setup added to the root command, if any
 	versionFlag Flag
 	// the help flag that setup added, if any
 	helpFlag Flag
+	// track state of defaults
+	didSetupDefaults bool
+	// whether in shell completion mode
+	shellCompletion bool
+	// whether the last argument is the value of the flag before it
+	lastArgIsValue bool
 	// whether this is a completion command
 	isCompletionCommand bool
 	// whether ShellComplete is the default that setup added
@@ -197,7 +201,9 @@ type Command struct {
 	builtInHelp bool
 }
 
+//go:noinline
 func (cmd *Command) Command(name string) *Command {
+	// Inlining this loop into every caller adds 8 KB to a program.
 	for _, subCmd := range cmd.Commands {
 		if subCmd.HasName(name) {
 			return subCmd
@@ -334,11 +340,68 @@ func (cmd *Command) set(fName string, f Flag, val string) error {
 		}
 	}
 	cmd.setFlags[f] = struct{}{}
-	cmd.setMultiValueParsingConfig(f)
+	cmd.useSeparators(f)
+	cmd.deferValidator(f, fName, val)
 	if err := f.Set(fName, val); err != nil {
-		return fmt.Errorf("invalid value %q for flag -%s: %w", val, fName, err)
+		return invalidValueError(val, fName, err)
 	}
 	return nil
+}
+
+func invalidValueError(value any, flagName string, err error) error {
+	return fmt.Errorf("invalid value %q for flag -%s: %w", value, flagName, err)
+}
+
+// givenFlag is a slice or map flag on the command line. Each command in the
+// lineage can give it more values, and the Validator has to see all of them.
+type givenFlag struct {
+	flag   lateValidator
+	cmd    *Command // the last command that gave it a value
+	name   string   // the name that this command used
+	values []string
+}
+
+// lateValidator is implemented by FlagBase, and so by every type that embeds
+// one, even if that has its own Set.
+type lateValidator interface {
+	deferValidator() bool
+	validateGiven() error
+}
+
+// deferValidator leaves the Validator of f to validateGiven if it has to wait
+// for more values than val, which the command line gives f by name.
+func (cmd *Command) deferValidator(f Flag, name, val string) {
+	lv, ok := f.(lateValidator)
+	if !ok || !lv.deferValidator() {
+		return
+	}
+	r := cmd.current
+	i := slices.IndexFunc(r.given, func(g *givenFlag) bool { return g.flag == lv })
+	if i < 0 {
+		i = len(r.given)
+		r.given = append(r.given, &givenFlag{flag: lv})
+	}
+	g := r.given[i]
+	g.cmd, g.name, g.values = cmd, name, append(g.values, val)
+}
+
+// validateGiven runs the Validators that waited for the last value and takes
+// back what they reject. It returns the first error and the command to report
+// it, which is the last one that gave the flag a value.
+func (r *runState) validateGiven() (giver *Command, first error) {
+	for _, g := range r.given {
+		err := g.flag.validateGiven()
+		if err == nil || first != nil {
+			continue
+		}
+		var value any = g.values
+		if len(g.values) == 1 {
+			value = g.values[0]
+		}
+		giver, first = g.cmd, invalidValueError(value, g.name, err)
+	}
+	r.given = nil
+	return giver, first
 }
 
 // isBuiltin reports whether cmd is the help or completion command. They print
@@ -417,23 +480,10 @@ func (cmd *Command) NumFlags() int {
 	return count
 }
 
-func (cmd *Command) setMultiValueParsingConfig(flags ...Flag) {
-	config := multiValueParsingConfig{
-		SliceFlagSeparator:        cmd.sliceFlagSeparator(),
-		DisableSliceFlagSeparator: cmd.DisableSliceFlagSeparator,
-		MapFlagKeyValueSeparator:  cmd.mapFlagKeyValueSeparator(),
-	}
-	for _, f := range flags {
-		if cf, ok := f.(multiValueParsingConfigSetter); ok {
-			cf.setMultiValueParsingConfig(config)
-		}
-	}
-}
-
 // Set sets a context flag to a value.
 func (cmd *Command) Set(name, value string) error {
 	if f := cmd.lookupFlag(name); f != nil {
-		cmd.setMultiValueParsingConfig(f)
+		cmd.useSeparators(f)
 		return f.Set(name, value)
 	}
 

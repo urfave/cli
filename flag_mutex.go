@@ -14,7 +14,8 @@ type MutuallyExclusiveFlags struct {
 	// whether this group is required
 	Required bool
 
-	// Category to apply to all flags within group
+	// Category to apply to all flags within group. If it is empty, the flags
+	// keep their own categories.
 	Category string
 
 	// Stringer overrides how each flag within this group is displayed in
@@ -47,12 +48,12 @@ func (grp MutuallyExclusiveFlags) check() error {
 	return nil
 }
 
-// setup gives the flags of the group its Category and Stringer. This happens
+// setup gives the flags of the group its Category and Stringer, if it has them. This happens
 // once for each command, so a change between runs of a reused [Command] has no
 // effect.
 func (grp MutuallyExclusiveFlags) setup() {
 	for _, f := range slices.Concat(grp.Flags...) {
-		if cf, ok := f.(CategorizableFlag); ok {
+		if cf, ok := f.(CategorizableFlag); ok && grp.Category != "" {
 			cf.SetCategory(grp.Category)
 		}
 		if sf, ok := f.(StringerSetter); ok && grp.Stringer != nil {

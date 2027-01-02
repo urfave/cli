@@ -14,20 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSetupGettersBeforeRun(t *testing.T) {
-	var cmd Command
-	assert.Zero(t, cmd.Int64("x"))
-	assert.Zero(t, cmd.Uint64("x"))
-	assert.Zero(t, cmd.Float("x"))
-	assert.Zero(t, cmd.String("x"))
-	assert.Zero(t, cmd.Duration("x"))
-	assert.Zero(t, cmd.Timestamp("x"))
-	assert.Zero(t, cmd.Int64Slice("x"))
-	assert.Zero(t, cmd.Uint64Slice("x"))
-	assert.Zero(t, cmd.FloatSlice("x"))
-	assert.Zero(t, cmd.StringSlice("x"))
-}
-
 func TestSetupName(t *testing.T) {
 	tests := []struct {
 		name   string

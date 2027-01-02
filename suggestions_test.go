@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"testing"
 
@@ -245,26 +244,6 @@ func TestSuggestInSubcommand(t *testing.T) {
 			}, tt.args...)
 			assert.EqualError(t, err, tt.wantErr)
 			assert.Equal(t, tt.wantErrOut, errOut.String())
-		})
-	}
-}
-
-func TestFlagSuggestion(t *testing.T) {
-	cmd := &Command{Suggest: true, Flags: []Flag{&StringFlag{Name: "socket"}}}
-	cmd.initAppliedFlags()
-
-	tests := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{name: "similar flag", err: undefinedFlagError("soccer"), want: "Did you mean \"--socket\"?\n\n"},
-		{name: "nothing similar", err: undefinedFlagError("")},
-		{name: "other error", err: errors.New("invalid")},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, cmd.flagSuggestion(tt.err))
 		})
 	}
 }

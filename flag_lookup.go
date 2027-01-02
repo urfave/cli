@@ -2,13 +2,16 @@ package cli
 
 import (
 	"context"
-	"iter"
 	"slices"
 )
 
 // allFlags returns the flags that cmd itself defines, including those in
 // mutually exclusive groups. Without such groups, it returns the elements of
 // cmd.Flags without a copy, so the caller must not change them.
+//
+// It has so many callers that a copy in each of them adds 11 KB to a program.
+//
+//go:noinline
 func (cmd *Command) allFlags() []Flag {
 	// Clip, so that an append does not write to the array of cmd.Flags.
 	flags := slices.Clip(cmd.Flags)
@@ -20,6 +23,9 @@ func (cmd *Command) allFlags() []Flag {
 	return flags
 }
 
+// hasFlag reports whether fl is one of the flags. Inlining it adds 2 KB.
+//
+//go:noinline
 func hasFlag(flags []Flag, fl Flag) bool {
 	return slices.Contains(flags, fl)
 }
@@ -41,19 +47,28 @@ func isPersistent(f Flag) bool {
 	return ok && !lf.IsLocal()
 }
 
-// persistentFlags yields each persistent flag of an ancestor of cmd with the
-// command that defines it, from the parent up to the root. Whether cmd accepts
-// the flag is another question: see inheritedFlags.
-func (cmd *Command) persistentFlags() iter.Seq2[*Command, Flag] {
-	return func(yield func(*Command, Flag) bool) {
-		for owner := cmd.parent; owner != nil; owner = owner.parent {
-			for _, f := range owner.allFlags() {
-				if isPersistent(f) && !yield(owner, f) {
-					return
-				}
+// eachPersistentFlag calls fn with each persistent flag of an ancestor of cmd and
+// the command that defines it, from the parent up to the root. Whether cmd
+// accepts the flag is another question: see inheritedFlags.
+func (cmd *Command) eachPersistentFlag(fn func(owner *Command, f Flag)) {
+	for owner := cmd.parent; owner != nil; owner = owner.parent {
+		for _, f := range owner.allFlags() {
+			if isPersistent(f) {
+				fn(owner, f)
 			}
 		}
 	}
+}
+
+// definesFlag reports whether f is a flag that cmd or one of its ancestors
+// defines. Commands can share a flag.
+func (cmd *Command) definesFlag(f Flag) bool {
+	for c := cmd; c != nil; c = c.parent {
+		if hasFlag(c.allFlags(), f) {
+			return true
+		}
+	}
+	return false
 }
 
 // inheritedFlags returns the persistent flags of its ancestors that cmd, whose
@@ -65,22 +80,23 @@ func (cmd *Command) inheritedFlags(own []Flag) []Flag {
 	taken := newFlagNameSet(own)
 	var current *Command
 	var inherited, nearer []Flag
-	for owner, f := range cmd.persistentFlags() {
+	cmd.eachPersistentFlag(func(owner *Command, f Flag) {
 		if owner != current {
 			current, nearer = owner, inherited
 		}
 		// cmd or a nearer ancestor can share a flag with owner. List it once,
 		// so that its action runs once.
-		if !taken.hasAny(f.Names()) && !hasFlag(own, f) && !hasFlag(nearer, f) &&
-			findFlag(nearer, firstName(f)) == nil {
+		names := f.Names()
+		if !taken.hasAny(names) && !hasFlag(own, f) && !hasFlag(nearer, f) &&
+			(len(names) == 0 || findFlag(nearer, names[0]) == nil) {
 			inherited = append(inherited, f)
 		}
-	}
+	})
 	return inherited
 }
 
 // initAppliedFlags collects the flags that the parser accepts for cmd: its own
-// and the ones it inherits.
+// and the ones it inherits, which an ancestor may have given values already.
 func (cmd *Command) initAppliedFlags() {
 	cmd.setFlags = map[Flag]struct{}{}
 	own := cmd.allFlags()
@@ -114,22 +130,46 @@ func (cmd *Command) lookupFlag(name string) Flag {
 
 // VisiblePersistentFlags returns a slice of [LocalFlag] with Local=false and Hidden=false.
 func (cmd *Command) VisiblePersistentFlags() []Flag {
-	// Help lists a flag only if each of its names means that flag here. The
-	// completion command accepts the flags, but has no use for them.
-	own := cmd.allFlags()
-	inherited := cmd.inheritedFlags(own)
-	applies := func(f Flag) bool {
-		return !cmd.isCompletionCommand && !hasFlag(own, f) &&
-			!slices.ContainsFunc(f.Names(), func(name string) bool { return findFlag(inherited, name) != f })
-	}
-	// Unlike the parser, help starts at the root.
+	// Unlike the parser, help starts at the root. The completion command accepts
+	// the flags, but has no use for them.
+	inherited := cmd.inheritedFlags(cmd.allFlags())
 	var flags []Flag
 	for _, owner := range commandChain(cmd) {
 		for _, f := range owner.allFlags() {
-			if isPersistent(f) && applies(f) && !hasFlag(flags, f) {
+			if !cmd.isCompletionCommand && isVisible(f) && hasFlag(inherited, f) && !hasFlag(flags, f) {
 				flags = append(flags, f)
 			}
 		}
 	}
-	return visibleFlags(flags)
+	return flags
+}
+
+// ownNames returns the names of f that mean owner, and no flag before it in the
+// flags. That is f itself, or the type that embeds it.
+func ownNames(flags []Flag, f, owner Flag) []string {
+	var names []string
+	for _, name := range f.Names() {
+		if findFlag(flags, name) == owner {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// defaultCommand returns the command that DefaultCommand names, or nil.
+func (cmd *Command) defaultCommand() *Command {
+	if cmd.DefaultCommand == "" {
+		return nil
+	}
+	return cmd.Command(cmd.DefaultCommand)
+}
+
+// defaultCommandFlags returns the flags of the default command. They can be
+// given before its name, unless a flag of cmd has the same name.
+func (cmd *Command) defaultCommandFlags() []Flag {
+	dc := cmd.defaultCommand()
+	if dc == nil || cmd.SkipFlagParsing {
+		return nil
+	}
+	return dc.allFlags()
 }

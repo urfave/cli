@@ -76,6 +76,19 @@ func withFileHint(filePath, str string) string {
 
 func (f *FlagBase[T, C, V]) onlyOnce() bool { return f.OnlyOnce }
 
+// shownNames returns the names of f to show. In the help of a command that
+// inherits f, a nearer flag can have taken some of its names.
+func shownNames(f Flag) []string {
+	if h, ok := f.(interface{ helpCommand() *Command }); ok {
+		if cmd := h.helpCommand(); cmd != nil && cmd.helpFlags != nil {
+			if owner := findFlag(*cmd.helpFlags, firstName(f)); owner != nil {
+				return ownNames(*cmd.helpFlags, f, owner)
+			}
+		}
+	}
+	return f.Names()
+}
+
 func stringifyFlag(f Flag) string {
 	// enforce DocGeneration interface on flags to avoid reflection
 	df, ok := f.(DocGenerationFlag)
@@ -109,7 +122,7 @@ func stringifyFlag(f Flag) string {
 
 	usageWithDefault := strings.TrimSpace(usage + defaultValueString)
 
-	pn := FlagNamePrefixer(f.Names(), placeholder)
+	pn := FlagNamePrefixer(shownNames(f), placeholder)
 	sliceFlag, ok := f.(DocGenerationMultiValueFlag)
 	once, restricted := f.(interface{ onlyOnce() bool })
 	if ok && sliceFlag.IsMultiValueFlag() && (!restricted || !once.onlyOnce()) {

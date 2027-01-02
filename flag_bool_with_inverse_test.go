@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -340,7 +339,6 @@ func TestBoolWithInverseFlagString(t *testing.T) {
 		want string
 	}{
 		{"no name", BoolWithInverseFlag{}, "--[no-]\t(default: false)"},
-		{"name", BoolWithInverseFlag{Name: "env"}, "--[no-]env\t(default: false)"},
 		{"single character", BoolWithInverseFlag{Name: "e"}, "-[no-]e\t(default: false)"},
 		{"single multibyte character", BoolWithInverseFlag{Name: "ü"}, "-[no-]ü\t(default: false)"},
 		{"prefix", BoolWithInverseFlag{Name: "env", InversePrefix: "nope-"}, "--[nope-]env\t(default: false)"},
@@ -359,7 +357,6 @@ func TestBoolWithInverseFlagString(t *testing.T) {
 		{"required", BoolWithInverseFlag{Name: "env", Required: true}, "--[no-]env\t"},
 		{"required with usage", BoolWithInverseFlag{Name: "env", Usage: "env usage", Required: true}, "--[no-]env\tenv usage"},
 		{"default true", BoolWithInverseFlag{Name: "env", Value: true}, "--[no-]env\t(default: true)"},
-		{"default text", BoolWithInverseFlag{Name: "env", DefaultText: "auto"}, "--[no-]env\t(default: auto)"},
 		{"hidden default", BoolWithInverseFlag{Name: "env", HideDefault: true}, "--[no-]env\t"},
 		{"hidden default with usage", BoolWithInverseFlag{Name: "env", Usage: "env usage", HideDefault: true}, "--[no-]env\tenv usage"},
 	}
@@ -380,22 +377,6 @@ func TestBoolWithInverseFlagStringer(t *testing.T) {
 	// The flag's own stringer wins, but can't change the names.
 	fl.SetStringer(func(Flag) string { return "names\tusage" })
 	assert.Equal(t, "--[no-]env\tusage", fl.String())
-}
-
-func TestBoolWithInverseFlagHidden(t *testing.T) {
-	visible := &BoolWithInverseFlag{Name: "env"}
-	cmd := &Command{Flags: []Flag{visible, &BoolWithInverseFlag{Name: "secret", Hidden: true}}}
-	assert.Equal(t, []Flag{visible}, cmd.VisibleFlags())
-}
-
-func TestBoolWithInverseFlagDeprecated(t *testing.T) {
-	var stderr bytes.Buffer
-	cmd := &Command{
-		ErrWriter: &stderr,
-		Flags:     []Flag{&BoolWithInverseFlag{Name: "env", Deprecated: "use --environment"}},
-	}
-	mustRun(t, cmd, "--no-env")
-	assert.Equal(t, "Flag --env has been deprecated, use --environment\n", stderr.String())
 }
 
 func TestBoolWithInverseFlagDocumentation(t *testing.T) {

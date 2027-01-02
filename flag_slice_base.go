@@ -24,8 +24,8 @@ func NewSliceBase[T any, C any, VC ValueCreator[T, C]](defaults ...T) *SliceBase
 	return &SliceBase[T, C, VC]{&defaults, newMultiValue[T, C, VC](c)}
 }
 
-func (i *SliceBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	i.elems.config = c
+func (i *SliceBase[T, C, VC]) useSeparatorsOf(cmd *Command) {
+	i.elems.command = cmd
 }
 
 // Set parses the value and appends it to the list of values
@@ -53,8 +53,7 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	if i.elems.hasBeenSet {
 		parsed = *i.slice
 	}
-	tracef("splitting slice value %[1]q with %+[2]v", value, i.elems.config)
-	for _, s := range i.elems.config.split(value) {
+	for _, s := range i.elems.command.splitElements(value) {
 		elem, err := i.elems.parse(s)
 		if err != nil {
 			return err
@@ -67,8 +66,9 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	return nil
 }
 
-// rollback returns a function that undoes the next Set. An append can write to
-// the spare capacity of the slice, which the caller can see through a longer one.
+// rollback returns a function that undoes every Set after it. An append can write
+// to the spare capacity of the slice, which the caller can see through a longer
+// one.
 func (i *SliceBase[T, C, VC]) rollback() func() {
 	before, list := *i, i.Value()
 	spare := list[len(list):cap(list)]

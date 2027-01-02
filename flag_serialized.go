@@ -38,6 +38,7 @@ var (
 	errNotFinite = errors.New("not a finite number")
 
 	errUnterminated = errors.New("unterminated string")
+	errNullElement  = errors.New("null element")
 )
 
 type jsonMarshaler interface{ MarshalJSON() ([]byte, error) }
@@ -334,7 +335,7 @@ func splitList(s string) ([]string, error) {
 		case tok == "" || after == ",":
 			return nil, errList("empty element in %q", s)
 		case tok == "null":
-			return nil, errList("null element in %q", s)
+			return nil, errList("%w in %q", errNullElement, s)
 		case after != "" && after[0] != ',' || !isString(tok) && !isBare(tok):
 			return nil, errList("%q is not a JSON array", s)
 		}
@@ -555,6 +556,17 @@ func scalarSourceText(val string) string {
 		return val
 	}
 	return strings.Join(texts, defaultSliceFlagSeparator)
+}
+
+// checkSourceList returns an error if val is a serialized list with an element
+// that has no value. No type of flag can parse it.
+func checkSourceList(val string) error {
+	if s, ok := strings.CutPrefix(val, slPfx()); ok {
+		if _, err := splitList(s); errors.Is(err, errNullElement) {
+			return err
+		}
+	}
+	return nil
 }
 
 // listTexts returns the text of each element if val is a serialized list.

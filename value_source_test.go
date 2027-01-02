@@ -218,6 +218,26 @@ func TestValueSourceFileNumberPerLine(t *testing.T) {
 	assert.Equal(t, []int{80, 443}, cmd.IntSlice("ports"))
 }
 
+// Nor does it add an empty string. Other white space is part of a string.
+func TestValueSourceFileStringPerLine(t *testing.T) {
+	for content, want := range map[string][]string{
+		"a\n b \n": {"a", " b "},
+		"a\nb":     {"a", "b"},
+		"a\n\n":    {"a", ""},
+		"\n":       {},
+	} {
+		t.Run(content, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "names")
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+			cmd := &Command{SliceFlagSeparator: "\n", Flags: []Flag{&StringSliceFlag{Name: "names", Sources: Files(path)}}}
+			mustRun(t, cmd)
+			assert.Equal(t, want, cmd.StringSlice("names"))
+			assert.Equal(t, len(want) > 0, cmd.IsSet("names"))
+		})
+	}
+}
+
 // Nor does it add an empty pair to a map. Other white space is part of a value.
 func TestValueSourceFilePairPerLine(t *testing.T) {
 	tests := []struct {
@@ -518,7 +538,31 @@ func TestValueSourceMapListError(t *testing.T) {
 			"nil element",
 			&IntSliceFlag{Name: "f", Value: []int{7}, Sources: mapSourceValue([]any{80, nil})},
 			[]int{7},
-			`parsing "[80 <nil>]": invalid syntax`,
+			`could not parse "[80,null]" as []int value from key "key" from map source "config" for flag f: could not decode serialized list: null element in "[80,null]"`,
+		},
+		{
+			"nil element of a string list",
+			&StringSliceFlag{Name: "f", Value: []string{"b"}, Sources: mapSourceValue([]any{"a", nil})},
+			[]string{"b"},
+			`null element in "[\"a\",null]"`,
+		},
+		{
+			"nil pointer as an element",
+			&StringSliceFlag{Name: "f", Value: []string{"b"}, Sources: mapSourceValue([]*string{nil})},
+			[]string{"b"},
+			`null element in "[null]"`,
+		},
+		{
+			"nil element of a list for a map",
+			&StringMapFlag{Name: "f", Value: map[string]string{"b": "2"}, Sources: mapSourceValue([]any{"a=1", nil})},
+			map[string]string{"b": "2"},
+			`null element in "[\"a=1\",null]"`,
+		},
+		{
+			"nil element of a list for a single value",
+			&StringFlag{Name: "f", Value: "b", Sources: mapSourceValue([]any{"a", nil})},
+			"b",
+			`null element in "[\"a\",null]"`,
 		},
 		// 1000 doesn't fit, but as binary text it would be 8.
 		{

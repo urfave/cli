@@ -95,12 +95,7 @@ var ErrWriter io.Writer = os.Stderr
 var FishCompletionTemplate = `# {{ .Command.Name }} fish shell completion
 
 function __fish_{{ .Command.Name }}_no_subcommand --description 'Test if there has been any subcommand yet'
-    for i in (commandline -opc)
-        if contains -- $i{{ range $v := .AllCommands }} {{ $v }}{{ end }}
-            return 1
-        end
-    end
-    return 0
+    not __fish_{{ .Command.Name }}_seen_subcommand_from{{ range $v := .AllCommands }} {{ $v }}{{ end }}
 end
 
 {{ range $v := .Completions }}{{ $v }}
@@ -362,9 +357,9 @@ type BeforeFunc func(context.Context, *Command) (context.Context, error)
     are run.
 
 type BoolConfig struct {
-	// Count, if not nil, is increased by one each time the flag is set. Run
-	// does not reset it, so set it back before running the command again, or
-	// use [Command.Count], which counts the current run.
+	// Count, if not nil, is increased by one each time the flag is set. Each
+	// Run starts from the number that the last one started from, unless you
+	// have changed it since then.
 	Count *int
 }
     BoolConfig defines the configuration for bool flags
@@ -1486,7 +1481,8 @@ type MutuallyExclusiveFlags struct {
 	// whether this group is required
 	Required bool
 
-	// Category to apply to all flags within group
+	// Category to apply to all flags within group. If it is empty, the flags
+	// keep their own categories.
 	Category string
 
 	// Stringer overrides how each flag within this group is displayed in

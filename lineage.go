@@ -91,14 +91,6 @@ func (cmd *Command) suggestEnabled() bool {
 	return cmd.nearest(func(c *Command) bool { return c.Suggest }).Suggest
 }
 
-func (cmd *Command) sliceFlagSeparator() string {
-	return cmd.nearest(func(c *Command) bool { return c.SliceFlagSeparator != "" }).SliceFlagSeparator
-}
-
-func (cmd *Command) mapFlagKeyValueSeparator() string {
-	return cmd.nearest(func(c *Command) bool { return c.MapFlagKeyValueSeparator != "" }).MapFlagKeyValueSeparator
-}
-
 func (cmd *Command) onUsageError() OnUsageErrorFunc {
 	return cmd.nearest(func(c *Command) bool { return c.OnUsageError != nil }).OnUsageError
 }

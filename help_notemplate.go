@@ -254,17 +254,11 @@ func renderFishCompletion(data *fishCommandCompletionTemplate) (string, error) {
 	var b strings.Builder
 	b.WriteString("# " + name + " fish shell completion\n\n" +
 		"function __fish_" + name + "_no_subcommand --description 'Test if there has been any subcommand yet'\n" +
-		"    for i in (commandline -opc)\n" +
-		"        if contains -- $i")
+		"    not __fish_" + name + "_seen_subcommand_from")
 	for _, c := range data.AllCommands {
 		b.WriteString(" " + c)
 	}
-	b.WriteString("\n" +
-		"            return 1\n" +
-		"        end\n" +
-		"    end\n" +
-		"    return 0\n" +
-		"end\n\n")
+	b.WriteString("\nend\n\n")
 	for _, c := range data.Completions {
 		b.WriteString(c + "\n")
 	}

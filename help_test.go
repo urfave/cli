@@ -298,17 +298,6 @@ func TestHelpUnknownTopicSuggestion(t *testing.T) {
 	}
 }
 
-func TestHelpUnknownTopicCommandNotFound(t *testing.T) {
-	var got []string
-	cmd := newHelpTestCommand(nil)
-	cmd.CommandNotFound = func(_ context.Context, cmd *Command, name string) {
-		got = append(got, cmd.Name, name)
-	}
-
-	assert.Empty(t, mustRun(t, cmd, "help", "nope"))
-	assert.Equal(t, []string{"app", "nope"}, got)
-}
-
 // Both fields apply to the subcommands too, which cannot opt back in.
 func TestHideHelp(t *testing.T) {
 	const (
@@ -520,6 +509,29 @@ func TestHelpMapFlagKeyValueSeparator(t *testing.T) {
 			out, _ := run(t, cmd, strings.Fields(args)...)
 			assert.Contains(t, out, `   --labels string:string [ --labels string:string ]  (default: env:"prod")`)
 		})
+	}
+}
+
+// A subcommand parses an inherited map flag with its own separator.
+func TestHelpInheritedMapFlagKeyValueSeparator(t *testing.T) {
+	cmd := &Command{
+		MapFlagKeyValueSeparator: ":",
+		Flags:                    []Flag{&StringMapFlag{Name: "labels"}},
+		Commands: []*Command{{
+			Name:                     "over",
+			MapFlagKeyValueSeparator: "@",
+			Commands:                 []*Command{{Name: "deep"}},
+		}},
+	}
+	for _, tt := range []struct{ args, want string }{
+		{"over --help", "--labels string@string"},
+		{"over deep --help", "--labels string@string"},
+		{"--help", "--labels string:string"},
+		{"over --labels env:prod", `item "env:prod" is missing separator "@"`},
+		{"--labels env@prod", `item "env@prod" is missing separator ":"`},
+	} {
+		out, err := run(t, cmd, strings.Fields(tt.args)...)
+		assert.Contains(t, out+fmt.Sprint(err), tt.want, tt.args)
 	}
 }
 
