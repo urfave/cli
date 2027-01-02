@@ -104,6 +104,14 @@ outer:
 	return args, nil
 }
 
+// runState is the state of one call of Run.
+type runState struct {
+	args     []string
+	outer    *runState    // the call whose action made this one, or nil
+	given    []*givenFlag // the flags whose Validator has not run yet
+	counters []runCounter
+}
+
 // Run is the entry point to the command graph. The positional
 // arguments are parsed according to the Flag and Command
 // definitions and the matching Action functions are run.
@@ -130,6 +138,7 @@ func (cmd *Command) runsCompletionCommand(osArgs []string) bool {
 // context that After gets: the one that the innermost command ended with.
 func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context, deferErr error) {
 	tracef("running with arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
+	cmd.current = ctx.Value(runStateKey{}).(*runState)
 
 	ctx, args, err := cmd.prepare(ctx, osArgs)
 	if err != nil {
@@ -141,7 +150,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	defer func() {
 		// An error, or a flag that asks for help, can end the run before the
 		// Validators have seen every value.
-		_, _ = cmd.validateGiven()
+		_, _ = cmd.current.validateGiven()
 		if runsAfter {
 			deferErr = cmd.runAfter(ctx, deferErr)
 		}
@@ -161,7 +170,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return cmd.complete(ctx, &p)
 	}
 	if err != nil {
-		_, _ = cmd.validateGiven() // OnUsageError can read the flags
+		_, _ = cmd.current.validateGiven() // OnUsageError can read the flags
 		// "app --help --undefined" asks for help, so show it and no error.
 		if cmd.checkHelp() {
 			ctx = context.WithValue(ctx, helpShownKey{}, true)
@@ -182,7 +191,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	subCmd, err := cmd.selectSubcommand(&p)
 	if subCmd == nil {
 		// No other command can give a flag one more value.
-		if giver, invalid := cmd.validateGiven(); err == nil && invalid != nil {
+		if giver, invalid := cmd.current.validateGiven(); err == nil && invalid != nil {
 			return ctx, giver.handleUsageError(ctx, invalid)
 		}
 	}

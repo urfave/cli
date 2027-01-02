@@ -37,13 +37,6 @@ type runCounter struct {
 	before, after int
 }
 
-// runState is the state of one call of Run.
-type runState struct {
-	args     []string
-	outer    *runState // the call whose action made this one, or nil
-	counters []runCounter
-}
-
 // startCounters takes what the last Run of cmd counted back out of each
 // BoolConfig.Count in its graph. Flags of several commands can share one, so this
 // happens before any command parses its arguments.
@@ -58,8 +51,8 @@ func (r *runState) startCounters(cmd *Command) {
 			if count == nil || r.hasCounter(count) {
 				continue
 			}
-			if cmd.lastRun != nil {
-				for _, last := range cmd.lastRun.counters {
+			if cmd.current != nil {
+				for _, last := range cmd.current.counters {
 					if last.count == count && last.after == *count {
 						*count = last.before
 					}
@@ -87,7 +80,8 @@ func (r *runState) stopCounters(cmd *Command) {
 	for i, c := range r.counters {
 		r.counters[i].after = *c.count
 	}
-	cmd.lastRun = r
+	// The action can have run cmd once more.
+	cmd.current = r
 }
 
 // boolValue needs to implement the boolFlag internal interface in flag

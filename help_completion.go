@@ -81,7 +81,7 @@ func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, e
 		}
 	}
 
-	_, _ = cmd.validateGiven()
+	_, _ = cmd.current.validateGiven()
 	ctx, err := runBefore(ctx, commandChain(cmd))
 	if err != nil {
 		return ctx, err

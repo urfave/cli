@@ -170,10 +170,8 @@ type Command struct {
 	appliedFlags []Flag
 	// flags that have been set
 	setFlags map[Flag]struct{}
-	// flags of cmd and its ancestors whose Validator has not run yet
-	given []*givenFlag
-	// the last call of Run that is over
-	lastRun *runState
+	// the run that cmd is part of, or was part of last
+	current *runState
 	// The parent of this command. This value will be nil for the
 	// command at the root of the graph.
 	parent *Command
@@ -373,20 +371,21 @@ func (cmd *Command) deferValidator(f Flag, name, val string) {
 	if !ok || !lv.deferValidator() {
 		return
 	}
-	i := slices.IndexFunc(cmd.given, func(g *givenFlag) bool { return g.flag == lv })
+	r := cmd.current
+	i := slices.IndexFunc(r.given, func(g *givenFlag) bool { return g.flag == lv })
 	if i < 0 {
-		i = len(cmd.given)
-		cmd.given = append(cmd.given, &givenFlag{flag: lv})
+		i = len(r.given)
+		r.given = append(r.given, &givenFlag{flag: lv})
 	}
-	g := cmd.given[i]
+	g := r.given[i]
 	g.cmd, g.name, g.values = cmd, name, append(g.values, val)
 }
 
 // validateGiven runs the Validators that waited for the last value and takes
 // back what they reject. It returns the first error and the command to report
 // it, which is the last one that gave the flag a value.
-func (cmd *Command) validateGiven() (giver *Command, first error) {
-	for _, g := range cmd.given {
+func (r *runState) validateGiven() (giver *Command, first error) {
+	for _, g := range r.given {
 		err := g.flag.validateGiven()
 		if err == nil || first != nil {
 			continue
@@ -397,7 +396,7 @@ func (cmd *Command) validateGiven() (giver *Command, first error) {
 		}
 		giver, first = g.cmd, invalidValueError(value, g.name, err)
 	}
-	cmd.given = nil
+	r.given = nil
 	return giver, first
 }
 

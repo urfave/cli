@@ -98,10 +98,6 @@ func (cmd *Command) inheritedFlags(own []Flag) []Flag {
 // and the ones it inherits, which an ancestor may have given values already.
 func (cmd *Command) initAppliedFlags() {
 	cmd.setFlags = map[Flag]struct{}{}
-	cmd.given = nil
-	if cmd.parent != nil {
-		cmd.given = cmd.parent.given
-	}
 	own := cmd.allFlags()
 	// Always a copy, so that a later change to cmd.Flags, such as in Before,
 	// does not change which flags the parser accepted.
