@@ -105,14 +105,58 @@ func main() {
 }
 ```
 
-#### Customization
+You can also rename the completion subcommand from its default (`completion`) by
+setting `ShellCompletionCommandName` on the root `Command` (when either
+`EnableShellCompletion: true` or `ConfigureShellCompletionCommand != nil` is
+set). This also updates the setup examples in the completion command's
+`Description`:
 
-The default shell completion flag (`--generate-shell-completion`) is defined as
-`cli.EnableShellCompletion`, and may be redefined if desired, e.g.:
+<!-- {
+  "args": ["complete", "&#45;&#45;help"],
+  "output": "source .*greet complete bash"
+} -->
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+
+	"github.com/urfave/cli/v3"
+)
+
+func main() {
+	cmd := &cli.Command{
+		Name:                       "greet",
+		EnableShellCompletion:      true,
+		ShellCompletionCommandName: "complete",
+	}
+
+	if err := cmd.Run(context.Background(), os.Args); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+If you rename `cmd.Name` inside `ConfigureShellCompletionCommand` instead, note
+that the callback runs after `Description` is built, so you should also update
+`cmd.Description` there.
+
+#### Completion flag
+
+When `EnableShellCompletion` is `true` on the root `Command`, passing the hidden
+`--generate-shell-completion` flag prints completion candidates for the current
+arguments instead of running the command action.
+
+Unlike `cli.HelpFlag` and `cli.VersionFlag`, `--generate-shell-completion` is
+fixed in v3 (hardcoded in completion detection, fish completion generation, and
+all four embedded shell completion scripts), and `cli.GenerateShellCompletionFlag`
+is not used to detect completion requests:
 
 <!-- {
   "args": ["&#45;&#45;generate&#45;shell&#45;completion"],
-	"output": "wat\nhelp:Shows a list of commands or help for one command\n"
+  "output": "wat\nhelp:Shows a list of commands or help for one command\n"
 } -->
 ```go
 package main
