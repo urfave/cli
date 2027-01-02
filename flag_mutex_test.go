@@ -181,7 +181,7 @@ func TestMutuallyExclusiveFlagsAfter(t *testing.T) {
 func TestMutuallyExclusiveFlagsCategory(t *testing.T) {
 	json := &BoolFlag{Name: "json"}
 	yaml := &BoolFlag{Name: "yaml", Category: "Other"}
-	quiet := &BoolFlag{Name: "quiet"}
+	quiet := &BoolWithInverseFlag{Name: "quiet"}
 	cmd := &Command{
 		MutuallyExclusiveFlags: []MutuallyExclusiveFlags{{
 			Category: "Format",

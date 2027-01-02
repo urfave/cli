@@ -1481,7 +1481,8 @@ type MutuallyExclusiveFlags struct {
 	// whether this group is required
 	Required bool
 
-	// Category to apply to all flags within group
+	// Category to apply to all flags within group. If it is empty, the flags
+	// keep their own categories.
 	Category string
 
 	// Stringer overrides how each flag within this group is displayed in
