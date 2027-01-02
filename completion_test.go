@@ -145,7 +145,11 @@ func TestCompletionAfterFlag(t *testing.T) {
 		{name: "int flag without a value after equals sign", word: "--port="},
 		{name: "short alias of a flag without its value", word: "-f"},
 		{name: "flag that starts a longer one", word: "--debug", want: "--debug-level\nsub\n"},
-		{name: "start of a flag", word: "--verb", want: "--verbose\n"},
+		// The main name would look like the value of the alias.
+		{name: "long alias without its value", word: "--form"},
+		{name: "long alias of a bool flag", word: "--verb", want: "sub\n"},
+		{name: "start of a flag and short alias", word: "--f", want: "--format\n"},
+		{name: "start of a flag", word: "--ver", want: "--verbose\n"},
 		// The user can type the flag that the scripts add.
 		{name: "completion flag", word: completionFlag, want: "sub\n"},
 	}
@@ -155,9 +159,9 @@ func TestCompletionAfterFlag(t *testing.T) {
 				Name:     "parent",
 				HideHelp: true,
 				Flags: []Flag{
-					&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+					&BoolFlag{Name: "verbose", Aliases: []string{"v", "verb"}},
 					&BoolWithInverseFlag{Name: "color"},
-					&StringFlag{Name: "format", Aliases: []string{"f"}},
+					&StringFlag{Name: "format", Aliases: []string{"f", "form"}},
 					&IntFlag{Name: "port"},
 					&BoolFlag{Name: "debug"},
 					&StringFlag{Name: "debug-level"},

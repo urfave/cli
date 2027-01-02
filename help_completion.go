@@ -178,7 +178,10 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 		}
 	}
 	for _, flag := range flags {
-		if isHidden(flag) {
+		// In the same way, a long alias written out is its flag. "--c" can still
+		// be the start of "--config", even if "c" is an alias.
+		isWrittenOut := utf8.RuneCountInString(cur) > 1 && slices.Contains(flag.Names(), cur)
+		if isHidden(flag) || isWrittenOut {
 			continue
 		}
 
@@ -188,8 +191,7 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 		}
 
 		for _, name := range completionNames(flag, lastArg) {
-			// match if last argument matches this flag and it is not repeated
-			if strings.HasPrefix(name, cur) && cur != name {
+			if strings.HasPrefix(name, cur) {
 				flagCompletion := completionEscapeName(prefixFor(name) + name)
 				if usage != "" {
 					flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)
