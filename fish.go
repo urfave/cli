@@ -152,13 +152,15 @@ func (s *fishCommandCompletionTemplate) addShellComplete(command *Command, rule 
 
 func (s *fishCommandCompletionTemplate) addFlags(owner *Command, rule string) {
 	flags := owner.VisibleFlags()
+	known := owner.allFlags()
 	// a subcommand also accepts the persistent flags of its ancestors, which
 	// its help lists as global options, unless it skips flag parsing
 	if !owner.SkipFlagParsing {
 		flags = append(flags, owner.VisiblePersistentFlags()...)
+		known = append(known, owner.inheritedFlags(known)...)
 	}
 	for _, f := range flags {
-		names := f.Names()
+		names := ownNames(known, f, f)
 		// Without an option, the rule would apply to the arguments.
 		if len(names) == 0 {
 			continue

@@ -172,6 +172,8 @@ type Command struct {
 	setFlags map[Flag]struct{}
 	// the run that cmd is part of, or was part of last
 	current *runState
+	// the flags that cmd inherits, while it prints its help, see shownNames
+	helpFlags *[]Flag
 	// The parent of this command. This value will be nil for the
 	// command at the root of the graph.
 	parent *Command

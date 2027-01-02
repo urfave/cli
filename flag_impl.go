@@ -196,6 +196,8 @@ func (f *FlagBase[T, C, V]) useSeparatorsOf(cmd *Command) {
 	}
 }
 
+func (f *FlagBase[T, C, V]) helpCommand() *Command { return f.command }
+
 // newValue creates a value that holds initial and stores what it parses in
 // dest, unless that is nil.
 func (f *FlagBase[T, C, V]) newValue(initial T, dest *T) Value {

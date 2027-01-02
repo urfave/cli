@@ -476,6 +476,32 @@ func TestCompletionInheritedFlags(t *testing.T) {
 	})
 }
 
+// A ShellComplete can complete another command, which was not parsed.
+func TestCompletionInheritedFlagsOfUnparsedCommand(t *testing.T) {
+	cmd := &Command{
+		HideHelp: true,
+		Flags:    []Flag{&StringFlag{Name: "config"}},
+		Commands: []*Command{{Name: "sub", HideHelp: true, Flags: []Flag{&StringFlag{Name: "count"}}}},
+		ShellComplete: func(ctx context.Context, cmd *Command) {
+			DefaultCompleteWithFlags(ctx, cmd.Command("sub"))
+		},
+	}
+	assert.Equal(t, "--count\n--config\n", tabComplete(t, cmd, "--c"))
+}
+
+func TestCompletionAfterFlagThatBeforeRemoved(t *testing.T) {
+	cmd := &Command{
+		HideHelp: true,
+		Flags:    []Flag{&BoolFlag{Name: "old"}},
+		Commands: []*Command{{Name: "sub"}},
+		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+			cmd.Flags = nil
+			return ctx, nil
+		},
+	}
+	assert.Equal(t, "sub\n", tabComplete(t, cmd, "--old"))
+}
+
 func TestCompletionAfterDoubleDash(t *testing.T) {
 	// Only arguments are accepted after a "--", so nothing is suggested. The
 	// action must not run either: https://github.com/urfave/cli/issues/1993

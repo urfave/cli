@@ -86,8 +86,9 @@ func (cmd *Command) inheritedFlags(own []Flag) []Flag {
 		}
 		// cmd or a nearer ancestor can share a flag with owner. List it once,
 		// so that its action runs once.
-		if !taken.hasAny(f.Names()) && !hasFlag(own, f) && !hasFlag(nearer, f) &&
-			findFlag(nearer, firstName(f)) == nil {
+		names := f.Names()
+		if !taken.hasAny(names) && !hasFlag(own, f) && !hasFlag(nearer, f) &&
+			(len(names) == 0 || findFlag(nearer, names[0]) == nil) {
 			inherited = append(inherited, f)
 		}
 	})
@@ -129,16 +130,13 @@ func (cmd *Command) lookupFlag(name string) Flag {
 
 // VisiblePersistentFlags returns a slice of [LocalFlag] with Local=false and Hidden=false.
 func (cmd *Command) VisiblePersistentFlags() []Flag {
-	// Help lists a flag only if each of its names means that flag here. The
-	// completion command accepts the flags, but has no use for them.
-	own := cmd.allFlags()
-	inherited := cmd.inheritedFlags(own)
-	// Unlike the parser, help starts at the root.
+	// Unlike the parser, help starts at the root. The completion command accepts
+	// the flags, but has no use for them.
+	inherited := cmd.inheritedFlags(cmd.allFlags())
 	var flags []Flag
 	for _, owner := range commandChain(cmd) {
 		for _, f := range owner.allFlags() {
-			if !cmd.isCompletionCommand && isPersistent(f) && isVisible(f) &&
-				!hasFlag(own, f) && !hasFlag(flags, f) && ownsNames(inherited, f) {
+			if !cmd.isCompletionCommand && isVisible(f) && hasFlag(inherited, f) && !hasFlag(flags, f) {
 				flags = append(flags, f)
 			}
 		}
@@ -146,12 +144,14 @@ func (cmd *Command) VisiblePersistentFlags() []Flag {
 	return flags
 }
 
-// ownsNames reports whether each name of f means f, and no other of the flags.
-func ownsNames(flags []Flag, f Flag) bool {
+// ownNames returns the names of f that mean owner, and no flag before it in the
+// flags. That is f itself, or the type that embeds it.
+func ownNames(flags []Flag, f, owner Flag) []string {
+	var names []string
 	for _, name := range f.Names() {
-		if findFlag(flags, name) != f {
-			return false
+		if findFlag(flags, name) == owner {
+			names = append(names, name)
 		}
 	}
-	return true
+	return names
 }

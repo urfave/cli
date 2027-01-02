@@ -499,6 +499,78 @@ func TestShadowedGrandparentPersistentFlagNotInherited(t *testing.T) {
 	})
 }
 
+// embeddedStringFlag is a flag type of a user.
+type embeddedStringFlag struct{ StringFlag }
+
+// A nearer flag can take an alias of a flag, which is then known by its other
+// names only.
+func TestPersistentFlagWithoutShadowedAlias(t *testing.T) {
+	output := &StringFlag{Name: "output", Aliases: []string{"o", "out"}}
+	embedded := &embeddedStringFlag{StringFlag{Name: "format", Aliases: []string{"f"}}}
+	color := &BoolWithInverseFlag{Name: "color", Aliases: []string{"c", "paint"}}
+	trace := &BoolWithInverseFlag{Name: "trace"}
+	newCommand := func() (root, leaf *Command) {
+		leaf = &Command{Name: "add", HideHelp: true, ShellComplete: DefaultCompleteWithFlags, Action: noop}
+		return &Command{
+			Name:                  "app",
+			HideHelp:              true,
+			EnableShellCompletion: true,
+			Flags:                 []Flag{output, embedded, color, trace},
+			Commands: []*Command{{
+				Name:     "remote",
+				HideHelp: true,
+				Flags: []Flag{
+					&StringFlag{Name: "owner", Aliases: []string{"o"}},
+					&BoolFlag{Name: "force", Aliases: []string{"f"}},
+					&BoolFlag{Name: "count", Aliases: []string{"c"}},
+					&BoolFlag{Name: "no-trace"},
+				},
+				Commands: []*Command{leaf},
+			}},
+		}, leaf
+	}
+
+	t.Run("parser", func(t *testing.T) {
+		root, leaf := newCommand()
+		mustRun(t, root, "remote", "add", "--out", "json", "-o", "me")
+		assert.Equal(t, "json", leaf.String("output"))
+		assert.Equal(t, "me", leaf.String("owner"))
+	})
+
+	t.Run("help", func(t *testing.T) {
+		root, leaf := newCommand()
+		leaf.Action = func(_ context.Context, cmd *Command) error { return ShowSubcommandHelp(cmd) }
+		assert.Contains(t, mustRun(t, root, "remote", "add"), `GLOBAL OPTIONS:
+   --output string, --out string  
+   --format string                
+   --[no-]color, --paint          (default: false)
+   --trace                        (default: false)
+   --owner string, -o string      
+   --force, -f                    
+   --count, -c                    
+   --no-trace                     
+`)
+		// Outside of that help, all names count.
+		assert.Equal(t, "--output string, -o string, --out string\t", output.String())
+		assert.Equal(t, "--[no-]color, -c, --paint\t(default: false)", color.String())
+	})
+
+	t.Run("completion", func(t *testing.T) {
+		root, _ := newCommand()
+		assert.Equal(t, "--output\n--owner\n", mustRun(t, root, "remote", "add", "--o", completionFlag))
+		assert.Equal(t, "--trace\n", mustRun(t, root, "remote", "add", "--t", completionFlag))
+		assert.Equal(t, "--no-color\n--no-trace\n", mustRun(t, root, "remote", "add", "--no", completionFlag))
+	})
+
+	t.Run("fish", func(t *testing.T) {
+		root, _ := newCommand()
+		script, err := root.ToFishCompletion()
+		require.NoError(t, err)
+		assert.Contains(t, script, "__fish_app_seen_subcommand_from add' -f -l output -l out -r\n")
+		assert.Contains(t, script, "__fish_app_seen_subcommand_from add' -f -l owner -s o -r\n")
+	})
+}
+
 func TestPersistentFlagsNearestFirst(t *testing.T) {
 	level, name := &StringFlag{Name: "level"}, &StringFlag{Name: "name"}
 	root := &Command{Name: "app", Flags: []Flag{level}}

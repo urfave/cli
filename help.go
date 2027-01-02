@@ -99,16 +99,21 @@ func printCommandHelp(cmd *Command) {
 // printHelp prints the help of cmd, which is not the root command, with tmpl or
 // its own template.
 func (cmd *Command) printHelp(tmpl string) {
-	cmd.useSeparatorsInHelp()
+	inherited := cmd.useSeparatorsInHelp()
+	cmd.helpFlags = &inherited
 	HelpPrinter(cmd.rootWriter(), cmp.Or(cmd.CustomHelpTemplate, tmpl), cmd)
+	cmd.helpFlags = nil
 }
 
 // useSeparatorsInHelp makes the help of the flags that cmd accepts show its
-// separators. An ancestor that defines a map flag can have another one.
-func (cmd *Command) useSeparatorsInHelp() {
+// separators. An ancestor that defines a map flag can have another one. It
+// returns the flags that cmd inherits.
+func (cmd *Command) useSeparatorsInHelp() []Flag {
 	own := cmd.allFlags()
+	inherited := cmd.inheritedFlags(own)
 	cmd.useSeparators(own...)
-	cmd.useSeparators(cmd.inheritedFlags(own)...)
+	cmd.useSeparators(inherited...)
+	return inherited
 }
 
 // helpCommandAction is the Action of the help command, and of a command that has

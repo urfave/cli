@@ -33,18 +33,20 @@ complete -c greet -n '__fish_greet_seen_subcommand_from config c; and not __fish
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and not __fish_greet_seen_subcommand_from sub-config s ss help h' -l foofile -r
 complete -x -c greet -n '__fish_greet_seen_subcommand_from config c; and not __fish_greet_seen_subcommand_from sub-config s ss help h' -a 'sub-config' -d 'another usage test'
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -f -l sub-flag -l sub-fl -s s -r
-complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -f -l sub-command-flag -s s -d 'some usage text'
+complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -f -l sub-command-flag -d 'some usage text'
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -f -l help -s h -d 'show help'
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -l logfile -r
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -l foofile -r
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -l flag -l fl -s f -r
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -f -l another-flag -s b -d 'another usage text'
 complete -x -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and not __fish_greet_seen_subcommand_from help h' -a 'help' -d 'Shows a list of commands or help for one command'
+complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and __fish_greet_seen_subcommand_from help h' -l socket -r -d 'some \'usage\' text'
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and __fish_greet_seen_subcommand_from help h' -l logfile -r
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and __fish_greet_seen_subcommand_from help h' -l foofile -r
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and __fish_greet_seen_subcommand_from help h' -l flag -l fl -s f -r
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and __fish_greet_seen_subcommand_from help h' -f -l another-flag -s b -d 'another usage text'
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and __fish_greet_seen_subcommand_from help h' -f -l sub-flag -l sub-fl -s s -r
+complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss; and __fish_greet_seen_subcommand_from help h' -f -l sub-command-flag -d 'some usage text'
 complete -x -c greet -n '__fish_greet_seen_subcommand_from config c; and not __fish_greet_seen_subcommand_from sub-config s ss help h' -a 'help' -d 'Shows a list of commands or help for one command'
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from help h' -l socket -s s -r -d 'some \'usage\' text'
 complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from help h' -l logfile -r
@@ -106,6 +108,7 @@ complete -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_gree
 complete -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_greet_seen_subcommand_from sub-usage su; and not __fish_greet_seen_subcommand_from help h' -l flag -l fl -s f -r
 complete -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_greet_seen_subcommand_from sub-usage su; and not __fish_greet_seen_subcommand_from help h' -f -l another-flag -s b -d 'another usage text'
 complete -x -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_greet_seen_subcommand_from sub-usage su; and not __fish_greet_seen_subcommand_from help h' -a 'help' -d 'Shows a list of commands or help for one command'
+complete -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_greet_seen_subcommand_from sub-usage su; and __fish_greet_seen_subcommand_from help h' -l socket -r -d 'some \'usage\' text'
 complete -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_greet_seen_subcommand_from sub-usage su; and __fish_greet_seen_subcommand_from help h' -l logfile -r
 complete -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_greet_seen_subcommand_from sub-usage su; and __fish_greet_seen_subcommand_from help h' -l foofile -r
 complete -c greet -n '__fish_greet_seen_subcommand_from usage u; and __fish_greet_seen_subcommand_from sub-usage su; and __fish_greet_seen_subcommand_from help h' -l flag -l fl -s f -r

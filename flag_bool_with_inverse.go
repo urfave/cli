@@ -184,15 +184,25 @@ func (bif *BoolWithInverseFlag) String() string {
 	}
 	out := fs(bif)
 
-	names := []string{prefixFor(bif.Name) + "[" + bif.inversePrefix() + "]" + bif.Name}
+	shown := shownNames(bif)
+	names := []string{prefixFor(bif.Name) + bif.Name}
+	if slices.Contains(shown, bif.inversePrefix()+bif.Name) {
+		names[0] = prefixFor(bif.Name) + "[" + bif.inversePrefix() + "]" + bif.Name
+	}
 	for _, alias := range bif.Aliases {
-		names = append(names, prefixFor(alias)+alias)
+		if slices.Contains(shown, alias) {
+			names = append(names, prefixFor(alias)+alias)
+		}
 	}
 
 	// These names replace the ones before the tab. A custom FlagStringer can
 	// return text without a tab, which then all follows the names.
 	return strings.Join(names, ", ") + out[max(0, strings.Index(out, "\t")):]
 }
+
+func (bif *BoolWithInverseFlag) useSeparatorsOf(cmd *Command) { bif.flag.useSeparatorsOf(cmd) }
+
+func (bif *BoolWithInverseFlag) helpCommand() *Command { return bif.flag.command }
 
 // IsBoolFlag returns whether the flag doesn't need to accept args
 func (bif *BoolWithInverseFlag) IsBoolFlag() bool {
