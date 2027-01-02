@@ -176,6 +176,19 @@ func TestCompletionConfiguredCommand(t *testing.T) {
 	assert.Empty(t, mustRun(t, cmd, "hello", completionFlag))
 }
 
+// The command prints a script for the program, wherever it is in the graph.
+func TestCompletionConfiguredSubcommand(t *testing.T) {
+	cmd := &Command{
+		EnableShellCompletion: true,
+		Commands: []*Command{{
+			Name:                            "sub",
+			ConfigureShellCompletionCommand: func(cmd *Command) { cmd.Usage = "configured" },
+		}},
+	}
+	assert.Contains(t, mustRun(t, cmd, "sub", "completion", "bash"), "-F __app_bash_autocomplete app")
+	assert.Equal(t, "configured", cmd.Command("sub").Command("completion").Usage)
+}
+
 // PrefixMatchCommands counts a hidden command only if no visible one matches.
 func TestCompletionCommandPrefixMatch(t *testing.T) {
 	newCommand := func() *Command {

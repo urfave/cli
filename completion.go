@@ -56,7 +56,8 @@ func (cmd *Command) setupCompletion() {
 	if configure == nil && (cmd.parent != nil || !cmd.EnableShellCompletion) {
 		return
 	}
-	completionCommand := buildCompletionCommand(cmd.Name, cmp.Or(cmd.ShellCompletionCommandName, completionCommandName))
+	// The scripts complete the program, even if cmd is a subcommand.
+	completionCommand := buildCompletionCommand(cmd.Root().Name, cmp.Or(cmd.ShellCompletionCommandName, completionCommandName))
 	tracef("appending completionCommand (cmd=%[1]q)", cmd.Name)
 	cmd.appendCommand(completionCommand)
 	if configure != nil {
