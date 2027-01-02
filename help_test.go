@@ -523,6 +523,29 @@ func TestHelpMapFlagKeyValueSeparator(t *testing.T) {
 	}
 }
 
+// A subcommand parses an inherited map flag with its own separator.
+func TestHelpInheritedMapFlagKeyValueSeparator(t *testing.T) {
+	cmd := &Command{
+		MapFlagKeyValueSeparator: ":",
+		Flags:                    []Flag{&StringMapFlag{Name: "labels"}},
+		Commands: []*Command{{
+			Name:                     "over",
+			MapFlagKeyValueSeparator: "@",
+			Commands:                 []*Command{{Name: "deep"}},
+		}},
+	}
+	for _, tt := range []struct{ args, want string }{
+		{"over --help", "--labels string@string"},
+		{"over deep --help", "--labels string@string"},
+		{"--help", "--labels string:string"},
+		{"over --labels env:prod", `item "env:prod" is missing separator "@"`},
+		{"--labels env@prod", `item "env@prod" is missing separator ":"`},
+	} {
+		out, err := run(t, cmd, strings.Fields(tt.args)...)
+		assert.Contains(t, out+fmt.Sprint(err), tt.want, tt.args)
+	}
+}
+
 func TestHelpPrinterCustomArguments(t *testing.T) {
 	type call struct {
 		templ string
