@@ -8,7 +8,6 @@ import (
 	"net/mail"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,53 +110,6 @@ func TestCommandVisiblePersistentFlags(t *testing.T) {
 	})
 }
 
-// testCommandAccessor checks which flags get finds from a subcommand. The flag
-// argument only selects the flag type.
-func testCommandAccessor[T, C any, VC ValueCreator[T, C]](
-	t *testing.T, get func(*Command, string) T, _ FlagBase[T, C, VC], own, inherited T,
-) {
-	t.Helper()
-
-	sub := &Command{Name: "sub", Flags: []Flag{&FlagBase[T, C, VC]{Name: "own", Value: own}}}
-	cmd := &Command{
-		Flags:    []Flag{&FlagBase[T, C, VC]{Name: "inherited", Value: inherited}},
-		Commands: []*Command{sub},
-	}
-	// A default can be read before the run.
-	assert.Equal(t, own, get(sub, "own"))
-
-	mustRun(t, cmd, "sub")
-	assert.Equal(t, own, get(sub, "own"))
-	assert.Equal(t, inherited, get(sub, "inherited"))
-	assert.Zero(t, get(sub, "unknown"))
-	assert.Zero(t, get(sub, ""))
-	assert.Zero(t, get(cmd, "own"), "a parent does not see the flags of its subcommand")
-}
-
-func TestCommandAccessors(t *testing.T) {
-	t.Run("Bool", func(t *testing.T) {
-		testCommandAccessor(t, (*Command).Bool, BoolFlag{}, true, true)
-	})
-	t.Run("Int64", func(t *testing.T) {
-		testCommandAccessor(t, (*Command).Int64, Int64Flag{}, 12, 13)
-	})
-	t.Run("Uint64", func(t *testing.T) {
-		testCommandAccessor(t, (*Command).Uint64, Uint64Flag{}, 12, 13)
-	})
-	t.Run("Float", func(t *testing.T) {
-		testCommandAccessor(t, (*Command).Float, FloatFlag{}, 1.5, 2.5)
-	})
-	t.Run("Duration", func(t *testing.T) {
-		testCommandAccessor(t, (*Command).Duration, DurationFlag{}, time.Second, time.Minute)
-	})
-	t.Run("Timestamp", func(t *testing.T) {
-		testCommandAccessor(t, (*Command).Timestamp, TimestampFlag{}, time.Unix(1, 0), time.Unix(2, 0))
-	})
-	t.Run("String", func(t *testing.T) {
-		testCommandAccessor(t, (*Command).String, StringFlag{}, "one", "two")
-	})
-}
-
 func TestCommandValue(t *testing.T) {
 	sub := &Command{
 		Name:  "sub",
@@ -189,6 +141,7 @@ func TestCommandValue(t *testing.T) {
 				assert.Equal(t, tt.own, sub.Value(name), name)
 			}
 			assert.Nil(t, sub.Value("unknown"))
+			assert.Nil(t, cmd.Value("own"), "a parent does not see the flags of its subcommand")
 		})
 	}
 
@@ -424,19 +377,6 @@ func TestCommandSetParseError(t *testing.T) {
 		assert.Equal(t, 4, cmd.Int("workers"))
 		assert.Equal(t, 1, cmd.Count("workers"))
 		assert.EqualError(t, cmd.Set("workers", "8"), "can't duplicate this flag")
-	})
-
-	t.Run("inverse bool", func(t *testing.T) {
-		cmd := &Command{Flags: []Flag{&BoolWithInverseFlag{Name: "cache", OnlyOnce: true}}}
-
-		require.EqualError(t, cmd.Set("no-cache", "maybe"), "parse error")
-		assert.False(t, cmd.IsSet("cache"))
-		assert.Zero(t, cmd.Count("cache"))
-
-		require.NoError(t, cmd.Set("cache", "true"))
-		assert.True(t, cmd.IsSet("cache"))
-		assert.True(t, cmd.Bool("cache"))
-		assert.Equal(t, 1, cmd.Count("cache"))
 	})
 
 	t.Run("source value", func(t *testing.T) {

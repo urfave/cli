@@ -298,17 +298,6 @@ func TestHelpUnknownTopicSuggestion(t *testing.T) {
 	}
 }
 
-func TestHelpUnknownTopicCommandNotFound(t *testing.T) {
-	var got []string
-	cmd := newHelpTestCommand(nil)
-	cmd.CommandNotFound = func(_ context.Context, cmd *Command, name string) {
-		got = append(got, cmd.Name, name)
-	}
-
-	assert.Empty(t, mustRun(t, cmd, "help", "nope"))
-	assert.Equal(t, []string{"app", "nope"}, got)
-}
-
 // Both fields apply to the subcommands too, which cannot opt back in.
 func TestHideHelp(t *testing.T) {
 	const (

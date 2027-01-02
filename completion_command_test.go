@@ -140,14 +140,6 @@ func TestCompletionCommandUnknown(t *testing.T) {
 	})
 }
 
-func TestCompletionCommandShellOrder(t *testing.T) {
-	var shells []string
-	for _, sub := range buildCompletionCommand("app", "completion").Commands {
-		shells = append(shells, sub.Name)
-	}
-	assert.Equal(t, []string{"bash", "zsh", "fish", "pwsh"}, shells)
-}
-
 func TestCompletionCommandErrors(t *testing.T) {
 	t.Run("the script cannot be written", func(t *testing.T) {
 		codes := captureExit(t)

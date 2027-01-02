@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 
@@ -47,7 +46,7 @@ func TestNoCompletionRequest(t *testing.T) {
 				HideHelp:              true,
 				ShellComplete:         tt.complete,
 				Commands:              []*Command{{Name: "sub"}},
-				Action:                func(context.Context, *Command) error { return errors.New("the action ran") },
+				Action:                failAction,
 			}
 			assert.Equal(t, tt.want, mustRun(t, cmd, completionFlag))
 		})

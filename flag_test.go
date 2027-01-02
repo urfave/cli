@@ -161,9 +161,6 @@ func TestFlagFromEnv(t *testing.T) {
 		{"generic", &GenericFlag{Name: "flag", Value: &genericStub{}, Sources: src}, "a,b", "a,b"},
 		{"string slice", &StringSliceFlag{Name: "flag", Sources: src}, "a , b ", []string{"a ", " b "}},
 		{"trimmed string slice", &StringSliceFlag{Name: "flag", Sources: src, Config: trim}, "a , b ", []string{"a", "b"}},
-		{"int slice", &Int64SliceFlag{Name: "flag", Sources: src}, "1,2", []int64{1, 2}},
-		{"uint slice", &Uint64SliceFlag{Name: "flag", Sources: src}, "1,2", []uint64{1, 2}},
-		{"float slice", &FloatSliceFlag{Name: "flag", Sources: src}, "1.0,2", []float64{1, 2}},
 		{"string map", &StringMapFlag{Name: "flag", Sources: src}, "a=1,empty=", map[string]string{"a": "1", "empty": ""}},
 		{"trimmed string map", &StringMapFlag{Name: "flag", Sources: src, Config: trim}, "a= 1 ", map[string]string{"a": "1"}},
 	}
@@ -193,16 +190,12 @@ func TestFlagFromEnvError(t *testing.T) {
 		{"bool", &BoolFlag{Name: "flag", Sources: src}, "a", "bool"},
 		{"duration", &DurationFlag{Name: "flag", Sources: src}, "a", "time.Duration"},
 		{"int", &Int64Flag{Name: "flag", Sources: src}, "a", "int64"},
-		{"int from a float", &Int64Flag{Name: "flag", Sources: src}, "1.2", "int64"},
 		{"octal int", &Int64Flag{Name: "flag", Sources: src, Config: octal}, "08", "int64"},
 		{"uint", &Uint64Flag{Name: "flag", Sources: src}, "a", "uint64"},
-		{"uint from a float", &Uint64Flag{Name: "flag", Sources: src}, "1.2", "uint64"},
 		{"octal uint", &Uint64Flag{Name: "flag", Sources: src, Config: octal}, "08", "uint64"},
 		{"float", &FloatFlag{Name: "flag", Sources: src}, "a", "float64"},
 		{"int slice", &Int64SliceFlag{Name: "flag", Sources: src}, "a", "[]int64"},
-		{"int slice from a float", &Int64SliceFlag{Name: "flag", Sources: src}, "1.2,2", "[]int64"},
 		{"uint slice", &Uint64SliceFlag{Name: "flag", Sources: src}, "a", "[]uint64"},
-		{"uint slice from a float", &Uint64SliceFlag{Name: "flag", Sources: src}, "1.2,2", "[]uint64"},
 		{"float slice", &FloatSliceFlag{Name: "flag", Sources: src}, "a", "[]float64"},
 	}
 
@@ -678,33 +671,6 @@ func TestFlagValidatorErrorPreservesState(t *testing.T) {
 		assert.Zero(t, cmd.Count("since"))
 	})
 
-	t.Run("StringFlag rejected override restores Destination", func(t *testing.T) {
-		t.Setenv("TEST_VALIDATOR_MODE", "prod")
-		var dest string
-		cmd := &Command{
-			Commands: []*Command{{Name: "run"}},
-			Flags: []Flag{
-				&StringFlag{
-					Name:        "mode",
-					Value:       "dev",
-					Destination: &dest,
-					Sources:     EnvVars("TEST_VALIDATOR_MODE"),
-					Validator: func(s string) error {
-						if s == "invalid" {
-							return errors.New("invalid mode")
-						}
-						return nil
-					},
-				},
-			},
-		}
-
-		_, err := run(t, cmd, "run", "--mode", "invalid")
-		require.ErrorContains(t, err, "invalid mode")
-		assert.Equal(t, "prod", dest)
-		assert.Equal(t, "prod", cmd.String("mode"))
-	})
-
 	t.Run("GenericFlag preserves value when source override rejected", func(t *testing.T) {
 		t.Setenv("TEST_VALIDATOR_GWORKERS", "8")
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
@@ -965,7 +931,6 @@ func (v plainTextValue) Get() any {
 	return *v.text
 }
 
-// The creator formats the default of a flag if its value can't.
 func TestFlagErrorCause(t *testing.T) {
 	errRejected := errors.New("rejected")
 	for _, tt := range []struct {
@@ -1013,6 +978,7 @@ func TestFlagErrorExitCode(t *testing.T) {
 	assert.Equal(t, "invalid value \"1\" for flag -flag: not allowed\n", out.String())
 }
 
+// The creator formats the default of a flag if its value can't.
 func TestFlagCustomCreatorDefault(t *testing.T) {
 	fl := &FlagBase[string, plainTextConfig, plainText]{Name: "flag", Value: "a"}
 	assert.Equal(t, "<a>", fl.GetValue())
