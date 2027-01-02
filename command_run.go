@@ -141,6 +141,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 	}
 	cmd.parsedArgs = &stringSliceArgs{p.args}
 	cmd.lastArgIsValue = p.lastIsValue
+	cmd.UnknownFlags = p.unknownFlags
 
 	if cmd.completing() {
 		return cmd.complete(ctx, &p)

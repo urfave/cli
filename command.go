@@ -136,6 +136,16 @@ type Command struct {
 	AllowExtFlags bool `json:"allowExtFlags"`
 	// Treat all flags as normal arguments if true
 	SkipFlagParsing bool `json:"skipFlagParsing"`
+	// CollectUnknownFlags keeps flags this command does not define, instead of
+	// returning an error. Each one is recorded on UnknownFlags as it was given.
+	// A flag without "=" is a boolean and does not take the next argument,
+	// because an unknown flag has no type: use "--name=value" for a value.
+	// A short group that names an unknown flag is recorded whole and sets none
+	// of its flags. Subcommands do not inherit this.
+	CollectUnknownFlags bool `json:"collectUnknownFlags"`
+	// UnknownFlags are the flags CollectUnknownFlags kept. It is empty until
+	// the command has been run.
+	UnknownFlags []string `json:"unknownFlags,omitempty"`
 	// CustomHelpTemplate the text template for the command help topic.
 	// cli.go uses text/template to render templates. You can
 	// render custom help text by setting this variable.

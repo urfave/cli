@@ -23,6 +23,8 @@ type parser struct {
 	rest []string
 	// the arguments that are no flags of cmd
 	args []string
+	// flags CollectUnknownFlags kept, as given
+	unknownFlags []string
 
 	// whether the last argument is the value of the flag before it
 	lastIsValue bool
@@ -179,6 +181,14 @@ func (p *parser) parseFlag(token string) error {
 		}
 		if cmd.completing() || i == 0 && cmd.DefaultCommand != "" {
 			p.keepRest()
+			return nil
+		}
+		if cmd.CollectUnknownFlags {
+			// The token is kept whole, including a short group. Nothing in the
+			// group is set, and the next argument stays an argument: an unknown
+			// flag has no type, so it cannot take a separate value.
+			p.unknownFlags = append(p.unknownFlags, p.rest[0])
+			p.rest = p.rest[1:]
 			return nil
 		}
 		return undefinedFlagError(name)
