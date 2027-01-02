@@ -505,7 +505,15 @@ func TestValueSourceIntegerBase(t *testing.T) {
 		{"int to bool", &BoolFlag{Name: "n", Sources: mapSourceValue(1)}, true},
 		{"int to duration", &DurationFlag{Name: "n", Sources: mapSourceValue(0)}, time.Duration(0)},
 		{"int to a list of strings", &StringSliceFlag{Name: "n", Sources: mapSourceValue(7)}, []string{"7"}},
-		{"int to a list of ints", &IntSliceFlag{Name: "n", Sources: mapSourceValue(7)}, []int{7}},
+		{"int with a String method to a list of strings", &StringSliceFlag{Name: "n", Sources: mapSourceValue(stringerInt(10))}, []string{"stringer"}},
+
+		// One number for a list flag is a list of one.
+		{"int to a list of ints", &IntSliceFlag{Name: "n", Value: []int{1}, Sources: mapSourceValue(7)}, []int{7}},
+		{"int to a list of ints in base 2", &IntSliceFlag{Name: "n", Config: base2, Sources: mapSourceValue(10)}, []int{10}},
+		{"int to a list of uint8 in base 2", &Uint8SliceFlag{Name: "n", Config: base2, Sources: mapSourceValue(10)}, []uint8{10}},
+		{"float64 to a list of ints in base 2", &IntSliceFlag{Name: "n", Config: base2, Sources: mapSourceValue(float64(10))}, []int{10}},
+		{"int with a String method to a list of ints", &IntSliceFlag{Name: "n", Sources: mapSourceValue(stringerInt(10))}, []int{10}},
+		{"text to a list of ints in base 2", &IntSliceFlag{Name: "n", Config: base2, Sources: mapSourceValue("10,11")}, []int{2, 3}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -514,6 +522,15 @@ func TestValueSourceIntegerBase(t *testing.T) {
 			assert.Equal(t, tt.want, cmd.Value("n"))
 		})
 	}
+}
+
+func TestValueSourceMapNumberIsNotSplit(t *testing.T) {
+	cmd := &Command{
+		SliceFlagSeparator: "0",
+		Flags:              []Flag{&IntSliceFlag{Name: "n", Sources: mapSourceValue(101)}},
+	}
+	mustRun(t, cmd)
+	assert.Equal(t, []int{101}, cmd.IntSlice("n"))
 }
 
 func TestValueSourceIntegerBaseError(t *testing.T) {
@@ -531,6 +548,7 @@ func TestValueSourceIntegerBaseError(t *testing.T) {
 		{"float64 above int", &IntFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(1e21)}, 7, strconv.ErrRange},
 		{"float64 below int", &IntFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(-2e19)}, 7, strconv.ErrRange},
 		{"float64 above uint", &UintFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(2e19)}, uint(7), strconv.ErrRange},
+		{"int8 overflow in a list", &Int8SliceFlag{Name: "n", Value: []int8{7}, Config: base2, Sources: mapSourceValue(1000)}, []int8{7}, strconv.ErrRange},
 		{"negative to uint", &UintFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(-1)}, uint(7), strconv.ErrSyntax},
 		{"fraction", &IntFlag{Name: "n", Value: 7, Config: base2, Sources: mapSourceValue(10.5)}, 7, strconv.ErrSyntax},
 	}

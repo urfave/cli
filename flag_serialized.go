@@ -259,7 +259,7 @@ func serializeElements(v reflect.Value, nested func(i int) string) (string, erro
 }
 
 // numberReader is implemented by values whose Set can read the text of
-// serializeNumber.
+// serializeNumber. A slice can if its elements can.
 type numberReader interface{ readsNumbers() bool }
 
 func readsNumbers[V any]() bool {
