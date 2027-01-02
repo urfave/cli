@@ -184,11 +184,11 @@ func TestFishCompletionPersistentFlags(t *testing.T) {
 		"complete -c greet -n '__fish_greet_no_subcommand' -f -l name -r",
 		"complete -c greet -n '__fish_greet_no_subcommand' -f -l dry-run",
 		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'sub'",
-		"complete -c greet -n '__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep' -f -l name -r -d 'sub name'",
-		"complete -c greet -n '__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep' -f -l verbose",
-		"complete -x -c greet -n '__fish_seen_subcommand_from sub; and not __fish_seen_subcommand_from deep' -a 'deep'",
-		"complete -c greet -n '__fish_seen_subcommand_from sub; and __fish_seen_subcommand_from deep' -f -l verbose",
-		"complete -c greet -n '__fish_seen_subcommand_from sub; and __fish_seen_subcommand_from deep' -f -l name -r -d 'sub name'",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from sub; and not __fish_greet_seen_subcommand_from deep' -f -l name -r -d 'sub name'",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from sub; and not __fish_greet_seen_subcommand_from deep' -f -l verbose",
+		"complete -x -c greet -n '__fish_greet_seen_subcommand_from sub; and not __fish_greet_seen_subcommand_from deep' -a 'deep'",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from sub; and __fish_greet_seen_subcommand_from deep' -f -l verbose",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from sub; and __fish_greet_seen_subcommand_from deep' -f -l name -r -d 'sub name'",
 		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'exec'",
 	}, fishCompletions(t, cmd))
 }
@@ -206,8 +206,8 @@ func TestFishCompletionNestedLocalFlag(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'remote'",
-		"complete -c greet -n '__fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from show s' -f -l brief",
-		"complete -x -c greet -n '__fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from show s' -a 'show'",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from remote; and not __fish_greet_seen_subcommand_from show s' -f -l brief",
+		"complete -x -c greet -n '__fish_greet_seen_subcommand_from remote; and not __fish_greet_seen_subcommand_from show s' -a 'show'",
 	}, fishCompletions(t, cmd))
 }
 
@@ -227,8 +227,8 @@ func TestFishCompletionSharedAlias(t *testing.T) {
 		}},
 	}
 	got := fishCompletions(t, cmd)
-	assert.Contains(t, got, "complete -c greet -n '__fish_seen_subcommand_from history h; and not __fish_seen_subcommand_from show help' -f -l limit -r")
-	assert.Contains(t, got, "complete -c greet -n '__fish_seen_subcommand_from history h; and __fish_seen_subcommand_from show; and not __fish_seen_subcommand_from help' -f -l all")
+	assert.Contains(t, got, "complete -c greet -n '__fish_greet_seen_subcommand_from history h; and not __fish_greet_seen_subcommand_from show help' -f -l limit -r")
+	assert.Contains(t, got, "complete -c greet -n '__fish_greet_seen_subcommand_from history h; and __fish_greet_seen_subcommand_from show; and not __fish_greet_seen_subcommand_from help' -f -l all")
 }
 
 // fishSplit is what the rules of ShellComplete do with its output.
@@ -250,9 +250,9 @@ func TestFishCompletionShellComplete(t *testing.T) {
 	assert.Equal(t, []string{
 		"complete -c greet -n '__fish_greet_no_subcommand' -xa '(greet --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
 		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'config'",
-		"complete -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss' -xa '(greet config --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
-		"complete -x -c greet -n '__fish_seen_subcommand_from config c; and not __fish_seen_subcommand_from sub-config s ss' -a 'sub-config'",
-		"complete -c greet -n '__fish_seen_subcommand_from config c; and __fish_seen_subcommand_from sub-config s ss' -xa '(greet config sub-config --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from config c; and not __fish_greet_seen_subcommand_from sub-config s ss' -xa '(greet config --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
+		"complete -x -c greet -n '__fish_greet_seen_subcommand_from config c; and not __fish_greet_seen_subcommand_from sub-config s ss' -a 'sub-config'",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from config c; and __fish_greet_seen_subcommand_from sub-config s ss' -xa '(greet config sub-config --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
 	}, fishCompletions(t, cmd))
 }
 
@@ -278,8 +278,8 @@ func TestFishCompletionInAction(t *testing.T) {
 	mustRun(t, cmd, "completion", "fish")
 	assert.Equal(t, []string{
 		"complete -x -c greet -n '__fish_greet_no_subcommand' -a 'completion'",
-		"complete -c greet -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from fish' -xa '(greet completion --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
-		"complete -x -c greet -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from fish' -a 'fish'",
+		"complete -c greet -n '__fish_greet_seen_subcommand_from completion; and not __fish_greet_seen_subcommand_from fish' -xa '(greet completion --generate-shell-completion 2>/dev/null | " + fishSplit + ")'",
+		"complete -x -c greet -n '__fish_greet_seen_subcommand_from completion; and not __fish_greet_seen_subcommand_from fish' -a 'fish'",
 	}, got)
 }
 
@@ -301,6 +301,47 @@ func TestFishCompletionShellCompleteInBefore(t *testing.T) {
 	}
 	mustRun(t, cmd)
 	assert.Contains(t, got, "complete -c greet -n '__fish_greet_no_subcommand' -xa '(greet --generate-shell-completion 2>/dev/null | "+fishSplit+")'")
+}
+
+// A value that is the name of a subcommand does not select it. Fish can't tell
+// whose flag "-s" is, and one of them takes no value.
+func TestFishCompletionFlagValue(t *testing.T) {
+	cmd := &Command{
+		Name:     "greet",
+		HideHelp: true,
+		Flags:    []Flag{&StringFlag{Name: "color"}},
+		Commands: []*Command{
+			{
+				Name: "remote",
+				Flags: []Flag{
+					&StringFlag{Name: "format", Aliases: []string{"f"}, Hidden: true},
+					&StringFlag{Name: "sort", Aliases: []string{"s"}, Local: true},
+				},
+				Commands: []*Command{{Name: "show", Flags: []Flag{&BoolFlag{Name: "all", Aliases: []string{"s"}, Local: true}}}},
+			},
+		},
+	}
+	script, err := cmd.ToFishCompletion()
+	require.NoError(t, err)
+
+	const inRemote, inShow = "--color\n--sort\n", "--all\n--color\n"
+	for line, want := range map[string]string{
+		"greet --color remote --":                "--color\n",
+		"greet --color --color remote --":        inRemote,
+		"greet remote --":                        inRemote,
+		"greet remote --format show --":          inRemote,
+		"greet remote -format show --":           inRemote,
+		"greet remote -f show --":                inRemote,
+		"greet remote --format=show --":          inRemote,
+		"greet remote --format show show --":     inShow,
+		"greet remote --color remote show --":    inShow,
+		"greet remote --format --format show --": inShow,
+		"greet remote -s show --":                inShow,
+	} {
+		t.Run(line, func(t *testing.T) {
+			assert.Equal(t, want, runFish(t, script, "source $argv[1]\ncomplete -C'"+line+"' | string match -- '--*' | sort\n"))
+		})
+	}
 }
 
 func TestFishCompletionShellCompleteOutput(t *testing.T) {

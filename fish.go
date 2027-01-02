@@ -14,8 +14,12 @@ func (cmd *Command) ToFishCompletion() (string, error) {
 	// the parent links that are otherwise only set up by Run
 	cmd.setupCommandGraph()
 
+	// The conditions of the completions need this function, whatever
+	// FishCompletionTemplate is.
+	completions := []string{fmt.Sprintf(fishSeenSubcommand, cmd.Name, fishValueOptions(cmd))}
+
 	// Add global flags
-	completions := prepareFishFlags(cmd.Name, cmd)
+	completions = append(completions, prepareFishFlags(cmd.Name, cmd)...)
 
 	completions = append(completions, prepareFishShellComplete(cmd.Name, cmd)...)
 
@@ -41,6 +45,48 @@ type fishCommandCompletionTemplate struct {
 	Command     *Command
 	Completions []string
 	AllCommands []string
+}
+
+// fishSeenSubcommand is __fish_seen_subcommand_from of fish, but it does not take
+// the value of a flag for a subcommand.
+const fishSeenSubcommand = `function __fish_%[1]s_seen_subcommand_from --description 'Test if one of the subcommands has been given'
+    set -l words (commandline -opc)
+    set -l is_value
+    for word in $words[2..-1]
+        if set -q is_value[1]
+            set is_value
+        else if contains -- $word%[2]s
+            set is_value true
+        else if contains -- $word $argv
+            return 0
+        end
+    end
+    return 1
+end
+`
+
+// fishValueOptions returns what flags that take a value look like. Fish doesn't
+// know which command an option is for, so a name is left out if it is also one of
+// a flag that takes no value.
+func fishValueOptions(root *Command) string {
+	var withValue, withoutValue []string
+	_ = root.Walk(func(cmd *Command) error {
+		for _, f := range cmd.allFlags() {
+			if isBoolFlag(f) {
+				withoutValue = append(withoutValue, f.Names()...)
+			} else {
+				withValue = append(withValue, f.Names()...)
+			}
+		}
+		return nil
+	})
+	options := ""
+	for i, name := range withValue {
+		if !slices.Contains(withoutValue, name) && !slices.Contains(withValue[:i], name) {
+			options += " -" + name + " --" + name
+		}
+	}
+	return options
 }
 
 func prepareFishCommands(binary string, parent *Command) []string {
@@ -182,6 +228,7 @@ func fishCommandHelper(binary string, command *Command) string {
 
 	// fish can't tell which command a name selected, so leave out a child's
 	// name that also selects command or one of its ancestors
+	seen := fmt.Sprintf("__fish_%s_seen_subcommand_from ", binary)
 	var childNames []string
 	for _, child := range command.Commands {
 		for _, name := range child.Names() {
@@ -191,19 +238,14 @@ func fishCommandHelper(binary string, command *Command) string {
 		}
 	}
 
-	condition := commandAncestry(command)
+	var conditions []string
+	for _, c := range slices.Backward(lineage[:len(lineage)-1]) {
+		conditions = append(conditions, seen+strings.Join(c.Names(), " "))
+	}
 	if len(childNames) > 0 {
-		condition += "; and not __fish_seen_subcommand_from " + strings.Join(childNames, " ")
+		conditions = append(conditions, "not "+seen+strings.Join(childNames, " "))
 	}
-	return condition
-}
-
-func commandAncestry(command *Command) string {
-	var ancestry []string
-	for _, c := range commandChain(command)[1:] {
-		ancestry = append(ancestry, "__fish_seen_subcommand_from "+strings.Join(c.Names(), " "))
-	}
-	return strings.Join(ancestry, "; and ")
+	return strings.Join(conditions, "; and ")
 }
 
 // escapeSingleQuotes escapes a string for use inside a fish single-quoted

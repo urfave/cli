@@ -95,12 +95,7 @@ var ErrWriter io.Writer = os.Stderr
 var FishCompletionTemplate = `# {{ .Command.Name }} fish shell completion
 
 function __fish_{{ .Command.Name }}_no_subcommand --description 'Test if there has been any subcommand yet'
-    for i in (commandline -opc)
-        if contains -- $i{{ range $v := .AllCommands }} {{ $v }}{{ end }}
-            return 1
-        end
-    end
-    return 0
+    not __fish_{{ .Command.Name }}_seen_subcommand_from{{ range $v := .AllCommands }} {{ $v }}{{ end }}
 end
 
 {{ range $v := .Completions }}{{ $v }}
