@@ -587,7 +587,9 @@ func EnsureMkdocsActionFunc(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	if err := runCmd(ctx, "mkdocs", "--version"); err == nil {
-		return nil
+		if err := runCmd(ctx, "mike", "--version"); err == nil {
+			return nil
+		}
 	}
 
 	if cmd.Bool("upgrade-pip") {

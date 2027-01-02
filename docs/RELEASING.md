@@ -20,6 +20,10 @@ ability to associate bugs and regressions with specific releases.
 - Release versions follow [semantic versioning](https://semver.org/)
 - Releases are associated with **signed, annotated git tags**[^1].
 - Release notes are **automatically generated**[^2].
+- Documentation is published automatically for each `v3.*` tag with
+  [`mike`](https://github.com/jimporter/mike). The minor release
+  (`v3.17`) stays addressable, while the `v3` alias and the site
+  default move to the newest one.
 
 In the `main` or `v2-maint` branch, the current version is always
 available via:

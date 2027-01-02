@@ -36,5 +36,13 @@ jobs:
         env:
           MKDOCS_REMOTE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Deploy via mkdocs
-        run: make deploy-mkdocs
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Deploy via mike
+        run: |
+          version="${GITHUB_REF_NAME%.*}"
+          mike deploy --push --update-aliases "${version}" v3
+          mike set-default --push v3
