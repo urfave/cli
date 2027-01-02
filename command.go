@@ -201,7 +201,9 @@ type Command struct {
 	builtInHelp bool
 }
 
+//go:noinline
 func (cmd *Command) Command(name string) *Command {
+	// Inlining this loop into every caller adds 8 KB to a program.
 	for _, subCmd := range cmd.Commands {
 		if subCmd.HasName(name) {
 			return subCmd

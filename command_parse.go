@@ -97,7 +97,7 @@ func (p *parser) keepTerminated() {
 	cmd := p.cmd
 	// The default command parses these arguments again, so it needs the "--"
 	// too, unless they start with the name of a subcommand to run instead.
-	keepTerminator := cmd.DefaultCommand != "" && cmd.Command(cmd.DefaultCommand) != nil
+	keepTerminator := cmd.defaultCommand() != nil
 	if len(p.args) == 0 && len(p.rest) > 1 {
 		// Resolve the name the way the dispatch does, which also reports an
 		// ambiguous prefix.
@@ -129,11 +129,8 @@ func (p *parser) isFlag(token string) bool {
 // one of the default command.
 func (p *parser) isDefaultCommandFlag(token string) bool {
 	arg, isFlag := strings.CutPrefix(token, "-")
-	if !isFlag || p.cmd.DefaultCommand == "" {
-		return false
-	}
-	dc := p.cmd.Command(p.cmd.DefaultCommand)
-	if dc == nil {
+	dc := p.cmd.defaultCommand()
+	if !isFlag || dc == nil {
 		return false
 	}
 	arg, isLong := strings.CutPrefix(arg, "-")

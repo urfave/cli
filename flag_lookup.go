@@ -155,3 +155,21 @@ func ownNames(flags []Flag, f, owner Flag) []string {
 	}
 	return names
 }
+
+// defaultCommand returns the command that DefaultCommand names, or nil.
+func (cmd *Command) defaultCommand() *Command {
+	if cmd.DefaultCommand == "" {
+		return nil
+	}
+	return cmd.Command(cmd.DefaultCommand)
+}
+
+// defaultCommandFlags returns the flags of the default command. They can be
+// given before its name, unless a flag of cmd has the same name.
+func (cmd *Command) defaultCommandFlags() []Flag {
+	dc := cmd.defaultCommand()
+	if dc == nil || cmd.SkipFlagParsing {
+		return nil
+	}
+	return dc.allFlags()
+}

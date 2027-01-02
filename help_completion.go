@@ -141,7 +141,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 			// parser accepted before a Before replaced cmd.Flags.
 			known = slices.Concat(known, cmd.inheritedFlags(known), cmd.appliedFlags)
 		}
-		printFlagSuggestions(lastArg, flags, known, cmd.Root().Writer)
+		dcFlags := cmd.defaultCommandFlags()
+		printFlagSuggestions(lastArg, append(flags, dcFlags...), append(known, dcFlags...), cmd.Root().Writer)
 		// The last argument may be the flag being typed, as in "app --debug<TAB>",
 		// or one before the cursor, as in "app --debug <TAB>". The bash, zsh and
 		// fish scripts keep only the suggestions that match the word being typed,
@@ -178,12 +179,12 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 			}
 		}
 	}
-	for _, flag := range flags {
+	for i, flag := range flags {
 		names := ownNames(known, flag, flag)
 		// In the same way, a long alias written out is its flag. "--c" can still
 		// be the start of "--config", even if "c" is an alias.
 		isWrittenOut := utf8.RuneCountInString(cur) > 1 && slices.Contains(names, cur)
-		if isHidden(flag) || isWrittenOut {
+		if isHidden(flag) || isWrittenOut || hasFlag(flags[:i], flag) {
 			continue
 		}
 

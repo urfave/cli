@@ -159,7 +159,12 @@ func (s *fishCommandCompletionTemplate) addFlags(owner *Command, rule string) {
 		flags = append(flags, owner.VisiblePersistentFlags()...)
 		known = append(known, owner.inheritedFlags(known)...)
 	}
-	for _, f := range flags {
+	flags = append(flags, visibleFlags(owner.defaultCommandFlags())...)
+	known = append(known, owner.defaultCommandFlags()...)
+	for i, f := range flags {
+		if hasFlag(flags[:i], f) {
+			continue
+		}
 		names := ownNames(known, f, f)
 		// Without an option, the rule would apply to the arguments.
 		if len(names) == 0 {

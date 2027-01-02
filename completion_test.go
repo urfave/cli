@@ -577,8 +577,11 @@ func TestCompletionAfterDefaultCommandFlag(t *testing.T) {
 		{args: []string{"--", "--delimiter", "--ver"}},
 		// The flag is the word being completed, so the root command answers.
 		{args: []string{"--delimiter"}, want: "--delimiter-of-root\n"},
-		// Without a flag of the default command, the root command answers.
-		{args: []string{"arg", "--ver"}, want: "--verbose\n--version-of-root\n"},
+		// Without one before that word, the root command answers and offers the
+		// flags of both.
+		{args: []string{"arg", "--ver"}, want: "--verbose\n--version-of-root\n--verify\n"},
+		{args: []string{"--veri"}, want: "--verify\n"},
+		{args: []string{"-d"}},
 		{args: []string{"other", "--delimiter", "--", "--ver"}},
 	}
 	for _, tt := range tests {
@@ -611,6 +614,47 @@ func TestCompletionAfterDefaultCommandFlag(t *testing.T) {
 			assert.Equal(t, tt.want, tabComplete(t, cmd, tt.args...))
 		})
 	}
+}
+
+func TestCompletionDefaultCommandFlags(t *testing.T) {
+	shared := &StringFlag{Name: "shared"}
+	newCommand := func() *Command {
+		return &Command{
+			HideHelp:       true,
+			DefaultCommand: "sub",
+			Flags:          []Flag{&StringFlag{Name: "config", Aliases: []string{"c"}, Usage: "of root"}, shared},
+			Action:         failAction,
+			Commands: []*Command{{
+				Name:     "sub",
+				HideHelp: true,
+				Flags: []Flag{
+					// These names mean the flags of the root command.
+					&StringFlag{Name: "config", Usage: "of sub"},
+					&BoolFlag{Name: "c", Aliases: []string{"count"}},
+					&BoolFlag{Name: "secret", Hidden: true},
+					shared,
+				},
+				Action: failAction,
+			}},
+		}
+	}
+	assert.Equal(t, "--config:of root\n--shared\n--count\n", tabComplete(t, newCommand(), "--"))
+
+	t.Run("without flag parsing", func(t *testing.T) {
+		cmd := newCommand()
+		cmd.SkipFlagParsing = true
+		assert.Equal(t, "--config:of root\n--shared\n", tabComplete(t, cmd, "--"))
+	})
+
+	t.Run("fish", func(t *testing.T) {
+		script, err := newCommand().ToFishCompletion()
+		require.NoError(t, err)
+		root := "complete -c  -n '__fish__no_subcommand' -f "
+		for _, flag := range []string{"-l config -s c -r -d 'of root'", "-l shared -r", "-l count"} {
+			assert.Equal(t, 1, strings.Count(script, root+flag+"\n"), flag)
+		}
+		assert.NotContains(t, script, root+"-l config -r")
+	})
 }
 
 func TestCompletionAfterInvalidFlagValue(t *testing.T) {
