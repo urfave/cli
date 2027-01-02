@@ -230,12 +230,13 @@ func (cmd *Command) matchCommand(name string) (*Command, error) {
 
 func (cmd *Command) checkHelp() bool {
 	helpFlag := cmd.resolveHelpFlag()
-	return helpFlag != nil && slices.ContainsFunc(helpFlag.Names(), cmd.Bool)
+	return helpFlag != nil && valueAs[bool](helpFlag.Get())
 }
 
 // resolveHelpFlag returns the flag that asks for help on cmd, if any.
 func (cmd *Command) resolveHelpFlag() Flag {
-	if cmd.helpFlag != nil {
+	// The caller can have replaced cmd.Flags since an earlier run added it.
+	if cmd.helpFlag != nil && hasFlag(cmd.appliedFlags, cmd.helpFlag) {
 		return cmd.helpFlag
 	}
 	if HelpFlag == nil || len(HelpFlag.Names()) == 0 {

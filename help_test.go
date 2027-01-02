@@ -427,6 +427,20 @@ func TestHelpFlagCustomType(t *testing.T) {
 	assert.Empty(t, mustRun(t, newHelpTestCommand(noop), "leaf", "--no-assist"))
 }
 
+func TestHelpFlagWithReplacedFlags(t *testing.T) {
+	// The help flag that the first run added and set is gone.
+	cmd := &Command{Action: printArgs}
+	assert.Contains(t, mustRun(t, cmd, "--help"), "USAGE:")
+	cmd.Flags = nil
+	assert.Equal(t, "app []", mustRun(t, cmd))
+
+	// A flag of the user took its place.
+	cmd = &Command{Action: printArgs}
+	assert.Equal(t, "app []", mustRun(t, cmd))
+	cmd.Flags = []Flag{&BoolFlag{Name: "help"}}
+	assert.Contains(t, mustRun(t, cmd, "--help"), "USAGE:")
+}
+
 func TestHelpFlagWinsOverParseErrors(t *testing.T) {
 	for _, args := range []string{"--help", "-h", "leaf --help"} {
 		t.Run(args, func(t *testing.T) {
@@ -792,4 +806,34 @@ func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {
 	}
 
 	assert.Contains(t, mustRun(t, cmd), "USAGE:\n   app [command [command options]] <file>\n")
+}
+
+func TestCheckHelpDoesNotMatchShadowedAlias(t *testing.T) {
+	var ran, human bool
+	cmd := &Command{
+		HideHelp: true,
+		Flags:    []Flag{&BoolFlag{Name: "help", Aliases: []string{"h"}}},
+		Commands: []*Command{{
+			Name:  "sub",
+			Flags: []Flag{&BoolFlag{Name: "human", Aliases: []string{"h"}}},
+			Commands: []*Command{{
+				Name: "leaf",
+				Action: func(_ context.Context, cmd *Command) error {
+					ran = true
+					human = cmd.Bool("human")
+					return nil
+				},
+			}},
+		}},
+	}
+
+	out := mustRun(t, cmd, "sub", "leaf", "-h")
+	assert.Empty(t, out)
+	assert.True(t, ran)
+	assert.True(t, human)
+
+	ran, human = false, false
+	out = mustRun(t, cmd, "sub", "leaf", "--help")
+	assert.Contains(t, out, "USAGE:")
+	assert.False(t, ran)
 }
