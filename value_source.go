@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +104,19 @@ func (vsc *ValueSourceChain) LookupWithSource() (string, ValueSource, bool) {
 	}
 
 	return "", nil, false
+}
+
+// canDependOnFlag reports whether a flag can change what the chain finds, as for
+// a source that reads the file named by another flag. An environment variable
+// or a File is always the same one.
+func (vsc *ValueSourceChain) canDependOnFlag() bool {
+	return slices.ContainsFunc(vsc.Chain, func(src ValueSource) bool {
+		switch src.(type) {
+		case *envVarValueSource, *fileValueSource:
+			return false
+		}
+		return true
+	})
 }
 
 // envVarValueSource encapsulates a ValueSource from an environment variable

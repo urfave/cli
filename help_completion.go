@@ -72,6 +72,7 @@ func (cmd *Command) pastNthArg() bool {
 func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, error) {
 	// Before and ShellComplete can read the flags, so apply their Sources
 	// first, as a normal run does.
+	_ = cmd.rereadParentSources()
 	_ = cmd.readSources(cmd.allFlags()...)
 
 	if p.completesSubcommand() {

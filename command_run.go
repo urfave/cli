@@ -184,6 +184,9 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
+	if err := cmd.rereadParentSources(); err != nil {
+		return ctx, err
+	}
 	if err := cmd.readSources(cmd.allFlags()...); err != nil {
 		return ctx, err
 	}
@@ -317,6 +320,48 @@ func (cmd *Command) readSources(flags ...Flag) error {
 		}
 	}
 	return nil
+}
+
+// rereadParentSources reads the Sources of the flags of cmd's ancestors again if
+// the arguments of cmd set a persistent flag. The ancestors read them before cmd
+// parsed its arguments, but a source can depend on that flag, as one that reads
+// the config file named by --config does. It returns the first error, after
+// reading all of them. Completion ignores errors, as in readSources.
+func (cmd *Command) rereadParentSources() error {
+	setsParentFlag := false
+	for f := range cmd.setFlags {
+		if isPersistent(f) && cmd.parent.definesFlag(f) {
+			setsParentFlag = true
+			break
+		}
+	}
+	if !setsParentFlag {
+		return nil
+	}
+
+	var firstErr error
+	chain := commandChain(cmd)
+	for _, pCmd := range chain[:len(chain)-1] {
+		for _, f := range pCmd.allFlags() {
+			sf, ok := f.(sourceFlag)
+			if !ok || isPersistent(f) && pCmd.parent.definesFlag(f) {
+				continue
+			}
+			reset, err := sf.resetSource()
+			if !reset {
+				continue
+			}
+			delete(pCmd.setFlags, f)
+			if err == nil {
+				err = pCmd.readSources(f)
+			}
+			firstErr = cmp.Or(firstErr, err)
+		}
+	}
+	if cmd.completing() {
+		return nil
+	}
+	return firstErr
 }
 
 // showHelpOrVersion shows what the help or version flag asks for, if one does.

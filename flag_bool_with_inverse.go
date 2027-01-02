@@ -78,6 +78,10 @@ func (bif *BoolWithInverseFlag) isFromSource() bool {
 	return bif.flag.isFromSource()
 }
 
+func (bif *BoolWithInverseFlag) resetSource() (bool, error) {
+	return bif.value().resetSource()
+}
+
 func (bif *BoolWithInverseFlag) Get() any {
 	// This must not write to bif, as value does, because an action can read a
 	// flag from several goroutines.

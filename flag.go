@@ -88,6 +88,11 @@ type ActionableFlag interface {
 // sourceFlag is implemented by flags whose value can come from Sources.
 type sourceFlag interface {
 	isFromSource() bool
+
+	// resetSource drops a value from Sources, so that PostParse can read them
+	// again. It reports false, and leaves the flag alone, if they can't have
+	// changed or if the command line has set the flag.
+	resetSource() (bool, error)
 }
 
 // restorableFlag is implemented by flags that can parse into an object of the

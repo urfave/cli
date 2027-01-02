@@ -91,6 +91,8 @@ type flagState struct {
 	fromSource bool  // whether the current value came from Sources
 	applied    bool  // whether PreParse has succeeded
 	isGiven    bool  // whether the Validator waits for validateGiven
+	// what the value from Sources added to the counter
+	sourceCount int
 }
 
 // sharedValue is implemented by values that parse into an object of the
@@ -174,6 +176,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 		if val == "" && k == kindBool {
 			val = "false"
 		}
+		_, counted := f.counted()
 		if err == nil {
 			err = f.Set(f.Name, val)
 		}
@@ -184,6 +187,8 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 			)
 		}
 		f.fromSource = true
+		_, n := f.counted()
+		f.sourceCount = n - counted
 		return nil
 	}
 	return nil
@@ -458,6 +463,24 @@ func (f *FlagBase[T, C, V]) IsSet() bool {
 // isFromSource returns true if the flag's current value came from Sources
 func (f *FlagBase[T, C, V]) isFromSource() bool {
 	return f.fromSource
+}
+
+func (f *FlagBase[T, C, V]) resetSource() (bool, error) {
+	if (f.hasBeenSet && !f.fromSource) || !f.Sources.canDependOnFlag() {
+		return false, nil
+	}
+	if !f.fromSource {
+		return true, nil
+	}
+	// Not back to the old number, since another flag can share the counter and
+	// have counted since then.
+	if counter := f.counter(); counter != nil {
+		*counter -= f.sourceCount
+	}
+	saved := f.savedDefault // see setValue
+	err := f.PreParse()
+	f.savedDefault = saved
+	return true, err
 }
 
 // Names returns the names of the flag
