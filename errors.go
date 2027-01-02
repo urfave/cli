@@ -221,9 +221,16 @@ func handleMultiError(multiErr MultiError, code int) int {
 // code wins. The caller prints the original error to keep the wrapper's context.
 func findExitCoder(err error) (ExitCoder, bool) {
 	for err != nil {
+		if exitErr, ok := err.(ExitCoder); ok {
+			return exitErr, true
+		}
+		if as, ok := err.(interface{ As(any) bool }); ok {
+			var exitErr ExitCoder
+			if as.As(&exitErr) && exitErr != nil {
+				return exitErr, true
+			}
+		}
 		switch e := err.(type) {
-		case ExitCoder:
-			return e, true
 		case MultiError:
 			for _, child := range slices.Backward(e.Errors()) {
 				if exitErr, ok := findExitCoder(child); ok {
@@ -231,9 +238,6 @@ func findExitCoder(err error) (ExitCoder, bool) {
 				}
 			}
 			return nil, false
-		case interface{ As(any) bool }:
-			// Preserve the usual matching rules for custom errors.
-			return errors.AsType[ExitCoder](err)
 		case interface{ Unwrap() []error }:
 			// Like errors.As, use the first match among joined errors.
 			for _, child := range e.Unwrap() {
