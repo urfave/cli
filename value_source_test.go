@@ -451,6 +451,55 @@ func TestValueSourceMapSeparator(t *testing.T) {
 	assert.Equal(t, []int{80, 443}, disabled.IntSlice("ports"))
 }
 
+// Each element of a list is one pair of a map flag, whatever separates the pairs
+// on the command line.
+func TestValueSourceMapListToMap(t *testing.T) {
+	pairs := []any{"a=1,2", "b=3"}
+	want := map[string]string{"a": "1,2", "b": "3"}
+
+	tests := []struct {
+		name  string
+		cmd   Command
+		value any
+		want  map[string]string
+	}{
+		{"default separator", Command{}, pairs, want},
+		{"custom separator", Command{SliceFlagSeparator: ";"}, pairs, want},
+		{"disabled separator", Command{DisableSliceFlagSeparator: true}, pairs, want},
+		{"custom key-value separator", Command{MapFlagKeyValueSeparator: ":"}, []string{"a:1", "b:x=y"}, map[string]string{"a": "1", "b": "x=y"}},
+		{"array", Command{SliceFlagSeparator: ";"}, [2]string{"a=1;2", "b=3"}, map[string]string{"a": "1;2", "b": "3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cmd.Flags = []Flag{&StringMapFlag{Name: "f", Value: map[string]string{"default": ""}, Sources: mapSourceValue(tt.value)}}
+			mustRun(t, &tt.cmd)
+			assert.Equal(t, tt.want, tt.cmd.StringMap("f"))
+		})
+	}
+
+	t.Run("no pairs", func(t *testing.T) {
+		for _, value := range []any{[]string{}, []string{""}, []string{" "}} {
+			cmd := &Command{Flags: []Flag{&StringMapFlag{Name: "f", Value: map[string]string{"a": "b"}, Sources: mapSourceValue(value)}}}
+			mustRun(t, cmd)
+			assert.Equal(t, map[string]string{"a": "b"}, cmd.StringMap("f"))
+			assert.False(t, cmd.IsSet("f"))
+		}
+	})
+
+	t.Run("replaces earlier pairs", func(t *testing.T) {
+		list, _ := mapSourceValue([]string{"b=2"}).Chain[0].Lookup()
+		f := &StringMapFlag{Name: "f"}
+		require.NoError(t, f.Set("f", "a=1"))
+		require.NoError(t, f.Set("f", list))
+		assert.Equal(t, map[string]string{"b": "2"}, f.Get())
+	})
+
+	t.Run("malformed pair", func(t *testing.T) {
+		_, err := run(t, &Command{Flags: []Flag{&StringMapFlag{Name: "f", Sources: mapSourceValue([]any{"a=1", "b"})}}})
+		assert.EqualError(t, err, `could not parse "a=1,b" as map[string]string value from key "key" from map source "config" for flag f: item "b" is missing separator "="`)
+	})
+}
+
 func TestValueSourceMapListError(t *testing.T) {
 	base2 := IntegerConfig{Base: 2}
 	tests := []struct {

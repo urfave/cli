@@ -41,7 +41,12 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		i.dict, i.elems.element = empty.dict, empty.elems.element
 	}
 
-	if s, ok := strings.CutPrefix(value, slPfx()); ok {
+	s, serialized := strings.CutPrefix(value, slPfx())
+	items, _ := listTexts(value)
+	switch {
+	case len(items) > 0:
+		// Each element of a list, as from a map source, is one pair.
+	case serialized:
 		// Deserializing assumes overwrite, as it does for a list.
 		parsed, err := i.deserialize(s)
 		if err != nil {
@@ -50,13 +55,15 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		*i.dict = parsed
 		i.elems.hasBeenSet = true
 		return nil
+	default:
+		tracef("splitting map value %[1]q with %+[2]v", value, i.elems.config)
+		items = i.elems.config.split(value)
 	}
 
 	separator := i.elems.config.mapKeyValueSeparator()
-	tracef("splitting map value %[1]q with %+[2]v", value, i.elems.config)
 	// Don't change the destination until every pair has parsed successfully.
 	parsed := map[string]T{}
-	for _, item := range i.elems.config.split(value) {
+	for _, item := range items {
 		key, value, ok := strings.Cut(item, separator)
 		if !ok {
 			return fmt.Errorf("item %q is missing separator %q", item, separator)
@@ -74,7 +81,7 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		parsed[key] = elem
 	}
 
-	if !i.elems.hasBeenSet || *i.dict == nil {
+	if serialized || !i.elems.hasBeenSet || *i.dict == nil {
 		*i.dict = parsed
 	} else {
 		maps.Copy(*i.dict, parsed)

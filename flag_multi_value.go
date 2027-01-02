@@ -34,7 +34,7 @@ func (c multiValueParsingConfig) split(text string) []string {
 // is empty. A separator that is white space is dropped from the end: a file with
 // one pair per line usually ends in a newline, which does not start another pair.
 func (c multiValueParsingConfig) trimMapText(text string) string {
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(scalarSourceText(text)) == "" {
 		return ""
 	}
 	if c.DisableSliceFlagSeparator || strings.TrimSpace(c.SliceFlagSeparator) != "" {

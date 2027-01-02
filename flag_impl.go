@@ -147,7 +147,7 @@ func (f *FlagBase[T, C, V]) PostParse() error {
 
 	for _, source := range f.Sources.Chain {
 		val, found := source.Lookup()
-		if k != kindSlice && k != kindArray {
+		if k != kindSlice && k != kindArray && !isMap {
 			val = scalarSourceText(val)
 		}
 		if trimSpace {
