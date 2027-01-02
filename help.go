@@ -261,9 +261,10 @@ func DefaultPrintHelp(out io.Writer, templ string, data any) {
 }
 
 // checkVersion reports whether the version flag asks for the version. Only a
-// command that is set up as a root has that flag.
+// command that is set up as a root has that flag, until the caller replaces
+// cmd.Flags.
 func (cmd *Command) checkVersion() bool {
-	if cmd.HideVersion || cmd.versionFlag == nil || !cmd.versionFlag.IsSet() {
+	if cmd.HideVersion || !hasFlag(cmd.appliedFlags, cmd.versionFlag) || !cmd.versionFlag.IsSet() {
 		return false
 	}
 	// --version=false does not ask for the version, as --help=false does
