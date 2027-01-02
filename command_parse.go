@@ -97,13 +97,12 @@ func (p *parser) keepTerminated() {
 	cmd := p.cmd
 	// The default command parses these arguments again, so it needs the "--"
 	// too, unless they start with the name of a subcommand to run instead.
-	keepTerminator := cmd.defaultCommand() != nil
-	if len(p.args) == 0 && len(p.rest) > 1 {
-		// Resolve the name the way the dispatch does, which also reports an
-		// ambiguous prefix.
-		if subCmd, err := cmd.findCommand(p.rest[1]); subCmd != nil || err != nil {
-			keepTerminator = false
-		}
+	// After the help or version flag, no command will run.
+	keepTerminator := cmd.defaultCommand() != nil && !cmd.checkHelp() && !cmd.checkVersion()
+	if keepTerminator && !cmd.completing() && len(p.args) == 0 && len(p.rest) > 1 {
+		// Reuse the match at dispatch, including an ambiguous prefix error.
+		subCmd, err := p.firstCommand(p.rest[1])
+		keepTerminator = subCmd == nil && err == nil
 	}
 	// Completion has to tell "--" itself from an argument after it.
 	if keepTerminator || cmd.completing() {
