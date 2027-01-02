@@ -216,3 +216,140 @@ func TestTextValueString(t *testing.T) {
 	assert.Empty(t, (&textValue{destination: textMarshalError{}}).String())
 	assert.Empty(t, (&textValue{}).String())
 }
+
+func TestTextFlagRerun(t *testing.T) {
+	level := func(cmd *Command) slog.Level { return cmd.Text("level").(*slog.LevelVar).Level() }
+
+	t.Run("restores the default", func(t *testing.T) {
+		target := TextMarshalUnmarshaler(new(slog.LevelVar))
+		for name, f := range map[string]*TextFlag{
+			"value":       {Name: "level", Value: new(slog.LevelVar), Sources: EnvVars("APP_LEVEL")},
+			"destination": {Name: "level", Destination: &target, Sources: EnvVars("APP_LEVEL")},
+		} {
+			t.Run(name, func(t *testing.T) {
+				cmd := &Command{Flags: []Flag{f}, Action: noop}
+				mustRun(t, cmd, "--level", "WARN", "--level", "DEBUG")
+				assert.Equal(t, slog.LevelDebug, level(cmd), "the value stays after the run")
+				mustRun(t, cmd)
+				assert.False(t, cmd.IsSet("level"))
+				assert.Equal(t, slog.LevelInfo, level(cmd))
+
+				t.Setenv("APP_LEVEL", "WARN")
+				mustRun(t, cmd, "--level", "ERROR")
+				assert.Equal(t, slog.LevelError, level(cmd))
+				mustRun(t, cmd)
+				assert.Equal(t, slog.LevelWarn, level(cmd))
+				t.Setenv("APP_LEVEL", "")
+				mustRun(t, cmd)
+				assert.Equal(t, slog.LevelInfo, level(cmd))
+			})
+		}
+	})
+
+	t.Run("keeps a value set by the program", func(t *testing.T) {
+		v := new(slog.LevelVar)
+		cmd := &Command{Flags: []Flag{&TextFlag{Name: "level", Value: v}}, Action: noop}
+		mustRun(t, cmd, "--level", "DEBUG")
+		v.Set(slog.LevelError)
+		mustRun(t, cmd)
+		assert.Equal(t, slog.LevelError, v.Level())
+	})
+
+	t.Run("shared by commands", func(t *testing.T) {
+		v := new(slog.LevelVar)
+		flags := func() []Flag { return []Flag{&TextFlag{Name: "level", Value: v}} }
+		cmd := &Command{Flags: flags(), Commands: []*Command{
+			{Name: "one", Flags: flags(), Action: noop},
+			{Name: "two", Flags: flags(), Action: noop},
+		}}
+		for _, tt := range []struct {
+			args []string
+			want slog.Level
+		}{
+			{[]string{"one", "--level", "DEBUG"}, slog.LevelDebug},
+			{[]string{"--level", "DEBUG", "one"}, slog.LevelDebug},
+			{[]string{"--level", "WARN", "one", "--level", "ERROR"}, slog.LevelError},
+			{[]string{"two"}, slog.LevelInfo},
+		} {
+			mustRun(t, cmd, tt.args...)
+			assert.Equal(t, tt.want, v.Level(), "args %q", tt.args)
+		}
+	})
+
+	t.Run("run by an action", func(t *testing.T) {
+		var before, after slog.Level
+		mustRun(t, &Command{Commands: []*Command{
+			{Name: "other", Action: noop},
+			{
+				Name:  "shell",
+				Flags: []Flag{&TextFlag{Name: "level", Value: new(slog.LevelVar)}},
+				Action: func(ctx context.Context, cmd *Command) error {
+					before = level(cmd)
+					err := cmd.Root().Run(ctx, []string{"app", "other"})
+					after = level(cmd)
+					return err
+				},
+			},
+		}}, "shell", "--level", "DEBUG")
+		assert.Equal(t, slog.LevelDebug, before)
+		assert.Equal(t, slog.LevelDebug, after)
+	})
+
+	t.Run("shared with a command that is running", func(t *testing.T) {
+		flags := []Flag{&TextFlag{Name: "level", Value: new(slog.LevelVar)}}
+		var after slog.Level
+		mustRun(t, &Command{Commands: []*Command{
+			{Name: "other", Action: noop},
+			{Name: "unused", Flags: flags, Action: noop},
+			{Name: "shell", Flags: flags, Action: func(ctx context.Context, cmd *Command) error {
+				err := cmd.Root().Run(ctx, []string{"app", "other"})
+				after = level(cmd)
+				return err
+			}},
+		}}, "shell", "--level", "DEBUG")
+		assert.Equal(t, slog.LevelDebug, after)
+	})
+
+	t.Run("shared by flags in any order", func(t *testing.T) {
+		v := new(slog.LevelVar)
+		cmd := &Command{
+			Flags:    []Flag{&TextFlag{Name: "a", Value: v}, &TextFlag{Name: "b", Value: v}},
+			Commands: []*Command{{Name: "sub", Flags: []Flag{&TextFlag{Name: "c", Value: v}}, Action: noop}},
+			Action:   noop,
+		}
+		for _, args := range [][]string{
+			{"--a", "WARN", "--b", "ERROR"},
+			{"--b", "WARN", "--a", "ERROR"},
+			{"--a", "WARN", "sub", "--c", "ERROR"},
+			{"sub", "--c", "WARN", "--a", "ERROR"},
+		} {
+			mustRun(t, cmd, args...)
+			assert.Equal(t, slog.LevelError, v.Level(), "args %q", args)
+			mustRun(t, cmd)
+			assert.Equal(t, slog.LevelInfo, v.Level(), "after args %q", args)
+		}
+	})
+
+	t.Run("default without text", func(t *testing.T) {
+		v := new(noZeroText)
+		cmd := &Command{Flags: []Flag{&TextFlag{Name: "flag", Value: v}}, Action: noop}
+		mustRun(t, cmd, "--flag", "a", "--flag", "b")
+		mustRun(t, cmd)
+		assert.Equal(t, noZeroText("b"), *v, "not the first value")
+	})
+}
+
+// noZeroText has no text for its zero value, like many enums.
+type noZeroText string
+
+func (n noZeroText) MarshalText() ([]byte, error) {
+	if n == "" {
+		return nil, errors.New("no value")
+	}
+	return []byte(n), nil
+}
+
+func (n *noZeroText) UnmarshalText(text []byte) error {
+	*n = noZeroText(text)
+	return nil
+}

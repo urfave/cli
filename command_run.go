@@ -233,6 +233,7 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 
 	if isRoot {
 		cmd.setupCommandGraph()
+		cmd.restoreFlagValues(running)
 		if err := cmd.Walk((*Command).checkDuplicateFlagNames); err != nil {
 			return ctx, nil, err
 		}
@@ -256,6 +257,32 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 	// so the append can't change the caller's slice.
 	args := (&stringSliceArgs{osArgs}).Tail()
 	return ctx, append(args, stdinArgs...), nil
+}
+
+// restoreFlagValues undoes what the last run changed in the objects that flags
+// parse into. Flags of different commands can share one, such as a
+// *slog.LevelVar, so this happens before any command parses its arguments, and
+// for commands that won't run this time too. If an action started this run, the
+// flags of the commands that are running are still in use, and another command
+// can have the same ones.
+func (cmd *Command) restoreFlagValues(running *Command) {
+	var active []Flag
+	if running != nil {
+		for _, c := range running.Lineage() {
+			active = append(active, c.allFlags()...)
+		}
+	}
+	var flags []Flag
+	_ = cmd.Walk(func(c *Command) error {
+		flags = append(flags, c.allFlags()...)
+		return nil
+	})
+	// A subcommand saves the value after its parent parsed, so undo that first.
+	for _, f := range slices.Backward(flags) {
+		if rf, ok := f.(restorableFlag); ok && !hasFlag(active, f) {
+			rf.restoreValue()
+		}
+	}
 }
 
 // readSources gives the flags that the command line did not set their value

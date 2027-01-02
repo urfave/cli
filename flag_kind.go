@@ -129,3 +129,31 @@ func isNil(v any) bool {
 	rv := reflect.ValueOf(v)
 	return v == nil || (rv.Kind() == reflect.Pointer && rv.IsNil())
 }
+
+// sharesMemory reports whether a copy of v would share a map, a pointer's target
+// or the spare capacity of a slice with v. What Set changes there is changed in
+// the copy too, so putting the copy back would restore only a part of v.
+func sharesMemory(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Map, reflect.Pointer, reflect.Interface:
+		return !v.IsNil()
+	case reflect.Slice:
+		if v.Cap() > v.Len() {
+			return true // an append writes to the same array
+		}
+		fallthrough
+	case reflect.Array:
+		for i := range v.Len() {
+			if sharesMemory(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for _, field := range v.Fields() {
+			if sharesMemory(field) {
+				return true
+			}
+		}
+	}
+	return false
+}

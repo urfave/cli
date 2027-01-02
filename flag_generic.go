@@ -1,5 +1,7 @@
 package cli
 
+import "reflect"
+
 type GenericFlag = FlagBase[Value, NoConfig, genericValue]
 
 // -- Value Value
@@ -41,6 +43,21 @@ func (f *genericValue) Set(s string) error {
 		_ = f.val.Set(orig)
 	}
 	return err
+}
+
+// snapshot copies what the pointer points to, if the copy is complete. Setting
+// the old text again, as for a TextFlag, would append to a list.
+func (f *genericValue) snapshot() func() {
+	if isNil(f.val) || reflect.TypeOf(f.val).Kind() != reflect.Pointer {
+		return nil
+	}
+	target := reflect.ValueOf(f.val).Elem()
+	if sharesMemory(target) {
+		return nil
+	}
+	saved := reflect.New(target.Type()).Elem()
+	saved.Set(target)
+	return func() { target.Set(saved) }
 }
 
 func (f *genericValue) Get() any {
