@@ -100,6 +100,15 @@ func TestCommandVisiblePersistentFlags(t *testing.T) {
 
 	assert.Equal(t, []Flag{fromRoot, fromParent}, leaf.VisiblePersistentFlags())
 	assert.Empty(t, cmd.VisiblePersistentFlags())
+
+	t.Run("flag without names", func(t *testing.T) {
+		nameless := &namelessFlag{}
+		leaf := &Command{Name: "leaf"}
+		// An empty name is not the name of a flag without names.
+		parent := &Command{Name: "parent", Flags: []Flag{&StringFlag{Hidden: true}}, Commands: []*Command{leaf}}
+		mustRun(t, &Command{Flags: []Flag{nameless}, Commands: []*Command{parent}}, "parent", "leaf")
+		assert.Equal(t, []Flag{nameless}, leaf.VisiblePersistentFlags())
+	})
 }
 
 // testCommandAccessor checks which flags get finds from a subcommand. The flag

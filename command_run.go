@@ -257,13 +257,9 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 		}
 	}
 
-	var inherited []Flag
-	for _, f := range cmd.persistentFlags() {
-		inherited = append(inherited, f)
-	}
 	for _, f := range cmd.allFlags() {
 		// An ancestor that shares the flag has set it up and may have set it.
-		if hasFlag(inherited, f) {
+		if isPersistent(f) && cmd.parent.definesFlag(f) {
 			continue
 		}
 		if err := f.PreParse(); err != nil {
@@ -284,20 +280,12 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 // flags of the commands that are running are still in use, and another command
 // can have the same ones.
 func (cmd *Command) restoreFlagValues(running *Command) {
-	var active []Flag
-	if running != nil {
-		for _, c := range running.Lineage() {
-			active = append(active, c.allFlags()...)
-		}
-	}
-	var flags []Flag
-	_ = cmd.Walk(func(c *Command) error {
-		flags = append(flags, c.allFlags()...)
-		return nil
-	})
 	// A subcommand saves the value after its parent parsed, so undo that first.
-	for _, f := range slices.Backward(flags) {
-		if rf, ok := f.(restorableFlag); ok && !hasFlag(active, f) {
+	for _, sub := range slices.Backward(cmd.Commands) {
+		sub.restoreFlagValues(running)
+	}
+	for _, f := range slices.Backward(cmd.allFlags()) {
+		if rf, ok := f.(restorableFlag); ok && !running.definesFlag(f) {
 			rf.restoreValue()
 		}
 	}

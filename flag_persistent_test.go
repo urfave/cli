@@ -505,9 +505,10 @@ func TestPersistentFlagsNearestFirst(t *testing.T) {
 	sub := &Command{Name: "sub", Flags: []Flag{name}, parent: root}
 	leaf := &Command{Name: "leaf", parent: sub}
 
-	for owner, f := range leaf.persistentFlags() {
-		assert.Equal(t, sub, owner)
-		assert.Equal(t, name, f)
-		break
-	}
+	var got []Flag
+	leaf.eachPersistentFlag(func(owner *Command, f Flag) {
+		assert.Contains(t, owner.Flags, f)
+		got = append(got, f)
+	})
+	assert.Equal(t, []Flag{name, level}, got)
 }
