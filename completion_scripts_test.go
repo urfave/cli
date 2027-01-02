@@ -209,6 +209,43 @@ func TestCompletionBashJoinsWords(t *testing.T) {
 	}
 }
 
+// Pressing TAB must not run what is typed on the line, only the app.
+func TestCompletionBashDoesNotRunTheLine(t *testing.T) {
+	tests := []struct {
+		line  string
+		words []string
+		want  string
+	}{
+		{`app --name "$(touch expanded)" `, []string{"--name", `"$(touch expanded)"`, ""}, `<--name><"$(touch expanded)">`},
+		{"app --name `touch expanded` ", []string{"--name", "`touch expanded`", ""}, "<--name><`touch expanded`>"},
+		{"app <(touch expanded) ", []string{"<(touch expanded)", ""}, "<<(touch expanded)>"},
+		{"app $(touch expanded) --verb", []string{"$(touch expanded)", "--verb"}, "<$(touch expanded)><--verb>"},
+		{"app build > expanded ", []string{"build", ">", "expanded", ""}, "<build>"},
+		{"app build >expanded --verb", []string{"build", ">", "expanded", "--verb"}, "<build><--verb>"},
+		{"app build 2>> expanded ", []string{"build", "2", ">>", "expanded", ""}, "<build>"},
+		{"app build &> expanded ", []string{"build", "&>", "expanded", ""}, "<build>"},
+		{"app build 2>&1 server ", []string{"build", "2", ">&", "1", "server", ""}, "<build><server>"},
+		{"app build name>expanded server ", []string{"build", "name", ">", "expanded", "server", ""}, "<build><name><server>"},
+		{"app < missing server ", []string{"<", "missing", "server", ""}, "<server>"},
+		{`app 'a > b' "c \"d\" \e" f\ g '' `, []string{"'a > b'", `"c \"d\" \e"`, `f\ g`, "''", ""}, `<a > b><c "d" \e><f g><>`},
+		{`app "it's" 'say "hi"' `, []string{`"it's"`, `'say "hi"'`, ""}, `<it's><say "hi">`},
+		{"app --dir $HOME/a ~/b ${HOME} ", []string{"--dir", "$HOME/a", "~/b", "${HOME}", ""}, "<--dir><HOME/a><HOME/b><HOME>"},
+		{`app --dir "$HOME/a b" "${HOME}"/c `, []string{"--dir", `"$HOME/a b"`, `"${HOME}"/c`, ""}, "<--dir><HOME/a b><HOME/c>"},
+		{`app "$HOME">expanded server `, []string{`"$HOME"`, ">", "expanded", "server", ""}, "<HOME><server>"},
+		// After a comment, the app would run without --generate-shell-completion.
+		{"app build # ", []string{"build", "#", ""}, "<build><#>"},
+		// An unfinished quote must not stop the completion.
+		{`app it's `, []string{"it's", ""}, "<it's>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Setenv("HOME", "HOME")
+			args, _ := bashCompletion{"app", "9", tt.line, tt.words}.run(t, "")
+			assert.Equal(t, tt.want+"<--generate-shell-completion>", args)
+		})
+	}
+}
+
 // The word being typed is joined too. Bash inserts a completion after the last
 // colon, so the text before it is left out.
 func TestCompletionBashJoinsWordBeingTyped(t *testing.T) {
