@@ -181,13 +181,14 @@ var ShowAppHelpAndExit = ShowRootCommandHelpAndExit
 
 // DefaultShowRootCommandHelp is the default implementation of ShowRootCommandHelp.
 func DefaultShowRootCommandHelp(cmd *Command) error {
-	tmpl := cmp.Or(cmd.CustomRootCommandHelpTemplate, RootCommandHelpTemplate)
-	if cmd.ExtraInfo == nil {
-		HelpPrinter(cmd.rootWriter(), tmpl, cmd.Root())
+	root := cmd.Root()
+	tmpl := cmp.Or(root.CustomRootCommandHelpTemplate, RootCommandHelpTemplate)
+	if root.ExtraInfo == nil {
+		HelpPrinter(root.rootWriter(), tmpl, root)
 		return nil
 	}
 
-	HelpPrinterCustom(cmd.rootWriter(), tmpl, cmd.Root(), map[string]any{"ExtraInfo": cmd.ExtraInfo})
+	HelpPrinterCustom(root.rootWriter(), tmpl, root, map[string]any{"ExtraInfo": root.ExtraInfo})
 	return nil
 }
 
