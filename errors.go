@@ -160,8 +160,8 @@ func (ee *exitError) Unwrap() error {
 // for the ExitCoder interface, and OsExiter will be called with the last exit
 // code found, or exit code 1 if no ExitCoder is found.
 //
-// An ExitCoder that is wrapped with fmt.Errorf("%w") is handled the same way,
-// so adding context to an error does not lose its exit code.
+// An ExitCoder or MultiError that is wrapped with fmt.Errorf("%w") is handled
+// the same way, so adding context to an error does not lose its exit code.
 //
 // This function is the default error-handling behavior for a Command.
 func HandleExitCoder(err error) {
@@ -188,6 +188,15 @@ func HandleExitCoder(err error) {
 		}
 		OsExiter(exitErr.ExitCode())
 		return
+	}
+
+	// A wrapped or joined MultiError without an ExitCoder exits with code 1,
+	// like a bare one.
+	if _, ok := errors.AsType[MultiError](err); ok {
+		if msg := err.Error(); msg != "" {
+			_, _ = fmt.Fprintln(ErrWriter, err)
+		}
+		OsExiter(1)
 	}
 }
 
