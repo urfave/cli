@@ -311,7 +311,7 @@ func (cmd *Command) showHelpOrVersion(ctx context.Context) (_ context.Context, s
 	// that wins over any source, even one that fails to parse.
 	if !cmd.checkHelp() && !cmd.checkVersion() {
 		for _, f := range []Flag{cmd.resolveHelpFlag(), cmd.versionFlag} {
-			if f == nil || f.IsSet() {
+			if !hasFlag(cmd.appliedFlags, f) || f.IsSet() {
 				continue
 			}
 			if err := cmd.readSources(f); err != nil {
