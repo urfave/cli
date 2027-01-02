@@ -9,6 +9,9 @@ type BoolFlag = FlagBase[bool, BoolConfig, boolValue]
 
 // BoolConfig defines the configuration for bool flags
 type BoolConfig struct {
+	// Count, if not nil, is increased by one each time the flag is set. Run
+	// does not reset it, so set it back before running the command again, or
+	// use [Command.Count], which counts the current run.
 	Count *int
 }
 
