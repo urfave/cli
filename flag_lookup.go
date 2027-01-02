@@ -8,6 +8,10 @@ import (
 // allFlags returns the flags that cmd itself defines, including those in
 // mutually exclusive groups. Without such groups, it returns the elements of
 // cmd.Flags without a copy, so the caller must not change them.
+//
+// It has so many callers that a copy in each of them adds 11 KB to a program.
+//
+//go:noinline
 func (cmd *Command) allFlags() []Flag {
 	// Clip, so that an append does not write to the array of cmd.Flags.
 	flags := slices.Clip(cmd.Flags)
@@ -19,6 +23,9 @@ func (cmd *Command) allFlags() []Flag {
 	return flags
 }
 
+// hasFlag reports whether fl is one of the flags. Inlining it adds 2 KB.
+//
+//go:noinline
 func hasFlag(flags []Flag, fl Flag) bool {
 	return slices.Contains(flags, fl)
 }
