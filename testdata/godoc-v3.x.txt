@@ -95,12 +95,7 @@ var ErrWriter io.Writer = os.Stderr
 var FishCompletionTemplate = `# {{ .Command.Name }} fish shell completion
 
 function __fish_{{ .Command.Name }}_no_subcommand --description 'Test if there has been any subcommand yet'
-    for i in (commandline -opc)
-        if contains -- $i{{ range $v := .AllCommands }} {{ $v }}{{ end }}
-            return 1
-        end
-    end
-    return 0
+    not __fish_{{ .Command.Name }}_seen_subcommand_from{{ range $v := .AllCommands }} {{ $v }}{{ end }}
 end
 
 {{ range $v := .Completions }}{{ $v }}
@@ -225,8 +220,8 @@ func HandleExitCoder(err error)
     for the ExitCoder interface, and OsExiter will be called with the last exit
     code found, or exit code 1 if no ExitCoder is found.
 
-    An ExitCoder that is wrapped with fmt.Errorf("%w") is handled the same way,
-    so adding context to an error does not lose its exit code.
+    An ExitCoder or MultiError that is wrapped with fmt.Errorf("%w") is handled
+    the same way, so adding context to an error does not lose its exit code.
 
     This function is the default error-handling behavior for a Command.
 
@@ -362,6 +357,9 @@ type BeforeFunc func(context.Context, *Command) (context.Context, error)
     are run.
 
 type BoolConfig struct {
+	// Count, if not nil, is increased by one each time the flag is set. Each
+	// Run starts from the number that the last one started from, unless you
+	// have changed it since then.
 	Count *int
 }
     BoolConfig defines the configuration for bool flags
@@ -1483,7 +1481,8 @@ type MutuallyExclusiveFlags struct {
 	// whether this group is required
 	Required bool
 
-	// Category to apply to all flags within group
+	// Category to apply to all flags within group. If it is empty, the flags
+	// keep their own categories.
 	Category string
 
 	// Stringer overrides how each flag within this group is displayed in
@@ -1712,6 +1711,10 @@ type Value interface {
     flag.Value interface
 
 type ValueCreator[T any, C any] interface {
+	// Create returns a Value that holds the T and stores what it parses in
+	// the *T. If a Validator rejects a parsed value, the flag calls Create
+	// again with the T that Get returned before. So Set must not change the
+	// elements of that T in place, and any other state of the Value is lost.
 	Create(T, *T, C) Value
 	ToString(T) string
 }

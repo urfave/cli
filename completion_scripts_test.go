@@ -93,6 +93,7 @@ complete_app() { printf '<%s>' "$@" >args; printf '%s\n' "$suggestions"; }
 eval "$app() { complete_app \"\$@\"; }"
 eval "$script"
 COMP_LINE=$line COMP_WORDS=("$app" "$@") COMP_CWORD=$#
+COMP_WORDBREAKS=${word_breaks-$' \t\n"\'@><=;|&(:'}
 for COMPREPLY in old new; do "__${app}_bash_autocomplete"; done
 if ((${#COMPREPLY[@]})); then printf '%s\n' "${COMPREPLY[@]}"; fi
 `
@@ -209,14 +210,53 @@ func TestCompletionBashJoinsWords(t *testing.T) {
 	}
 }
 
+// Pressing TAB must not run what is typed on the line, only the app.
+func TestCompletionBashDoesNotRunTheLine(t *testing.T) {
+	tests := []struct {
+		line  string
+		words []string
+		want  string
+	}{
+		{`app --name "$(touch expanded)" `, []string{"--name", `"$(touch expanded)"`, ""}, `<--name><"$(touch expanded)">`},
+		{"app --name `touch expanded` ", []string{"--name", "`touch expanded`", ""}, "<--name><`touch expanded`>"},
+		{"app <(touch expanded) ", []string{"<(touch expanded)", ""}, "<<(touch expanded)>"},
+		{"app $(touch expanded) --verb", []string{"$(touch expanded)", "--verb"}, "<$(touch expanded)><--verb>"},
+		{"app build > expanded ", []string{"build", ">", "expanded", ""}, "<build>"},
+		{"app build >expanded --verb", []string{"build", ">", "expanded", "--verb"}, "<build><--verb>"},
+		{"app build 2>> expanded ", []string{"build", "2", ">>", "expanded", ""}, "<build>"},
+		{"app build &> expanded ", []string{"build", "&>", "expanded", ""}, "<build>"},
+		{"app build 2>&1 server ", []string{"build", "2", ">&", "1", "server", ""}, "<build><server>"},
+		{"app build name>expanded server ", []string{"build", "name", ">", "expanded", "server", ""}, "<build><name><server>"},
+		{"app < missing server ", []string{"<", "missing", "server", ""}, "<server>"},
+		{`app 'a > b' "c \"d\" \e" f\ g '' `, []string{"'a > b'", `"c \"d\" \e"`, `f\ g`, "''", ""}, `<a > b><c "d" \e><f g><>`},
+		{`app "it's" 'say "hi"' `, []string{`"it's"`, `'say "hi"'`, ""}, `<it's><say "hi">`},
+		{"app --dir $HOME/a ~/b ${HOME} ", []string{"--dir", "$HOME/a", "~/b", "${HOME}", ""}, "<--dir><HOME/a><HOME/b><HOME>"},
+		{`app --dir "$HOME/a b" "${HOME}"/c `, []string{"--dir", `"$HOME/a b"`, `"${HOME}"/c`, ""}, "<--dir><HOME/a b><HOME/c>"},
+		{`app "$HOME">expanded server `, []string{`"$HOME"`, ">", "expanded", "server", ""}, "<HOME><server>"},
+		// After a comment, the app would run without --generate-shell-completion.
+		{"app build # ", []string{"build", "#", ""}, "<build><#>"},
+		// An unfinished quote must not stop the completion.
+		{`app it's `, []string{"it's", ""}, "<it's>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Setenv("HOME", "HOME")
+			args, _ := bashCompletion{"app", "9", tt.line, tt.words}.run(t, "")
+			assert.Equal(t, tt.want+"<--generate-shell-completion>", args)
+		})
+	}
+}
+
 // The word being typed is joined too. Bash inserts a completion after the last
-// colon, so the text before it is left out.
+// word break, or in place of a "@", so the text before that is left out.
 func TestCompletionBashJoinsWordBeingTyped(t *testing.T) {
 	const suggestions = `db\:migrate
 db\:seed
 plain
 port
 mode=test
+me@host
+me@h\:80
 --foo\:bar`
 
 	tests := []struct {
@@ -237,7 +277,14 @@ mode=test
 		{name: "value", compType: "9", line: "--format=po", words: []string{"--format", "=", "po"}, wantArgs: "<--format=>", want: "port\n"},
 		// Without completions, bash suggests file names.
 		{name: "no value yet", compType: "9", line: "--format=", words: []string{"--format", "="}, wantArgs: "<--format>"},
-		{name: "equals sign in a name", compType: "9", line: "mode=t", words: []string{"mode", "=", "t"}, wantArgs: "<mode=>"},
+		{name: "equals sign", compType: "9", line: "mode=", words: []string{"mode", "="}, want: "test\n"},
+		{name: "after the equals sign", compType: "9", line: "mode=t", words: []string{"mode", "=", "t"}, want: "test\n"},
+		{name: "equals sign not split by bash 3", compType: "9", line: "mode=t", words: []string{"mode=t"}, want: "test\n"},
+		{name: "equals sign in a value", compType: "9", line: "--format=mode=t", words: []string{"--format", "=", "mode", "=", "t"}, wantArgs: "<--format=>", want: "test\n"},
+		{name: "at sign", compType: "9", line: "me@", words: []string{"me", "@"}, want: "@host\n@h:80\n"},
+		{name: "after the at sign", compType: "9", line: "me@ho", words: []string{"me", "@", "ho"}, want: "@host\n"},
+		{name: "colon after the at sign", compType: "9", line: "me@h:8", words: []string{"me", "@", "h", ":", "8"}, want: "80\n"},
+		{name: "at sign without a match", compType: "9", line: "you@ho", words: []string{"you", "@", "ho"}},
 	}
 	// A bash function can have a hyphen in its name, but a variable can't.
 	for _, app := range []string{"app", "my-app"} {
@@ -248,6 +295,31 @@ mode=test
 				assert.Equal(t, tt.want, completions)
 			})
 		}
+	}
+}
+
+// Users can remove characters from COMP_WORDBREAKS. Then bash replaces more of
+// the word, so the completion has to start with that part.
+func TestCompletionBashCustomWordBreaks(t *testing.T) {
+	tests := []struct {
+		breaks string
+		line   string
+		words  []string
+		want   string
+	}{
+		{breaks: " :", line: "--format=po", words: []string{"--format=po"}, want: "--format=port\n"},
+		{breaks: " :", line: "--format=db:m", words: []string{"--format=db", ":", "m"}, want: "migrate\n"},
+		{breaks: " =", line: "--format=db:m", words: []string{"--format", "=", "db:m"}, want: "db:migrate\n"},
+		{breaks: " =", line: "db:m", words: []string{"db:m"}, want: "db:migrate\n"},
+		{breaks: " ", line: "--format=db:m", words: []string{"--format=db:m"}, want: "--format=db:migrate\n"},
+		{breaks: " ", line: "me@ho", words: []string{"me@ho"}, want: "me@host\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.line+tt.breaks, func(t *testing.T) {
+			t.Setenv("word_breaks", tt.breaks)
+			_, completions := bashCompletion{"app", "9", "app " + tt.line, tt.words}.run(t, "db\\:migrate\nport\nme@host")
+			assert.Equal(t, tt.want, completions)
+		})
 	}
 }
 
@@ -351,6 +423,17 @@ func TestCompletionFishScript(t *testing.T) {
 	// "app", is not left out.
 	assert.NotContains(t, script, `string match -q -- "app*"`)
 	assert.Contains(t, script, `set -l parts (string split -m 1 ":" -- "$line")`)
+
+	t.Run("escaped colons", func(t *testing.T) {
+		out := runFish(t, script, `function app
+    printf '%s\n' 'db\:migrate:run migrations' 'drive\:\dir'
+end
+source $argv[1]
+complete -C"app db"
+complete -C"app drive"
+`)
+		assert.Equal(t, "db:migrate\trun migrations\ndrive:\\dir\n", out)
+	})
 }
 
 func TestCompletionPowershell(t *testing.T) {
@@ -381,21 +464,24 @@ func TestCompletionPowershell(t *testing.T) {
 	out, err := exec.Command(goTool, "build", "-o", filepath.Join(binDir, exe), "./testdata/pwsh-completion-app").CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	tests := []struct{ line, completions string }{
-		{"myapp st", "status"},
-		{"myapp sync", "sync"},
-		{"myapp sync ", "args="},
-		{"myapp --n", "--name,--number"},
-		{"myapp db", "db:migrate"},
-		{"myapp sync 'my file' ", "args=my file"},
-		{`myapp sync "$(Set-Content ran x)" `, "args=$(Set-Content ran x)"},
+	tests := []struct{ line, completions, tooltips string }{
+		{"myapp st", "status", "show status"},
+		{"myapp sync", "sync", "sync it"},
+		{"myapp sync ", "args=", "args="},
+		{"myapp --n", "--name,--number", "the name,a number"},
+		{"myapp db", "db:migrate", "run migrations"},
+		{"myapp q", "quiet", "quiet"},
+		{"myapp items ", "alpha,beta,gamma", "alpha,beta,third"},
+		{"myapp sync 'my file' ", "args=my file", "args=my file"},
+		{`myapp sync "$(Set-Content ran x)" `, "args=$(Set-Content ran x)", "args=$(Set-Content ran x)"},
 	}
 	var driver strings.Builder
-	driver.WriteString(". $args[0]\n")
+	driver.WriteString("$ErrorActionPreference = 'Stop'\n. $args[0]\n")
 	for _, tt := range tests {
-		fmt.Fprintf(&driver, "(TabExpansion2 -inputScript '%[1]s' -cursorColumn '%[1]s'.Length).CompletionMatches.CompletionText -join ','\n",
+		fmt.Fprintf(&driver, "$m = (TabExpansion2 -inputScript '%[1]s' -cursorColumn '%[1]s'.Length).CompletionMatches; ($m.CompletionText -join ',') + \"`t\" + ($m.ToolTip -join ',')\n",
 			strings.ReplaceAll(tt.line, "'", "''"))
 	}
+	driver.WriteString("if ($Error.Count -ne 0) { throw $Error[0] }\n")
 	driverPath := filepath.Join(dir, "driver.ps1")
 	require.NoError(t, os.WriteFile(driverPath, []byte(driver.String()), 0o644))
 
@@ -411,7 +497,7 @@ func TestCompletionPowershell(t *testing.T) {
 			got := strings.Split(strings.TrimRight(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
 			require.Len(t, got, len(tests), string(out))
 			for i, tt := range tests {
-				assert.Equal(t, tt.completions, got[i], "completing %q", tt.line)
+				assert.Equal(t, tt.completions+"\t"+tt.tooltips, got[i], "completing %q", tt.line)
 			}
 			// Completing must not run code typed on the command line.
 			assert.NoFileExists(t, filepath.Join(workDir, "ran"))

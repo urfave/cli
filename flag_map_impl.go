@@ -29,8 +29,8 @@ func NewMapBase[T any, C any, VC ValueCreator[T, C]](defaults map[string]T) *Map
 	return &MapBase[T, C, VC]{&defaults, false, newMultiValue[T, C, VC](c)}
 }
 
-func (i *MapBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	i.elems.config = c
+func (i *MapBase[T, C, VC]) useSeparatorsOf(cmd *Command) {
+	i.elems.command = cmd
 }
 
 // Set parses the value and appends it to the list of values
@@ -41,7 +41,12 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		i.dict, i.elems.element = empty.dict, empty.elems.element
 	}
 
-	if s, ok := strings.CutPrefix(value, slPfx()); ok {
+	s, serialized := strings.CutPrefix(value, slPfx())
+	items, _ := listTexts(value)
+	switch {
+	case len(items) > 0:
+		// Each element of a list, as from a map source, is one pair.
+	case serialized:
 		// Deserializing assumes overwrite, as it does for a list.
 		parsed, err := i.deserialize(s)
 		if err != nil {
@@ -50,13 +55,14 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		*i.dict = parsed
 		i.elems.hasBeenSet = true
 		return nil
+	default:
+		items = i.elems.command.splitElements(value)
 	}
 
-	separator := i.elems.config.mapKeyValueSeparator()
-	tracef("splitting map value %[1]q with %+[2]v", value, i.elems.config)
+	separator := i.elems.command.mapFlagKeyValueSeparator()
 	// Don't change the destination until every pair has parsed successfully.
 	parsed := map[string]T{}
-	for _, item := range i.elems.config.split(value) {
+	for _, item := range items {
 		key, value, ok := strings.Cut(item, separator)
 		if !ok {
 			return fmt.Errorf("item %q is missing separator %q", item, separator)
@@ -74,13 +80,28 @@ func (i *MapBase[T, C, VC]) Set(value string) error {
 		parsed[key] = elem
 	}
 
-	if !i.elems.hasBeenSet || *i.dict == nil {
+	if serialized || !i.elems.hasBeenSet || *i.dict == nil {
 		*i.dict = parsed
 	} else {
 		maps.Copy(*i.dict, parsed)
 	}
 	i.elems.hasBeenSet = true
 	return nil
+}
+
+// rollback returns a function that undoes every Set after it. Set adds to the map
+// in place, so its old content is put back there, for other references to it.
+func (i *MapBase[T, C, VC]) rollback() func() {
+	before, dict := *i, i.Value()
+	saved := maps.Clone(dict)
+	return func() {
+		clear(dict)
+		maps.Copy(dict, saved)
+		*i = before
+		if i.dict != nil {
+			*i.dict = dict
+		}
+	}
 }
 
 func (i *MapBase[T, C, VC]) deserialize(s string) (map[string]T, error) {
@@ -160,7 +181,7 @@ func (i *MapBase[T, C, VC]) Get() any {
 func (i MapBase[T, C, VC]) ToString(t map[string]T) string {
 	var defaultVals []string
 	for _, k := range sortedKeys(t, strings.Compare) {
-		defaultVals = append(defaultVals, k+i.elems.config.mapKeyValueSeparator()+i.elems.format(t[k]))
+		defaultVals = append(defaultVals, k+i.elems.command.mapFlagKeyValueSeparator()+i.elems.format(t[k]))
 	}
 	return strings.Join(defaultVals, ", ")
 }

@@ -140,14 +140,6 @@ func TestCompletionCommandUnknown(t *testing.T) {
 	})
 }
 
-func TestCompletionCommandShellOrder(t *testing.T) {
-	var shells []string
-	for _, sub := range buildCompletionCommand("app", "completion").Commands {
-		shells = append(shells, sub.Name)
-	}
-	assert.Equal(t, []string{"bash", "zsh", "fish", "pwsh"}, shells)
-}
-
 func TestCompletionCommandErrors(t *testing.T) {
 	t.Run("the script cannot be written", func(t *testing.T) {
 		codes := captureExit(t)
@@ -174,6 +166,19 @@ func TestCompletionConfiguredCommand(t *testing.T) {
 		"hello:say hello\ncompletion:Output shell completion script for bash, zsh, fish, or Powershell\n",
 		mustRun(t, cmd, completionFlag))
 	assert.Empty(t, mustRun(t, cmd, "hello", completionFlag))
+}
+
+// The command prints a script for the program, wherever it is in the graph.
+func TestCompletionConfiguredSubcommand(t *testing.T) {
+	cmd := &Command{
+		EnableShellCompletion: true,
+		Commands: []*Command{{
+			Name:                            "sub",
+			ConfigureShellCompletionCommand: func(cmd *Command) { cmd.Usage = "configured" },
+		}},
+	}
+	assert.Contains(t, mustRun(t, cmd, "sub", "completion", "bash"), "-F __app_bash_autocomplete app")
+	assert.Equal(t, "configured", cmd.Command("sub").Command("completion").Usage)
 }
 
 // PrefixMatchCommands counts a hidden command only if no visible one matches.

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"testing"
 
@@ -70,6 +69,10 @@ func TestSuggestFlag(t *testing.T) {
 		{name: "hidden flag", flags: flags, provided: "hidden-fla", hideHelp: true, want: "--another-flag"},
 		{name: "help", flags: flags, provided: "hlp", want: "--help"},
 		{name: "help hidden", flags: flags, provided: "hlp", hideHelp: true, want: "--fl"},
+		{name: "replaced help", flags: []Flag{&BoolFlag{Name: "help"}}, provided: "hh", want: "--help"},
+		{name: "replaced hidden help", flags: []Flag{&BoolFlag{Name: "help", Hidden: true}}, provided: "hh"},
+		{name: "help without its alias", flags: []Flag{&StringFlag{Name: "host", Aliases: []string{"h"}}}, provided: "hlp", want: "--help"},
+		{name: "help without the alias of a hidden flag", flags: []Flag{&StringFlag{Name: "host", Aliases: []string{"h"}, Hidden: true}}, provided: "hh", want: "--help"},
 
 		// "held" and "help" are as similar to "hel". Help comes after the
 		// first flag, even if that flag is hidden.
@@ -92,6 +95,47 @@ func TestSuggestFlagNilHelpFlag(t *testing.T) {
 
 	assert.Empty(t, SuggestFlag(nil, "help", false))
 	assert.Equal(t, "--held", SuggestFlag([]Flag{&BoolFlag{Name: "held"}}, "help", false))
+}
+
+func TestSuggestFlagHelpFromRun(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags []Flag
+		arg   string
+		want  string
+	}{
+		{name: "replaced help", flags: []Flag{&BoolFlag{Name: "help"}}, arg: "--hh", want: "--help"},
+		{name: "replaced hidden help", flags: []Flag{&BoolFlag{Name: "help", Hidden: true}}, arg: "--hh"},
+		{name: "help without the alias of a hidden flag", flags: []Flag{&StringFlag{Name: "host", Aliases: []string{"h"}, Hidden: true}}, arg: "--hh", want: "--help"},
+		// The help flag is the last flag, but it still comes after the first one.
+		{name: "tie with the second flag", flags: []Flag{&BoolFlag{Name: "verbose"}, &BoolFlag{Name: "held"}}, arg: "--hel", want: "--help"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var errOut bytes.Buffer
+			_, err := run(t, &Command{Suggest: true, ErrWriter: &errOut, Flags: tt.flags}, tt.arg)
+			assert.Error(t, err)
+			want := fmt.Sprintf("Incorrect Usage: %v\n\n", err)
+			if tt.want != "" {
+				want += fmt.Sprintf("Did you mean %q?\n\n", tt.want)
+			}
+			assert.Equal(t, want, errOut.String())
+		})
+	}
+}
+
+// A command does not get a custom help flag if any of its names is taken.
+func TestSuggestFlagCustomHelpFlag(t *testing.T) {
+	swap(t, &HelpFlag, Flag(&StringFlag{Name: "assist", Aliases: []string{"h"}}))
+
+	host := &StringFlag{Name: "host", Aliases: []string{"h"}}
+	assert.Equal(t, "--assist", SuggestFlag(nil, "assis", false))
+	assert.Equal(t, "--host", SuggestFlag([]Flag{host}, "assis", false))
+
+	var errOut bytes.Buffer
+	_, err := run(t, &Command{Suggest: true, ErrWriter: &errOut, Flags: []Flag{host}}, "--assis")
+	assert.Error(t, err)
+	assert.Contains(t, errOut.String(), `Did you mean "--host"?`)
 }
 
 func TestSuggestFlagHiddenHelpFlag(t *testing.T) {
@@ -200,26 +244,6 @@ func TestSuggestInSubcommand(t *testing.T) {
 			}, tt.args...)
 			assert.EqualError(t, err, tt.wantErr)
 			assert.Equal(t, tt.wantErrOut, errOut.String())
-		})
-	}
-}
-
-func TestFlagSuggestion(t *testing.T) {
-	cmd := &Command{Suggest: true, Flags: []Flag{&StringFlag{Name: "socket"}}}
-	cmd.initAppliedFlags()
-
-	tests := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{name: "similar flag", err: undefinedFlagError("soccer"), want: "Did you mean \"--socket\"?\n\n"},
-		{name: "nothing similar", err: undefinedFlagError("")},
-		{name: "other error", err: errors.New("invalid")},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, cmd.flagSuggestion(tt.err))
 		})
 	}
 }

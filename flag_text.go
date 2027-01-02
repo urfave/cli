@@ -69,6 +69,20 @@ func (t *textValue) Set(val string) error {
 	return err
 }
 
+func (t *textValue) snapshot() func() {
+	if isNil(t.destination) {
+		return nil
+	}
+	text, err := t.destination.MarshalText()
+	if err != nil {
+		return nil
+	}
+	orig := string(text) // the type can reuse text
+	// Set keeps the current value if the type rejects its own text.
+	exact := &textValue{destination: t.destination}
+	return func() { _ = exact.Set(orig) }
+}
+
 func (t *textValue) Get() any { return t.destination }
 
 func (t *textValue) String() string {

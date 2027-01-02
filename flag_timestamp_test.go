@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -136,6 +137,53 @@ func TestTimestampFlagErrors(t *testing.T) {
 	})
 }
 
+// Run returns the error of a value that matches none of several layouts, like
+// that of any other invalid value, and does not exit.
+func TestTimestampErrorDoesNotExit(t *testing.T) {
+	config := TimestampConfig{Layouts: []string{time.DateOnly, time.DateTime}}
+
+	tests := []struct {
+		name string
+		cmd  *Command
+		args []string
+	}{
+		{
+			name: "argument",
+			cmd:  &Command{Arguments: []Argument{&TimestampArg{Name: "time", Config: config}}, Action: noop},
+			args: []string{"tomorrow"},
+		},
+		{
+			name: "flag with OnUsageError",
+			cmd: &Command{
+				Flags:        []Flag{&TimestampFlag{Name: "time", Config: config}},
+				OnUsageError: func(_ context.Context, _ *Command, err error, _ bool) error { return err },
+				Action:       noop,
+			},
+			args: []string{"--time", "tomorrow"},
+		},
+		{
+			name: "flag set by the action",
+			cmd: &Command{
+				Flags:  []Flag{&TimestampFlag{Name: "time", Config: config}},
+				Action: func(_ context.Context, cmd *Command) error { return cmd.Set("time", "tomorrow") },
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			codes := captureExit(t)
+			output := captureErrWriter(t)
+
+			_, err := run(t, tt.cmd, tt.args...)
+
+			assert.ErrorAs(t, err, new(*time.ParseError))
+			assert.Empty(t, *codes)
+			assert.Empty(t, output.String())
+		})
+	}
+}
+
 // These days exist in year zero, which the time package reads them in.
 func TestTimestampFlagMissingDay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -172,9 +220,4 @@ func TestTimestampFlagDefaultInLayout(t *testing.T) {
 			assert.Equal(t, value, cmd.Timestamp("since").UTC())
 		})
 	}
-}
-
-func TestTimestampValueWithoutTimestamp(t *testing.T) {
-	v := &timestampValue{layouts: []string{time.DateOnly}}
-	require.NoError(t, v.Set("2006-01-02"))
 }

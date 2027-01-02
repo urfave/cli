@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -304,13 +305,17 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 	// A slice flag parses a serialized list without splitting it, so the value
 	// keeps its own separators (a comma inside an element, or a custom
 	// SliceFlagSeparator) instead of arriving as Go's "[a b]" formatting.
-	// Only a list of scalars has a form a flag can decode: a []byte marshals to
-	// a string and a slice of structs to objects, and both would carry the
-	// internal prefix into a flag that cannot strip it.
+	// Only a list of scalars has a form a flag can decode: a slice of structs
+	// marshals to objects, which would carry the internal prefix into a flag
+	// that cannot strip it. A []byte marshals to a string; see below.
+	var withNull string
 	if k == kindSlice || k == kindArray {
 		if text, err := serializeList(v, nil); err == nil {
-			if _, err := splitList(text); err == nil {
+			switch _, err := splitList(text); {
+			case err == nil:
 				return slPfx() + text, true
+			case errors.Is(err, errNullElement):
+				withNull = slPfx() + text
 			}
 		}
 	}
@@ -325,6 +330,16 @@ func (mvs *mapValueSource) Lookup() (string, bool) {
 		// "1e+06", which integer flags cannot parse.
 		if rv.CanFloat() {
 			return strconv.FormatFloat(rv.Float(), 'f', -1, rv.Type().Bits()), true
+		}
+		// JSON has a []byte as one base64 string, but it is a list like any
+		// other.
+		if isBytes(rv) {
+			text, _ := serializeElements(rv, nil) // a byte is always a number
+			return slPfx() + text, true
+		}
+		// Lookup can't return an error, so the flag reports the null element.
+		if withNull != "" {
+			return withNull, true
 		}
 	}
 

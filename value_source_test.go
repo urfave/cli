@@ -218,6 +218,26 @@ func TestValueSourceFileNumberPerLine(t *testing.T) {
 	assert.Equal(t, []int{80, 443}, cmd.IntSlice("ports"))
 }
 
+// Nor does it add an empty string. Other white space is part of a string.
+func TestValueSourceFileStringPerLine(t *testing.T) {
+	for content, want := range map[string][]string{
+		"a\n b \n": {"a", " b "},
+		"a\nb":     {"a", "b"},
+		"a\n\n":    {"a", ""},
+		"\n":       {},
+	} {
+		t.Run(content, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "names")
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+			cmd := &Command{SliceFlagSeparator: "\n", Flags: []Flag{&StringSliceFlag{Name: "names", Sources: Files(path)}}}
+			mustRun(t, cmd)
+			assert.Equal(t, want, cmd.StringSlice("names"))
+			assert.Equal(t, len(want) > 0, cmd.IsSet("names"))
+		})
+	}
+}
+
 // Nor does it add an empty pair to a map. Other white space is part of a value.
 func TestValueSourceFilePairPerLine(t *testing.T) {
 	tests := []struct {
@@ -339,10 +359,15 @@ func (formatterFloat) Format(s fmt.State, _ rune) { fmt.Fprint(s, "formatter") }
 func (stringerFloat) String() string              { return "stringer" }
 func (errorFloat) Error() string                  { return "error" }
 
+type formattedBytes []byte
+
+func (formattedBytes) String() string { return "5,6" }
+
 func TestValueSourceMapValue(t *testing.T) {
 	// A slice flag gets its elements in a serialized form, which must keep them.
 	tricky := []string{"a,b", `he said "hi"`, `back\slash`, "emoji 🎉", "", "[brackets]", "line\nbreak", "tab\there"}
 	type point struct{ X int }
+	type percentiles []uint8
 	type limit float64
 	type ratio float32
 
@@ -368,6 +393,11 @@ func TestValueSourceMapValue(t *testing.T) {
 
 		{"ints", &IntSliceFlag{Name: "f", Sources: mapSourceValue([]any{80, 443})}, []int{80, 443}},
 		{"array", &IntSliceFlag{Name: "f", Sources: mapSourceValue([2]int{80, 443})}, []int{80, 443}},
+		{"bytes to a byte slice", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue([]uint8{0, 10, 255}), Config: IntegerConfig{Base: 2}}, []uint8{0, 10, 255}},
+		{"bytes to ints", &IntSliceFlag{Name: "f", Sources: mapSourceValue([]uint8{50, 90})}, []int{50, 90}},
+		{"named byte slice", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue(percentiles{50, 90, 99})}, []uint8{50, 90, 99}},
+		{"byte slice with a String method", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue(formattedBytes{1, 2})}, []uint8{5, 6}},
+		{"empty byte slice", &Uint8SliceFlag{Name: "f", Sources: mapSourceValue([]byte{}), Value: []byte{1}}, []byte{}},
 		{"strings", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]string{"x", "y"})}, []string{"x", "y"}},
 		{"special characters", &StringSliceFlag{Name: "f", Sources: mapSourceValue(tricky)}, tricky},
 		{"empty list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]any{})}, []string{}},
@@ -377,8 +407,8 @@ func TestValueSourceMapValue(t *testing.T) {
 
 		// The internal form of a list must not reach a flag that can't read it.
 		{"list to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]string{"x", "y"})}, "x,y"},
-		{"bytes to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, "[1 2]"},
-		{"bytes to a list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, []string{"[1 2]"}},
+		{"bytes to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, "1,2"},
+		{"bytes to a list", &StringSliceFlag{Name: "f", Sources: mapSourceValue([]byte{1, 2})}, []string{"1", "2"}},
 		{"structs to a scalar", &StringFlag{Name: "f", Sources: mapSourceValue([]any{point{1}})}, "[{X:1}]"},
 	}
 	for _, tt := range tests {
@@ -441,6 +471,55 @@ func TestValueSourceMapSeparator(t *testing.T) {
 	assert.Equal(t, []int{80, 443}, disabled.IntSlice("ports"))
 }
 
+// Each element of a list is one pair of a map flag, whatever separates the pairs
+// on the command line.
+func TestValueSourceMapListToMap(t *testing.T) {
+	pairs := []any{"a=1,2", "b=3"}
+	want := map[string]string{"a": "1,2", "b": "3"}
+
+	tests := []struct {
+		name  string
+		cmd   Command
+		value any
+		want  map[string]string
+	}{
+		{"default separator", Command{}, pairs, want},
+		{"custom separator", Command{SliceFlagSeparator: ";"}, pairs, want},
+		{"disabled separator", Command{DisableSliceFlagSeparator: true}, pairs, want},
+		{"custom key-value separator", Command{MapFlagKeyValueSeparator: ":"}, []string{"a:1", "b:x=y"}, map[string]string{"a": "1", "b": "x=y"}},
+		{"array", Command{SliceFlagSeparator: ";"}, [2]string{"a=1;2", "b=3"}, map[string]string{"a": "1;2", "b": "3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cmd.Flags = []Flag{&StringMapFlag{Name: "f", Value: map[string]string{"default": ""}, Sources: mapSourceValue(tt.value)}}
+			mustRun(t, &tt.cmd)
+			assert.Equal(t, tt.want, tt.cmd.StringMap("f"))
+		})
+	}
+
+	t.Run("no pairs", func(t *testing.T) {
+		for _, value := range []any{[]string{}, []string{""}, []string{" "}} {
+			cmd := &Command{Flags: []Flag{&StringMapFlag{Name: "f", Value: map[string]string{"a": "b"}, Sources: mapSourceValue(value)}}}
+			mustRun(t, cmd)
+			assert.Equal(t, map[string]string{"a": "b"}, cmd.StringMap("f"))
+			assert.False(t, cmd.IsSet("f"))
+		}
+	})
+
+	t.Run("replaces earlier pairs", func(t *testing.T) {
+		list, _ := mapSourceValue([]string{"b=2"}).Chain[0].Lookup()
+		f := &StringMapFlag{Name: "f"}
+		require.NoError(t, f.Set("f", "a=1"))
+		require.NoError(t, f.Set("f", list))
+		assert.Equal(t, map[string]string{"b": "2"}, f.Get())
+	})
+
+	t.Run("malformed pair", func(t *testing.T) {
+		_, err := run(t, &Command{Flags: []Flag{&StringMapFlag{Name: "f", Sources: mapSourceValue([]any{"a=1", "b"})}}})
+		assert.EqualError(t, err, `could not parse "a=1,b" as map[string]string value from key "key" from map source "config" for flag f: item "b" is missing separator "="`)
+	})
+}
+
 func TestValueSourceMapListError(t *testing.T) {
 	base2 := IntegerConfig{Base: 2}
 	tests := []struct {
@@ -459,7 +538,31 @@ func TestValueSourceMapListError(t *testing.T) {
 			"nil element",
 			&IntSliceFlag{Name: "f", Value: []int{7}, Sources: mapSourceValue([]any{80, nil})},
 			[]int{7},
-			`parsing "[80 <nil>]": invalid syntax`,
+			`could not parse "[80,null]" as []int value from key "key" from map source "config" for flag f: could not decode serialized list: null element in "[80,null]"`,
+		},
+		{
+			"nil element of a string list",
+			&StringSliceFlag{Name: "f", Value: []string{"b"}, Sources: mapSourceValue([]any{"a", nil})},
+			[]string{"b"},
+			`null element in "[\"a\",null]"`,
+		},
+		{
+			"nil pointer as an element",
+			&StringSliceFlag{Name: "f", Value: []string{"b"}, Sources: mapSourceValue([]*string{nil})},
+			[]string{"b"},
+			`null element in "[null]"`,
+		},
+		{
+			"nil element of a list for a map",
+			&StringMapFlag{Name: "f", Value: map[string]string{"b": "2"}, Sources: mapSourceValue([]any{"a=1", nil})},
+			map[string]string{"b": "2"},
+			`null element in "[\"a=1\",null]"`,
+		},
+		{
+			"nil element of a list for a single value",
+			&StringFlag{Name: "f", Value: "b", Sources: mapSourceValue([]any{"a", nil})},
+			"b",
+			`null element in "[\"a\",null]"`,
 		},
 		// 1000 doesn't fit, but as binary text it would be 8.
 		{

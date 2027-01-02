@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -452,6 +453,43 @@ func TestArgumentErrorKeepsValue(t *testing.T) {
 	})
 }
 
+func TestPositionalArgumentParseError(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		arg   Argument
+		input []string
+		cause error
+	}{
+		{"single", &Int8Arg{Name: "level"}, []string{"128"}, strconv.ErrRange},
+		{"multiple", &Int8Args{Name: "level", Max: -1}, []string{"5", "bad"}, strconv.ErrSyntax},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &Command{Arguments: []Argument{tt.arg}, Action: noop}
+			_, err := run(t, cmd, tt.input...)
+			require.ErrorIs(t, err, tt.cause)
+
+			var numErr *strconv.NumError
+			require.ErrorAs(t, err, &numErr)
+			assert.Equal(t, tt.input[len(tt.input)-1], numErr.Num)
+			assert.EqualError(t, err, "invalid value "+strconv.Quote(numErr.Num)+" for argument level: "+numErr.Error())
+		})
+	}
+}
+
+func TestPositionalArgumentExitCode(t *testing.T) {
+	codes := captureExit(t)
+	out := captureErrWriter(t)
+	cause := Exit("choose another label", 64)
+	arg := &ArgumentBase[Value, NoConfig, genericValue]{
+		Name: "label", Value: &genericStub{setErr: cause},
+	}
+
+	_, err := run(t, &Command{Arguments: []Argument{arg}, Action: noop}, "reserved")
+	require.ErrorIs(t, err, cause)
+	assert.Equal(t, []int{64}, *codes)
+	assert.Equal(t, "invalid value \"reserved\" for argument label: choose another label\n", out.String())
+}
+
 func TestArgumentOnUsageError(t *testing.T) {
 	var got []string
 	handled := errors.New("handled")
@@ -468,6 +506,67 @@ func TestArgumentOnUsageError(t *testing.T) {
 
 	require.ErrorIs(t, err, handled)
 	assert.Equal(t, []string{"sufficient count of arg names not provided, given 1 expected 2"}, got)
+}
+
+func TestArgumentErrorWithoutName(t *testing.T) {
+	required := &StringArg{Required: true}
+	tests := []struct {
+		name      string
+		arguments []Argument
+		args      []string
+		want      string
+	}{
+		{name: "required", arguments: []Argument{required}, want: "Required argument not set"},
+		{name: "all required", arguments: []Argument{required, required}, want: "Required arguments not set"},
+		{
+			name:      "one of the required has a name",
+			arguments: []Argument{&StringArg{Name: "first", Required: true}, required},
+			want:      "Required arguments not set",
+		},
+		{
+			// The list takes the value, so only parsing the arguments finds the error.
+			name:      "required after a list",
+			arguments: []Argument{&StringArgs{Max: -1}, required},
+			args:      []string{"a"},
+			want:      "Required argument not set",
+		},
+		{
+			name:      "invalid value",
+			arguments: []Argument{&IntArg{}},
+			args:      []string{"x"},
+			want:      `invalid value "x" for argument: ` + errParseInt.Error(),
+		},
+		{
+			name:      "invalid value in a list",
+			arguments: []Argument{&IntArgs{Max: -1}},
+			args:      []string{"1", "x"},
+			want:      `invalid value "x" for argument: ` + errParseInt.Error(),
+		},
+		{
+			name:      "no maximum",
+			arguments: []Argument{&StringArgs{}},
+			args:      []string{"a"},
+			want:      "args has max 0, not parsing argument",
+		},
+		{
+			name:      "minimum above the maximum",
+			arguments: []Argument{&StringArgs{Min: 2, Max: 1}},
+			args:      []string{"a"},
+			want:      "args has min[2] > max[1], not parsing argument",
+		},
+		{
+			name:      "too few given",
+			arguments: []Argument{&StringArgs{Min: 2, Max: 2}},
+			args:      []string{"a"},
+			want:      "sufficient count of arg not provided, given 1 expected 2",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := run(t, &Command{Arguments: tt.arguments, Action: noop}, tt.args...)
+			assert.EqualError(t, err, tt.want)
+		})
+	}
 }
 
 func TestArgumentUsage(t *testing.T) {
@@ -493,6 +592,11 @@ func TestArgumentUsage(t *testing.T) {
 		{name: "list with a negative minimum", argument: &IntArgs{Name: "n", Min: -1, Max: -1}, want: "[n ...]"},
 		{name: "list with a negative minimum, at most one", argument: &IntArgs{Name: "n", Min: -1, Max: 1}, want: "[n]"},
 		{name: "list with usage text", argument: &IntArgs{Name: "n", Max: 1, UsageText: "[numbers]"}, want: "[numbers]"},
+		{name: "optional without a name", argument: &IntArg{}, want: "[argument]"},
+		{name: "required without a name", argument: &IntArg{Required: true}, want: "argument"},
+		{name: "any arguments", argument: AnyArguments[0], want: "[argument ...]"},
+		{name: "list of one or more without a name", argument: &IntArgs{Min: 1, Max: -1}, want: "argument [argument ...]"},
+		{name: "list without a name, at most one", argument: &IntArgs{Max: 1}, want: "[argument]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

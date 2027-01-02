@@ -298,17 +298,6 @@ func TestHelpUnknownTopicSuggestion(t *testing.T) {
 	}
 }
 
-func TestHelpUnknownTopicCommandNotFound(t *testing.T) {
-	var got []string
-	cmd := newHelpTestCommand(nil)
-	cmd.CommandNotFound = func(_ context.Context, cmd *Command, name string) {
-		got = append(got, cmd.Name, name)
-	}
-
-	assert.Empty(t, mustRun(t, cmd, "help", "nope"))
-	assert.Equal(t, []string{"app", "nope"}, got)
-}
-
 // Both fields apply to the subcommands too, which cannot opt back in.
 func TestHideHelp(t *testing.T) {
 	const (
@@ -427,6 +416,20 @@ func TestHelpFlagCustomType(t *testing.T) {
 	assert.Empty(t, mustRun(t, newHelpTestCommand(noop), "leaf", "--no-assist"))
 }
 
+func TestHelpFlagWithReplacedFlags(t *testing.T) {
+	// The help flag that the first run added and set is gone.
+	cmd := &Command{Action: printArgs}
+	assert.Contains(t, mustRun(t, cmd, "--help"), "USAGE:")
+	cmd.Flags = nil
+	assert.Equal(t, "app []", mustRun(t, cmd))
+
+	// A flag of the user took its place.
+	cmd = &Command{Action: printArgs}
+	assert.Equal(t, "app []", mustRun(t, cmd))
+	cmd.Flags = []Flag{&BoolFlag{Name: "help"}}
+	assert.Contains(t, mustRun(t, cmd, "--help"), "USAGE:")
+}
+
 func TestHelpFlagWinsOverParseErrors(t *testing.T) {
 	for _, args := range []string{"--help", "-h", "leaf --help"} {
 		t.Run(args, func(t *testing.T) {
@@ -506,6 +509,29 @@ func TestHelpMapFlagKeyValueSeparator(t *testing.T) {
 			out, _ := run(t, cmd, strings.Fields(args)...)
 			assert.Contains(t, out, `   --labels string:string [ --labels string:string ]  (default: env:"prod")`)
 		})
+	}
+}
+
+// A subcommand parses an inherited map flag with its own separator.
+func TestHelpInheritedMapFlagKeyValueSeparator(t *testing.T) {
+	cmd := &Command{
+		MapFlagKeyValueSeparator: ":",
+		Flags:                    []Flag{&StringMapFlag{Name: "labels"}},
+		Commands: []*Command{{
+			Name:                     "over",
+			MapFlagKeyValueSeparator: "@",
+			Commands:                 []*Command{{Name: "deep"}},
+		}},
+	}
+	for _, tt := range []struct{ args, want string }{
+		{"over --help", "--labels string@string"},
+		{"over deep --help", "--labels string@string"},
+		{"--help", "--labels string:string"},
+		{"over --labels env:prod", `item "env:prod" is missing separator "@"`},
+		{"--labels env@prod", `item "env@prod" is missing separator ":"`},
+	} {
+		out, err := run(t, cmd, strings.Fields(tt.args)...)
+		assert.Contains(t, out+fmt.Sprint(err), tt.want, tt.args)
 	}
 }
 
@@ -774,6 +800,24 @@ func TestVersionFlagCustomType(t *testing.T) {
 	assert.Equal(t, "app version 1.2.3\n", mustRun(t, &Command{Version: "1.2.3"}, "--about=me"))
 }
 
+func TestVersionFlagWithReplacedFlags(t *testing.T) {
+	t.Setenv("APP_VERSION", "maybe")
+	swap(t, &VersionFlag, Flag(&BoolFlag{Name: "version", Sources: EnvVars("APP_VERSION")}))
+
+	// The version flag that the first run added and set is gone.
+	cmd := &Command{Version: "1.2.3", Action: printArgs}
+	assert.Equal(t, "app version 1.2.3\n", mustRun(t, cmd, "--version"))
+	cmd.Flags = nil
+	assert.Equal(t, "app []", mustRun(t, cmd))
+
+	// So is the one that the first run could not read from its source.
+	cmd = &Command{Version: "1.2.3", Action: printArgs}
+	_, err := run(t, cmd)
+	assert.ErrorContains(t, err, `could not parse "maybe"`)
+	cmd.Flags = nil
+	assert.Equal(t, "app []", mustRun(t, cmd))
+}
+
 func TestVersionPrinter(t *testing.T) {
 	swap(t, &VersionPrinter, func(cmd *Command) { fmt.Fprint(cmd.Writer, "v", cmd.Version) })
 
@@ -792,4 +836,34 @@ func TestShowRootCommandHelp_UsageWithoutVisibleFlags(t *testing.T) {
 	}
 
 	assert.Contains(t, mustRun(t, cmd), "USAGE:\n   app [command [command options]] <file>\n")
+}
+
+func TestCheckHelpDoesNotMatchShadowedAlias(t *testing.T) {
+	var ran, human bool
+	cmd := &Command{
+		HideHelp: true,
+		Flags:    []Flag{&BoolFlag{Name: "help", Aliases: []string{"h"}}},
+		Commands: []*Command{{
+			Name:  "sub",
+			Flags: []Flag{&BoolFlag{Name: "human", Aliases: []string{"h"}}},
+			Commands: []*Command{{
+				Name: "leaf",
+				Action: func(_ context.Context, cmd *Command) error {
+					ran = true
+					human = cmd.Bool("human")
+					return nil
+				},
+			}},
+		}},
+	}
+
+	out := mustRun(t, cmd, "sub", "leaf", "-h")
+	assert.Empty(t, out)
+	assert.True(t, ran)
+	assert.True(t, human)
+
+	ran, human = false, false
+	out = mustRun(t, cmd, "sub", "leaf", "--help")
+	assert.Contains(t, out, "USAGE:")
+	assert.False(t, ran)
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +26,13 @@ type formattedExit struct {
 }
 
 func (e formattedExit) ExitCode() int { return e.code }
+
+type multiExit struct {
+	MultiError
+	code int
+}
+
+func (e multiExit) ExitCode() int { return e.code }
 
 // asError has no Unwrap method, only its own As method.
 type asError struct{ error }
@@ -159,6 +165,30 @@ func TestHandleExitCoder(t *testing.T) {
 			wantOutput: "formatted a\nformatted b\n",
 		},
 		{
+			name:       "multi error keeps its own exit code",
+			err:        multiExit{newMultiError(Exit("a", 3)), 75},
+			wantCodes:  []int{75},
+			wantOutput: "a\n",
+		},
+		{
+			name:       "nested multi error keeps its own exit code",
+			err:        newMultiError(Exit("action", 0), multiExit{newMultiError(Exit("cleanup", 3)), 75}),
+			wantCodes:  []int{75},
+			wantOutput: "action\ncleanup\n",
+		},
+		{
+			name:       "multi error with an empty message",
+			err:        newMultiError(Exit("", 2), errors.New("after")),
+			wantCodes:  []int{2},
+			wantOutput: "after\n",
+		},
+		{
+			name:       "multi error with a nil error",
+			err:        newMultiError(errors.New("a"), nil, Exit("b", 3)),
+			wantCodes:  []int{3},
+			wantOutput: "a\nb\n",
+		},
+		{
 			name:       "nested multi error without an exit coder",
 			err:        newMultiError(Exit("a", 75), newMultiError(errors.New("b"), errors.New("c"))),
 			wantCodes:  []int{75},
@@ -231,6 +261,24 @@ func TestHandleExitCoder(t *testing.T) {
 			wantOutput: "a\nb\nc\n",
 		},
 		{
+			name:       "wrapped multi error without an exit coder",
+			err:        fmt.Errorf("deploy: %w", newMultiError(errors.New("a"), errors.New("b"))),
+			wantCodes:  []int{1},
+			wantOutput: "deploy: a\nb\n",
+		},
+		{
+			name:       "multi error without an exit coder in joined errors",
+			err:        errors.Join(newMultiError(errors.New("a"), errors.New("b")), errors.New("c")),
+			wantCodes:  []int{1},
+			wantOutput: "a\nb\nc\n",
+		},
+		{
+			name:       "multi error without an exit coder found by a custom As method",
+			err:        asError{newMultiError(errors.New("a"), errors.New("b"))},
+			wantCodes:  []int{1},
+			wantOutput: "a\nb\n",
+		},
+		{
 			name:       "last exit code of a multi error wrapped with another error",
 			err:        fmt.Errorf("%w: %w", errors.New("deploy"), zeroThenThree),
 			wantCodes:  []int{3},
@@ -292,13 +340,4 @@ func TestMultiErrorFromRun(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 7, exitErr.ExitCode())
 	assert.Equal(t, []int{7}, *codes)
-}
-
-func TestMultiErrorFromTimestampLayouts(t *testing.T) {
-	f := &TimestampFlag{
-		Name:   "date",
-		Config: TimestampConfig{Layouts: []string{time.RFC3339, time.DateOnly}},
-	}
-
-	assert.ErrorAs(t, f.Set("date", "tomorrow"), new(*time.ParseError))
 }

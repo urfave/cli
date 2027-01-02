@@ -252,6 +252,20 @@ OPTIONS:
 `,
 		},
 		{
+			name: "any arguments",
+			cmd:  &Command{Commands: []*Command{{Name: "run", Arguments: AnyArguments}}},
+			args: []string{"run", "--help"},
+			want: `NAME:
+   app run
+
+USAGE:
+   app run [options] [argument ...]
+
+OPTIONS:
+   --help, -h  show help
+`,
+		},
+		{
 			name: "command categories",
 			cmd: &Command{
 				HideHelp: true,
@@ -784,7 +798,7 @@ OPTIONS:
 `,
 		},
 		{
-			// Mutually exclusive flags have the category of their group.
+			// Mutually exclusive flags have the category of their group, if it has one.
 			name: "flag categories are not wrapped",
 			cmd: &Command{
 				Usage: "example",
@@ -795,7 +809,7 @@ OPTIONS:
 				},
 				MutuallyExclusiveFlags: []MutuallyExclusiveFlags{
 					{Category: "cat1", Flags: [][]Flag{{&StringFlag{Name: "m1", Category: "overridden"}}}},
-					{Flags: [][]Flag{{&StringFlag{Name: "m2", Category: "ignored"}}}},
+					{Flags: [][]Flag{{&StringFlag{Name: "m2", Category: "cat2"}}}},
 				},
 			},
 			args: []string{"help"},
@@ -808,13 +822,16 @@ USAGE:
 GLOBAL OPTIONS:
    --[no-]bf      (default: false)
    --help, -h     show help
-   --m2 string    
    --strd string  
 
    cat1
 
    --intd int, --altd1 int, --altd2 int  (default: 0)
    --m1 string                           
+
+   cat2
+
+   --m2 string  
 `,
 		},
 	}

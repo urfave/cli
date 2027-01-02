@@ -392,6 +392,25 @@ func TestRunFlagActionError(t *testing.T) {
 	assert.Equal(t, errFirst, err)
 }
 
+func TestRunFlagActionAfterBeforeReplacesFlag(t *testing.T) {
+	var got []string
+	flag := func(id string) Flag {
+		return &StringFlag{Name: "flag", Action: func(_ context.Context, _ *Command, v string) error {
+			got = append(got, id+": "+v)
+			return nil
+		}}
+	}
+	mustRun(t, &Command{
+		Flags: []Flag{flag("parsed")},
+		Before: func(ctx context.Context, cmd *Command) (context.Context, error) {
+			cmd.Flags[0] = flag("replacement")
+			return ctx, nil
+		},
+		Action: noop,
+	}, "--flag=x")
+	assert.Equal(t, []string{"parsed: x"}, got)
+}
+
 func TestRunFlagActionOfLocalFlags(t *testing.T) {
 	tests := []struct {
 		args []string
@@ -1358,6 +1377,10 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 		{name: "trailing newline", input: "a\n", want: []string{"a"}},
 		{name: "trailing whitespace", input: "a \t\r\n\u2003", want: []string{"a"}},
 		{name: "lines", input: "a\n\nb\n", want: []string{"a", "b"}},
+		{name: "non-UTF-8 filename", input: "caf\xe9.txt\n", want: []string{"caf\xe9.txt"}},
+		{name: "quoted non-UTF-8 filename", input: "\"caf\xe9 notes.txt\"", want: []string{"caf\xe9 notes.txt"}},
+		{name: "incomplete rune at EOF", input: "a\xe2\x82", want: []string{"a\xe2\x82"}},
+		{name: "valid Unicode", input: "café-\uFFFD.txt", want: []string{"café-\uFFFD.txt"}},
 		{name: "after the command line", input: "a", args: []string{"", "b"}, want: []string{"", "b", "a"}},
 		{name: "quotes", input: `"a b" c`, want: []string{"a b", "c"}},
 		{name: "quoted newline", input: "\"a\n  b\"", want: []string{"a\n  b"}},
@@ -1390,6 +1413,18 @@ func TestRunReadArgsFromStdin(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestRunReadArgsFromStdinWithoutProgramName(t *testing.T) {
+	cmd := &Command{
+		ReadArgsFromStdin: true,
+		Reader:            strings.NewReader("--dry-run report.csv"),
+		Flags:             []Flag{&BoolFlag{Name: "dry-run"}},
+		Action:            noop,
+	}
+	require.NoError(t, cmd.Run(t.Context(), nil))
+	assert.True(t, cmd.Bool("dry-run"))
+	assert.Equal(t, []string{"report.csv"}, cmd.Args().Slice())
 }
 
 func TestRunReadArgsFromStdinKeepsArguments(t *testing.T) {
@@ -1462,6 +1497,7 @@ func TestRunReadFlagsFromStdin(t *testing.T) {
 			want:  `100 100.1 ["a" "b\n  c\nd"]`,
 		},
 		{name: "quoted value", input: `--strings="a b" --strings=c`, want: `0 0 ["a b" "c"]`},
+		{name: "non-UTF-8 flag value", input: "--strings=\"caf\xe9 notes.txt\"", want: `0 0 ["caf\xe9 notes.txt"]`},
 		{name: "empty quoted value before a flag", input: `--strings "" --int=100`, want: `100 0 [""]`},
 		{name: "double dash", input: "--int 100 --\n--float 100.1 --strings a", want: `100 0 []`},
 		{name: "unclosed quote", input: "--strings\n\"\na\n", want: `0 0 ["a"]`},
@@ -1497,7 +1533,7 @@ func TestRunReadFlagsFromStdin(t *testing.T) {
 
 func TestRunReadArgsFromStdinError(t *testing.T) {
 	errRead := errors.New("read failed")
-	for _, input := range []string{"", "a", "a\n"} {
+	for _, input := range []string{"", "a", "a\n", "a\xe2\x82"} {
 		t.Run(strconv.Quote(input), func(t *testing.T) {
 			out, err := run(t, &Command{
 				ReadArgsFromStdin: true,

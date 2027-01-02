@@ -24,12 +24,23 @@ Register-ArgumentCompleter -Native -CommandName $name -ScriptBlock {
         return
     }
     $arguments = @($words | Select-Object -Skip 1) + '--generate-shell-completion'
-    & $words[0] @arguments | ForEach-Object {
+    # Hide what the app writes to stderr. Windows PowerShell 5.1 turns redirected
+    # stderr into errors, which would stop the completion if the user's
+    # $ErrorActionPreference is 'Stop' and be added to $Error, so ignore them.
+    & {
+        $ErrorActionPreference = 'Ignore'
+        & $words[0] @arguments 2>$null
+    } | ForEach-Object {
         $parts = $_ -split '(?<!\\):', 2
         $completion = ($parts[0] -replace '\\:', ':').Trim()
+        if (-not $completion) {
+            return
+        }
+        $description = ''
         if ($parts.Count -eq 2) {
             $description = $parts[1].Trim()
-        } else {
+        }
+        if (-not $description) {
             $description = $completion
         }
         # PowerShell shows the results of a native completer as they are, so

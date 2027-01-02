@@ -49,13 +49,15 @@ Output the script to path/to/autocomplete/$COMMAND.ps1 and run it.
 func (cmd *Command) setupCompletion() {
 	if cmd.ShellComplete == nil {
 		cmd.ShellComplete = DefaultCompleteWithFlags
+		cmd.defaultShellComplete = true
 	}
 
 	configure := cmd.ConfigureShellCompletionCommand
 	if configure == nil && (cmd.parent != nil || !cmd.EnableShellCompletion) {
 		return
 	}
-	completionCommand := buildCompletionCommand(cmd.Name, cmp.Or(cmd.ShellCompletionCommandName, completionCommandName))
+	// The scripts complete the program, even if cmd is a subcommand.
+	completionCommand := buildCompletionCommand(cmd.Root().Name, cmp.Or(cmd.ShellCompletionCommandName, completionCommandName))
 	tracef("appending completionCommand (cmd=%[1]q)", cmd.Name)
 	cmd.appendCommand(completionCommand)
 	if configure != nil {

@@ -17,8 +17,8 @@ __%[1]s_split_words() {
     rest="${rest#*"${word}"}"
   done
 
-  # A command or flag name can contain ':', so join the pieces of the current word too
-  # if it has one, but keep --flag= apart from its value. Skip redirections.
+  # A name or an argument can contain these characters, so join the pieces of the current
+  # word too if it has one, but keep --flag= apart from its value. Skip redirections.
   if [[ -n "${current_word}" && "${rest}" == "${current_word}"* ]]; then
     local last=$((${#words_before_cursor[@]}-1)) flag=""
     word="${words_before_cursor[last]}${current_word}"
@@ -26,19 +26,53 @@ __%[1]s_split_words() {
       flag="${word%%%%=*}="
       word="${word#*=}"
     fi
-    if [[ "${word}" == *:* && "${word}" != *[\<\>]* ]]; then
+    if [[ "${word}" == *[@:=]* && "${word}" != *[\<\>]* ]]; then
       current_word="${word}"
       words_before_cursor=("${words_before_cursor[@]:0:last}" ${flag:+"${flag}"})
     fi
   fi
 }
 
-__%[1]s_build_completion_request() {
-  if [[ "${current_word}" == "-"* ]]; then
-    printf '%%s %%s --generate-shell-completion' "${words_before_cursor[*]}" "${current_word}"
+# Adds a word of the line to request, so that eval passes it on without running code in it.
+__%[1]s_add_to_request() {
+  # The start of the word that has only text, quotes and variables, which can't run code.
+  local var='[$][A-Za-z_][A-Za-z0-9_]*|[$][{][A-Za-z_][A-Za-z0-9_]*[}]'
+  local safe="^~?([^][:space:]\$\`\"'\\\\<>|&;(){}*?[!~#]|\\\\.|'[^']*'|\"([^\"\$\`\\\\]|\\\\.|${var})*\"|${var})*"
+  [[ "$1" =~ ${safe} ]]
+  local start="${BASH_REMATCH[0]}"
+  local rest="${1:${#start}}" literal
+  if [[ -z "${rest}" ]]; then
+    request+="${start} "
+  elif [[ "${rest}" == [\<\>]* && "${rest}" != ?"("* || "${rest}" == "&>"* ]]; then
+    # Leave out a redirection and its file descriptor. Its file name can be the next word.
+    [[ "${start}" == *[!0-9]* ]] && request+="${start} "
+    [[ "${rest}" != *[!\<\>\&\|]* ]] && skip=1
   else
-    printf '%%s --generate-shell-completion' "${words_before_cursor[*]}"
+    printf -v literal '%%q' "$1"
+    request+="${literal} "
   fi
+}
+
+# Sets request, which is local to the caller.
+__%[1]s_build_completion_request() {
+  local word skip=""
+  request=""
+  for word in "${words_before_cursor[@]}"; do
+    if [[ -n "${skip}" ]]; then
+      skip=""
+    else
+      __%[1]s_add_to_request "${word}"
+    fi
+  done
+  if [[ -n "${skip}" ]]; then
+    # The word being typed is the file of a redirection, which bash completes.
+    request=""
+    return
+  fi
+  if [[ "${current_word}" == "-"* ]]; then
+    __%[1]s_add_to_request "${current_word}"
+  fi
+  request+="--generate-shell-completion"
 }
 
 __%[1]s_bash_autocomplete() {
@@ -46,20 +80,21 @@ __%[1]s_bash_autocomplete() {
 
   if [[ "${words[0]}" != "source" ]]; then
     local cur opts
-    local request_comp current_word
+    local request current_word
     local -a words_before_cursor
 
     COMPREPLY=()
     __%[1]s_split_words
     cur="${current_word}"
-    # With a custom COMP_WORDBREAKS that keeps '=' inside the word, complete
-    # the value after the first '=' of a long flag instead of the whole token.
+    # If bash doesn't split the word at '=', complete the value of the flag.
+    local flag=""
     if [[ "${cur}" == -*=* ]]; then
+      flag="${cur%%%%=*}="
       cur="${cur#*=}"
     fi
 
-    request_comp="$(__%[1]s_build_completion_request)"
-    opts=$(eval "${request_comp}" 2>/dev/null)
+    __%[1]s_build_completion_request
+    opts=$(eval "${request}" 2>/dev/null)
 
     # Completion output lines use "token:description" format. Walk them once, keeping only
     # the entries that match the word being completed. This must stay linear in the number
@@ -104,8 +139,9 @@ __%[1]s_bash_autocomplete() {
     done <<< "${opts}"
 
     # COMP_TYPE=63 means Bash is listing matches (usually on second TAB).
+    local i
     if [[ "${COMP_TYPE:-}" == "63" && ${#matches[@]} -gt 0 ]]; then
-      local i padded
+      local padded
       for i in "${!matches[@]}"; do
         if [[ -n "${descriptions[i]}" ]]; then
           printf -v padded '%%-*s' "${longest}" "${matches[i]}"
@@ -115,13 +151,20 @@ __%[1]s_bash_autocomplete() {
         fi
       done
     else
-      # Readline replaces only the text after the last ':' when ':' is a word break,
-      # so leave the text before it out of the candidates.
-      local colon_prefix=""
-      if [[ "${cur}" == *:* && "${COMP_WORDBREAKS}" == *:* ]]; then
-        colon_prefix="${cur%%"${cur##*:}"}"
-      fi
-      COMPREPLY=("${matches[@]#"${colon_prefix}"}")
+      # Readline replaces only the text after the last word break, or from a '@' on, so
+      # leave the text before it out of the candidates.
+      local char start typed="${flag}${cur}" kept=""
+      for char in @ : =; do
+        start="${typed%%"${char}"*}${char}"
+        if [[ "${COMP_WORDBREAKS}" == *"${char}"* && "${typed}" == *"${char}"* && ${#start} -gt ${#kept} ]]; then
+          kept="${start}"
+        fi
+      done
+      kept="${kept%%@}"
+      for i in "${!matches[@]}"; do
+        token="${flag}${matches[i]}"
+        COMPREPLY+=("${token#"${kept}"}")
+      done
     fi
 
     return 0

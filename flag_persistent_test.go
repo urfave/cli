@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,6 +288,15 @@ func TestPersistentFlagChangesSource(t *testing.T) {
 			args:    []string{"--no-value", "sub", "leaf", "--config", "prod"},
 			want:    result{false, true},
 		},
+		{
+			name:    "text only in the old config",
+			configs: map[string]string{"dev": "DEBUG"},
+			flag: func(src ValueSourceChain) Flag {
+				return &TextFlag{Name: "value", Value: new(slog.LevelVar), Sources: src}
+			},
+			args: []string{"sub", "leaf", "--config", "prod"},
+			want: result{new(slog.LevelVar), false},
+		},
 	}
 
 	for _, tt := range tests {
@@ -349,6 +359,27 @@ func TestPersistentFlagChangesSourceCount(t *testing.T) {
 
 	assert.Equal(t, 1, count)
 	assert.Equal(t, 1, inverseCount)
+}
+
+// Another flag can count in the same BoolConfig.Count before the config is replaced.
+func TestPersistentFlagChangesSourceSharedCount(t *testing.T) {
+	var config string
+	var count int
+	src := NewValueSourceChain(configSource{&config, map[string]string{"dev": "true"}})
+
+	mustRun(t, &Command{
+		Flags: []Flag{
+			&StringFlag{Name: "config", Value: "dev", Destination: &config},
+			&BoolFlag{Name: "verbose", Sources: src, Config: BoolConfig{Count: &count}},
+		},
+		Commands: []*Command{{
+			Name:   "sub",
+			Flags:  []Flag{&BoolFlag{Name: "debug", Config: BoolConfig{Count: &count}}},
+			Action: noop,
+		}},
+	}, "sub", "--debug", "--config", "prod")
+
+	assert.Equal(t, 1, count)
 }
 
 // An environment variable or File doesn't depend on a flag, and a file such as
@@ -714,15 +745,88 @@ func TestShadowedGrandparentPersistentFlagNotInherited(t *testing.T) {
 	})
 }
 
+// embeddedStringFlag is a flag type of a user.
+type embeddedStringFlag struct{ StringFlag }
+
+// A nearer flag can take an alias of a flag, which is then known by its other
+// names only.
+func TestPersistentFlagWithoutShadowedAlias(t *testing.T) {
+	output := &StringFlag{Name: "output", Aliases: []string{"o", "out"}}
+	embedded := &embeddedStringFlag{StringFlag{Name: "format", Aliases: []string{"f"}}}
+	color := &BoolWithInverseFlag{Name: "color", Aliases: []string{"c", "paint"}}
+	trace := &BoolWithInverseFlag{Name: "trace"}
+	newCommand := func() (root, leaf *Command) {
+		leaf = &Command{Name: "add", HideHelp: true, ShellComplete: DefaultCompleteWithFlags, Action: noop}
+		return &Command{
+			Name:                  "app",
+			HideHelp:              true,
+			EnableShellCompletion: true,
+			Flags:                 []Flag{output, embedded, color, trace},
+			Commands: []*Command{{
+				Name:     "remote",
+				HideHelp: true,
+				Flags: []Flag{
+					&StringFlag{Name: "owner", Aliases: []string{"o"}},
+					&BoolFlag{Name: "force", Aliases: []string{"f"}},
+					&BoolFlag{Name: "count", Aliases: []string{"c"}},
+					&BoolFlag{Name: "no-trace"},
+				},
+				Commands: []*Command{leaf},
+			}},
+		}, leaf
+	}
+
+	t.Run("parser", func(t *testing.T) {
+		root, leaf := newCommand()
+		mustRun(t, root, "remote", "add", "--out", "json", "-o", "me")
+		assert.Equal(t, "json", leaf.String("output"))
+		assert.Equal(t, "me", leaf.String("owner"))
+	})
+
+	t.Run("help", func(t *testing.T) {
+		root, leaf := newCommand()
+		leaf.Action = func(_ context.Context, cmd *Command) error { return ShowSubcommandHelp(cmd) }
+		assert.Contains(t, mustRun(t, root, "remote", "add"), `GLOBAL OPTIONS:
+   --output string, --out string  
+   --format string                
+   --[no-]color, --paint          (default: false)
+   --trace                        (default: false)
+   --owner string, -o string      
+   --force, -f                    
+   --count, -c                    
+   --no-trace                     
+`)
+		// Outside of that help, all names count.
+		assert.Equal(t, "--output string, -o string, --out string\t", output.String())
+		assert.Equal(t, "--[no-]color, -c, --paint\t(default: false)", color.String())
+	})
+
+	t.Run("completion", func(t *testing.T) {
+		root, _ := newCommand()
+		assert.Equal(t, "--output\n--owner\n", mustRun(t, root, "remote", "add", "--o", completionFlag))
+		assert.Equal(t, "--trace\n", mustRun(t, root, "remote", "add", "--t", completionFlag))
+		assert.Equal(t, "--no-color\n--no-trace\n", mustRun(t, root, "remote", "add", "--no", completionFlag))
+	})
+
+	t.Run("fish", func(t *testing.T) {
+		root, _ := newCommand()
+		script, err := root.ToFishCompletion()
+		require.NoError(t, err)
+		assert.Contains(t, script, "__fish_app_seen_subcommand_from add' -f -l output -l out -r\n")
+		assert.Contains(t, script, "__fish_app_seen_subcommand_from add' -f -l owner -s o -r\n")
+	})
+}
+
 func TestPersistentFlagsNearestFirst(t *testing.T) {
 	level, name := &StringFlag{Name: "level"}, &StringFlag{Name: "name"}
 	root := &Command{Name: "app", Flags: []Flag{level}}
 	sub := &Command{Name: "sub", Flags: []Flag{name}, parent: root}
 	leaf := &Command{Name: "leaf", parent: sub}
 
-	for owner, f := range leaf.persistentFlags() {
-		assert.Equal(t, sub, owner)
-		assert.Equal(t, name, f)
-		break
-	}
+	var got []Flag
+	leaf.eachPersistentFlag(func(owner *Command, f Flag) {
+		assert.Contains(t, owner.Flags, f)
+		got = append(got, f)
+	})
+	assert.Equal(t, []Flag{name, level}, got)
 }

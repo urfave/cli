@@ -149,7 +149,15 @@ func suggestFlag(flags []Flag, provided string, hideHelp bool) string {
 	first := min(1, len(flags))
 	consider(flags[:first]...)
 	if !hideHelp && HelpFlag != nil {
-		consider(HelpFlag)
+		// The flags of a command that is set up include its help flag, or the
+		// flag of the user that took the name.
+		help := findFlag(flags, firstName(HelpFlag))
+		if help == nil {
+			help = withFreeNames(HelpFlag, newFlagNameSet(flags))
+		}
+		if help != nil {
+			consider(help)
+		}
 	}
 	consider(flags[first:]...)
 	if best.name == "" {

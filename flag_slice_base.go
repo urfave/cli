@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -23,8 +24,8 @@ func NewSliceBase[T any, C any, VC ValueCreator[T, C]](defaults ...T) *SliceBase
 	return &SliceBase[T, C, VC]{&defaults, newMultiValue[T, C, VC](c)}
 }
 
-func (i *SliceBase[T, C, VC]) setMultiValueParsingConfig(c multiValueParsingConfig) {
-	i.elems.config = c
+func (i *SliceBase[T, C, VC]) useSeparatorsOf(cmd *Command) {
+	i.elems.command = cmd
 }
 
 // Set parses the value and appends it to the list of values
@@ -52,8 +53,7 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	if i.elems.hasBeenSet {
 		parsed = *i.slice
 	}
-	tracef("splitting slice value %[1]q with %+[2]v", value, i.elems.config)
-	for _, s := range i.elems.config.split(value) {
+	for _, s := range i.elems.command.splitElements(value) {
 		elem, err := i.elems.parse(s)
 		if err != nil {
 			return err
@@ -66,13 +66,30 @@ func (i *SliceBase[T, C, VC]) Set(value string) error {
 	return nil
 }
 
+// rollback returns a function that undoes every Set after it. An append can write
+// to the spare capacity of the slice, which the caller can see through a longer
+// one.
+func (i *SliceBase[T, C, VC]) rollback() func() {
+	before, list := *i, i.Value()
+	spare := list[len(list):cap(list)]
+	saved := slices.Clone(spare)
+	return func() {
+		copy(spare, saved)
+		*i = before
+		if i.slice != nil {
+			*i.slice = list
+		}
+	}
+}
+
 func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
+	s = compactJSON(s)
 	// JSON has a list of bytes as a base64 string. Arrays from value sources
 	// still need the element parser below.
 	var parsed []T
 	if isBytes(reflect.ValueOf(parsed)) {
-		if tok := compactJSON(s); isString(tok) {
-			err := decodeScalar(tok, &parsed)
+		if isString(s) {
+			err := decodeScalar(s, &parsed)
 			return parsed, err
 		}
 	}
@@ -87,7 +104,7 @@ func (i *SliceBase[T, C, VC]) deserialize(s string) ([]T, error) {
 		// IntegerConfig.Base) cannot re-read a decimal token in another base.
 		var elem T
 		if !isString(tok) {
-			err := decodeScalar(strings.TrimSpace(tok), &elem)
+			err := decodeScalar(tok, &elem)
 			if err == nil {
 				parsed = append(parsed, elem)
 				continue

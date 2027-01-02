@@ -95,6 +95,12 @@ type sourceFlag interface {
 	resetSource() (bool, error)
 }
 
+// restorableFlag is implemented by flags that can parse into an object of the
+// caller, which outlives a run.
+type restorableFlag interface {
+	restoreValue()
+}
+
 // Flag is a common interface related to parsing flags in cli.
 // For more advanced flag parsing techniques, it is recommended that
 // this interface be implemented.

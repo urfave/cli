@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -37,6 +38,7 @@ var (
 	errNotFinite = errors.New("not a finite number")
 
 	errUnterminated = errors.New("unterminated string")
+	errNullElement  = errors.New("null element")
 )
 
 type jsonMarshaler interface{ MarshalJSON() ([]byte, error) }
@@ -232,7 +234,12 @@ func serializeList(list any, nested func(i int) string) (string, error) {
 		// nil, or bytes in base64
 		return string(text), nil
 	}
+	return serializeElements(v, nested)
+}
 
+// serializeElements is serializeList for a list without a JSON of its own. It
+// writes bytes as numbers.
+func serializeElements(v reflect.Value, nested func(i int) string) (string, error) {
 	b := []byte{'['}
 	for i := range v.Len() {
 		if i > 0 {
@@ -325,11 +332,11 @@ func splitList(s string) ([]string, error) {
 			return nil, errList("%w in %q", err, s)
 		case err != nil:
 			return nil, errList("%w", err)
-		case tok == "":
+		case tok == "" || after == ",":
 			return nil, errList("empty element in %q", s)
 		case tok == "null":
-			return nil, errList("null element in %q", s)
-		case after != "" && after[0] != ',':
+			return nil, errList("%w in %q", errNullElement, s)
+		case after != "" && after[0] != ',' || !isString(tok) && !isBare(tok):
 			return nil, errList("%q is not a JSON array", s)
 		}
 		if _, err := tokenText(tok); err != nil {
@@ -384,7 +391,42 @@ func tokenText(tok string) (string, error) {
 	if !isString(tok) {
 		return tok, nil
 	}
-	return strconv.Unquote(tok)
+	// strconv.Unquote reads every JSON escape except "\/" and the two halves of
+	// a UTF-16 pair. As in encoding/json, a half on its own becomes U+FFFD.
+	var b []byte
+	for s := tok; s != ""; {
+		n := 1
+		if s[0] == '\\' {
+			n = min(2, len(s))
+		}
+		if half := surrogate(s); half != 0 {
+			n = 6
+			r := utf16.DecodeRune(half, surrogate(s[n:]))
+			if r != utf8.RuneError {
+				n = 12
+			}
+			b = utf8.AppendRune(b, r)
+		} else if s[:n] == `\/` {
+			b = append(b, '/')
+		} else {
+			b = append(b, s[:n]...)
+		}
+		s = s[n:]
+	}
+	return strconv.Unquote(string(b))
+}
+
+// surrogate returns the half of a UTF-16 pair whose escape s starts with, or 0
+// if s starts with anything else.
+func surrogate(s string) rune {
+	if len(s) < 6 || s[:2] != `\u` {
+		return 0
+	}
+	n, err := strconv.ParseUint(s[2:6], 16, 16)
+	if err != nil || !utf16.IsSurrogate(rune(n)) {
+		return 0
+	}
+	return rune(n)
 }
 
 // isNumber reports whether tok is a number in JSON, which has fewer forms than
@@ -506,19 +548,39 @@ func decodeScalar(tok string, p any) error {
 }
 
 // scalarSourceText returns the comma-joined text of a list from a map or
-// struct source, without the internal serialization prefix. Slice flags use
-// it only in errors; other flags parse it.
+// struct source, without the internal serialization prefix. Slice and map flags
+// parse the list itself; other flags parse this text.
 func scalarSourceText(val string) string {
-	s, ok := strings.CutPrefix(val, slPfx())
+	texts, ok := listTexts(val)
 	if !ok {
 		return val
 	}
+	return strings.Join(texts, defaultSliceFlagSeparator)
+}
+
+// checkSourceList returns an error if val is a serialized list with an element
+// that has no value. No type of flag can parse it.
+func checkSourceList(val string) error {
+	if s, ok := strings.CutPrefix(val, slPfx()); ok {
+		if _, err := splitList(s); errors.Is(err, errNullElement) {
+			return err
+		}
+	}
+	return nil
+}
+
+// listTexts returns the text of each element if val is a serialized list.
+func listTexts(val string) ([]string, bool) {
+	s, ok := strings.CutPrefix(val, slPfx())
+	if !ok {
+		return nil, false
+	}
 	elems, err := splitList(s)
 	if err != nil {
-		return val
+		return nil, false
 	}
 	for i, tok := range elems {
 		elems[i], _ = tokenText(tok)
 	}
-	return strings.Join(elems, defaultSliceFlagSeparator)
+	return elems, true
 }

@@ -26,25 +26,15 @@ func (cmd *Command) completing() bool {
 func (cmd *Command) takeCompletionFlag(osArgs []string) []string {
 	last := len(osArgs) - 1
 	cmd.shellCompletion = cmd.EnableShellCompletion && last >= 0 && osArgs[last] == completionFlag
-	cmd.shellCompletionPastDoubleDash = false
 	if !cmd.shellCompletion {
 		return osArgs
 	}
-
-	// If the token being completed, which is the one before the flag, is
-	// preceded by a "--", only positional arguments are accepted after it, so
-	// nothing will be suggested.
-	// https://unix.stackexchange.com/a/11382
-	// A "--" that is itself the token being completed is no separator, so
-	// completing "--" still suggests flags.
-	// The request is still recognized as a completion so that the command
-	// action is never executed (https://github.com/urfave/cli/issues/1993).
-	cmd.shellCompletionPastDoubleDash = last >= 1 && slices.Contains(osArgs[:last-1], "--")
 	return osArgs[:last]
 }
 
 // completesSubcommand reports whether a subcommand has to answer a completion
-// request, because the arguments start with its name.
+// request, because the arguments start with its name or have a flag of the
+// default command.
 func (p *parser) completesSubcommand() bool {
 	if len(p.args) == 0 {
 		return false
@@ -52,18 +42,33 @@ func (p *parser) completesSubcommand() bool {
 	if p.cmd.Command(p.args[0]) != nil {
 		return true
 	}
-	// The last argument is the word being completed, so an abbreviation needs
-	// another one after it. An ambiguous one is no error here.
+	// The last argument is the word being completed, so an abbreviation or a
+	// flag of the default command needs another one after it.
+	if slices.ContainsFunc(p.args[:len(p.args)-1], p.isDefaultCommandFlag) {
+		return true
+	}
+	// The default command parses what StopOnNthArg leaves.
+	if p.cmd.pastNthArg() && p.cmd.Command(p.cmd.DefaultCommand) != nil {
+		return true
+	}
 	if !p.cmd.PrefixMatchCommands || len(p.args) < 2 {
 		return false
 	}
+	// An ambiguous abbreviation is no error here.
 	subCmd, _ := p.firstCommand(p.args[0])
 	return subCmd != nil
 }
 
+// pastNthArg reports whether StopOnNthArg ended the parsing before the last
+// argument, which then is no flag of cmd. A command that did not run has no
+// arguments.
+func (cmd *Command) pastNthArg() bool {
+	return cmd.StopOnNthArg != nil && cmd.parsedArgs != nil && cmd.parsedArgs.Len() > *cmd.StopOnNthArg
+}
+
 // complete answers a completion request in place of a normal run. What does not
 // parse, the help and version flags and After have no effect on it. If the
-// arguments start with the name of a subcommand, that one answers.
+// arguments are for a subcommand, that one answers.
 func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, error) {
 	// Before and ShellComplete can read the flags, so apply their Sources
 	// first, as a normal run does.
@@ -77,15 +82,17 @@ func (cmd *Command) complete(ctx context.Context, p *parser) (context.Context, e
 		}
 	}
 
+	_, _ = cmd.current.validateGiven()
 	ctx, err := runBefore(ctx, commandChain(cmd))
 	if err != nil {
 		return ctx, err
 	}
 
-	// Nothing is suggested past a "--": after it, only positional arguments
-	// are accepted. The request is still treated as a completion so that the
-	// command action is never executed (https://github.com/urfave/cli/issues/1993).
-	if cmd.Root().shellCompletionPastDoubleDash {
+	// Only positional arguments are accepted after a "--", so suggest nothing.
+	// The parser leaves that "--" in the arguments, but not one that is the
+	// value of a flag. A "--" that is itself the word being completed can still
+	// become a flag.
+	if n := len(p.args); n > 1 && slices.Contains(p.args[:n-1], "--") {
 		return ctx, nil
 	}
 	if cmd.ShellComplete != nil {
@@ -109,8 +116,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	}
 
 	args := os.Args
-	if runArgs, ok := ctx.Value(runArgsKey{}).([]string); ok {
-		args = runArgs
+	if r, ok := ctx.Value(runStateKey{}).(*runState); ok {
+		args = r.args
 	} else if cmd.parent != nil {
 		args = cmd.Args().Slice()
 	}
@@ -123,16 +130,20 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 	}
 
 	if strings.HasPrefix(lastArg, "-") && lastArg != completionFlag && !cmd.lastArgIsValue {
+		if cmd.pastNthArg() {
+			return
+		}
 		tracef("printing flag suggestion for flag[%v] on command %[2]q", lastArg, cmd.Name)
 		flags := cmd.allFlags()
 		known := flags
 		if !cmd.SkipFlagParsing {
 			flags = append(flags, cmd.VisiblePersistentFlags()...)
-			// The parser also accepts persistent flags that are not suggested:
-			// hidden ones, and those with a name taken by a nearer flag.
-			known = slices.Concat(flags, cmd.appliedFlags)
+			// Also those that are not suggested: hidden ones, and those that the
+			// parser accepted before a Before replaced cmd.Flags.
+			known = slices.Concat(known, cmd.inheritedFlags(known), cmd.appliedFlags)
 		}
-		printFlagSuggestions(lastArg, flags, known, cmd.Root().Writer)
+		dcFlags := cmd.defaultCommandFlags()
+		printFlagSuggestions(lastArg, append(flags, dcFlags...), append(known, dcFlags...), cmd.Root().Writer)
 		// The last argument may be the flag being typed, as in "app --debug<TAB>",
 		// or one before the cursor, as in "app --debug <TAB>". The bash, zsh and
 		// fish scripts keep only the suggestions that match the word being typed,
@@ -149,7 +160,8 @@ func DefaultCompleteWithFlags(ctx context.Context, cmd *Command) {
 }
 
 // printFlagSuggestions prints the flags that lastArg can be the start of. known
-// holds every flag that the parser accepts, including those not in flags.
+// holds every flag that the parser accepts, including those not in flags. A name
+// means the first of them that has it.
 func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer) {
 	// Trim to handle both "-short" and "--long" flags.
 	cur := strings.TrimLeft(lastArg, "-")
@@ -168,8 +180,12 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 			}
 		}
 	}
-	for _, flag := range flags {
-		if isHidden(flag) {
+	for i, flag := range flags {
+		names := ownNames(known, flag, flag)
+		// In the same way, a long alias written out is its flag. "--c" can still
+		// be the start of "--config", even if "c" is an alias.
+		isWrittenOut := utf8.RuneCountInString(cur) > 1 && slices.Contains(names, cur)
+		if isHidden(flag) || isWrittenOut || hasFlag(flags[:i], flag) {
 			continue
 		}
 
@@ -178,9 +194,8 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 			usage = flagCompletionUsage(docFlag)
 		}
 
-		for _, name := range completionNames(flag, lastArg) {
-			// match if last argument matches this flag and it is not repeated
-			if strings.HasPrefix(name, cur) && cur != name {
+		for _, name := range completionNames(flag, names, lastArg) {
+			if strings.HasPrefix(name, cur) && slices.Contains(names, name) {
 				flagCompletion := completionEscapeName(prefixFor(name) + name)
 				if usage != "" {
 					flagCompletion = fmt.Sprintf("%s:%s", flagCompletion, usage)
@@ -191,16 +206,20 @@ func printFlagSuggestions(lastArg string, flags, known []Flag, writer io.Writer)
 	}
 }
 
-// completionNames returns the names to suggest for flag: its first name, or
+// completionNames returns those of names to suggest for flag: the first one, or
 // after "--" its first long name, since a short name is written "-v". For a
 // BoolWithInverseFlag it also returns the inverse of that name, or after "--"
 // only the inverse of its first name if it has no long name. The fish
 // completion offers these long names too.
-func completionNames(flag Flag, lastArg string) []string {
-	names := flag.Names()
+func completionNames(flag Flag, names []string, lastArg string) []string {
 	bif, isInverse := flag.(*BoolWithInverseFlag)
 	if isInverse {
-		names = append([]string{bif.Name}, bif.Aliases...)
+		// Leave out the inverse names, which are added below.
+		n := 0
+		for n < len(names) && (names[n] == bif.Name || slices.Contains(bif.Aliases, names[n])) {
+			n++
+		}
+		names = names[:n]
 	}
 
 	if len(names) == 0 {

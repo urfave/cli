@@ -197,7 +197,7 @@ func TestMapValueSourceMarshalers(t *testing.T) {
 		{"text", net.IPv4(127, 0, 0, 1), "127.0.0.1"},
 		{"elements with a text", []textLevel{1}, slPfx() + `["\u003c1\u003e"]`},
 		{"nested", []any{1, []int{2}}, "[1 [2]]"},
-		{"bytes", []byte("a"), "[97]"},
+		{"bytes", []byte("a"), slPfx() + "[97]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, ok := NewMapValueSource("k", NewMapSource("m", map[any]any{"k": tt.value})).Lookup()
@@ -205,6 +205,23 @@ func TestMapValueSourceMarshalers(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// strconv.Unquote rejects surrogates and "\/", which JSON allows.
+func TestMapValueSourceStringEscapes(t *testing.T) {
+	raw := json.RawMessage(`[
+		"backup-\ud83d\uDE80.zip", "a,b", "\\ud83d\\ude80", "\uD800\uDF48\ud83d\ude80",
+		"\udcff.txt", "\ud83d\ud83d\ude80\ud83d\u0041",
+		"a\/b", "a\\/b", "a\\\/b"
+	]`)
+	f := &StringSliceFlag{Name: "files", Sources: mapSourceValue(raw)}
+	require.NoError(t, f.PreParse())
+	require.NoError(t, f.PostParse())
+	assert.Equal(t, []string{
+		"backup-🚀.zip", "a,b", `\ud83d\ude80`, "𐍈🚀",
+		"\ufffd.txt", "\ufffd🚀\ufffdA",
+		"a/b", `a\/b`, `a\/b`,
+	}, f.Get())
 }
 
 // JSON has no form for these floats, so they are written as text.

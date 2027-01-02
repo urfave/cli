@@ -93,7 +93,27 @@ func printCommandHelp(cmd *Command) {
 	if len(cmd.VisibleCommands()) == 0 {
 		tmpl = CommandHelpTemplate
 	}
+	cmd.printHelp(tmpl)
+}
+
+// printHelp prints the help of cmd, which is not the root command, with tmpl or
+// its own template.
+func (cmd *Command) printHelp(tmpl string) {
+	inherited := cmd.useSeparatorsInHelp()
+	cmd.helpFlags = &inherited
 	HelpPrinter(cmd.rootWriter(), cmp.Or(cmd.CustomHelpTemplate, tmpl), cmd)
+	cmd.helpFlags = nil
+}
+
+// useSeparatorsInHelp makes the help of the flags that cmd accepts show its
+// separators. An ancestor that defines a map flag can have another one. It
+// returns the flags that cmd inherits.
+func (cmd *Command) useSeparatorsInHelp() []Flag {
+	own := cmd.allFlags()
+	inherited := cmd.inheritedFlags(own)
+	cmd.useSeparators(own...)
+	cmd.useSeparators(inherited...)
+	return inherited
 }
 
 // helpCommandAction is the Action of the help command, and of a command that has
@@ -182,6 +202,7 @@ var ShowAppHelpAndExit = ShowRootCommandHelpAndExit
 // DefaultShowRootCommandHelp is the default implementation of ShowRootCommandHelp.
 func DefaultShowRootCommandHelp(cmd *Command) error {
 	tmpl := cmp.Or(cmd.CustomRootCommandHelpTemplate, RootCommandHelpTemplate)
+	cmd.Root().useSeparatorsInHelp()
 	if cmd.ExtraInfo == nil {
 		HelpPrinter(cmd.rootWriter(), tmpl, cmd.Root())
 		return nil
@@ -229,7 +250,7 @@ func ShowSubcommandHelpAndExit(cmd *Command, exitCode int) {
 
 // DefaultShowSubcommandHelp is the default implementation of ShowSubcommandHelp.
 func DefaultShowSubcommandHelp(cmd *Command) error {
-	HelpPrinter(cmd.rootWriter(), cmp.Or(cmd.CustomHelpTemplate, SubcommandHelpTemplate), cmd)
+	cmd.printHelp(SubcommandHelpTemplate)
 	return nil
 }
 
@@ -261,9 +282,10 @@ func DefaultPrintHelp(out io.Writer, templ string, data any) {
 }
 
 // checkVersion reports whether the version flag asks for the version. Only a
-// command that is set up as a root has that flag.
+// command that is set up as a root has that flag, until the caller replaces
+// cmd.Flags.
 func (cmd *Command) checkVersion() bool {
-	if cmd.HideVersion || cmd.versionFlag == nil || !cmd.versionFlag.IsSet() {
+	if cmd.HideVersion || !hasFlag(cmd.appliedFlags, cmd.versionFlag) || !cmd.versionFlag.IsSet() {
 		return false
 	}
 	// --version=false does not ask for the version, as --help=false does

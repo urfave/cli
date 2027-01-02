@@ -605,6 +605,10 @@ Will result in help output like:
 Flag port value 70000 out of range[0-65535]
 ```
 
+A slice or map flag can be given more than once, and a persistent flag both before and after the name of a subcommand. Its `Validator` runs once, with all of these values, after the whole command line is parsed. It can therefore check the number of values or look for a required key. If it rejects them, the flag keeps none of them.
+
+A value that the `Validator` rejects is not stored. The flag keeps its previous value, `IsSet` and `Count` do not change, and an `OnlyOnce` flag can still be set. A `GenericFlag` or `TextFlag` parses into your own object, which cannot always be restored. The object keeps the rejected value if it is a `GenericFlag` value that contains a map, a pointer or a slice with spare capacity, or a `TextFlag` value whose previous state has no text that it can read back.
+
 #### Validating Default Values
 
 A flag's `Validator` function is called when the flag is set, either on the command line or from a source such as an environment variable. It is not called with the flag's default `Value`, so an invalid default is used without an error when the flag is not set.

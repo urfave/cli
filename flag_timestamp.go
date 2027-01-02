@@ -73,7 +73,8 @@ func (t *timestampValue) Set(value string) error {
 				continue
 			}
 
-			err = newMultiError(err, locErr)
+			// A MultiError would make HandleExitCoder exit.
+			err = errors.Join(err, locErr)
 			continue
 		}
 
@@ -85,9 +86,7 @@ func (t *timestampValue) Set(value string) error {
 		return err
 	}
 
-	if t.timestamp != nil {
-		*t.timestamp = timestamp
-	}
+	*t.timestamp = timestamp
 	return nil
 }
 

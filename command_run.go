@@ -9,11 +9,12 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type (
 	helpShownKey struct{}
-	runArgsKey   struct{}
+	runStateKey  struct{}
 )
 
 func (cmd *Command) parseArgsFromStdin() ([]string, error) {
@@ -34,7 +35,7 @@ func (cmd *Command) parseArgsFromStdin() ([]string, error) {
 
 outer:
 	for {
-		ch, _, err := breader.ReadRune()
+		ch, size, err := breader.ReadRune()
 		if err == io.EOF {
 			switch st {
 			case stateSearchForToken:
@@ -51,6 +52,14 @@ outer:
 		}
 		if err != nil {
 			return nil, err
+		}
+		if ch == utf8.RuneError && size == 1 {
+			// Preserve the original byte just consumed by ReadRune. With no
+			// intervening read, it can be unread and read back from the buffer.
+			_ = breader.UnreadRune()
+			b, _ := breader.ReadByte()
+			token.WriteByte(b)
+			continue
 		}
 		switch st {
 		case stateSearchForToken:
@@ -95,11 +104,23 @@ outer:
 	return args, nil
 }
 
+// runState is the state of one call of Run.
+type runState struct {
+	args     []string
+	outer    *runState    // the call whose action made this one, or nil
+	given    []*givenFlag // the flags whose Validator has not run yet
+	counters []runCounter
+}
+
 // Run is the entry point to the command graph. The positional
 // arguments are parsed according to the Flag and Command
 // definitions and the matching Action functions are run.
 func (cmd *Command) Run(ctx context.Context, osArgs []string) (deferErr error) {
-	_, deferErr = cmd.run(context.WithValue(ctx, runArgsKey{}, osArgs), osArgs)
+	outer, _ := ctx.Value(runStateKey{}).(*runState)
+	r := &runState{args: osArgs, outer: outer}
+	r.startCounters(cmd)
+	defer r.stopCounters(cmd)
+	_, deferErr = cmd.run(context.WithValue(ctx, runStateKey{}, r), osArgs)
 	return deferErr
 }
 
@@ -117,11 +138,23 @@ func (cmd *Command) runsCompletionCommand(osArgs []string) bool {
 // context that After gets: the one that the innermost command ended with.
 func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context, deferErr error) {
 	tracef("running with arguments %[1]q (cmd=%[2]q)", osArgs, cmd.Name)
+	cmd.current = ctx.Value(runStateKey{}).(*runState)
 
 	ctx, args, err := cmd.prepare(ctx, osArgs)
 	if err != nil {
 		return ctx, err
 	}
+
+	runsAfter := false
+	// ctx is the variable, so that After gets its last value.
+	defer func() {
+		// An error, or a flag that asks for help, can end the run before the
+		// Validators have seen every value.
+		_, _ = cmd.current.validateGiven()
+		if runsAfter {
+			deferErr = cmd.runAfter(ctx, deferErr)
+		}
+	}()
 
 	p := parser{cmd: cmd, rest: args, args: []string{}}
 	cmd.initAppliedFlags()
@@ -137,6 +170,7 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return cmd.complete(ctx, &p)
 	}
 	if err != nil {
+		_, _ = cmd.current.validateGiven() // OnUsageError can read the flags
 		// "app --help --undefined" asks for help, so show it and no error.
 		if cmd.checkHelp() {
 			ctx = context.WithValue(ctx, helpShownKey{}, true)
@@ -157,12 +191,14 @@ func (cmd *Command) run(ctx context.Context, osArgs []string) (_ context.Context
 		return ctx, err
 	}
 
-	if cmd.After != nil {
-		// ctx is the variable, so that After gets its last value.
-		defer func() { deferErr = cmd.runAfter(ctx, deferErr) }()
-	}
-
 	subCmd, err := cmd.selectSubcommand(&p)
+	if subCmd == nil {
+		// No other command can give a flag one more value.
+		if giver, invalid := cmd.current.validateGiven(); err == nil && invalid != nil {
+			return ctx, giver.handleUsageError(ctx, invalid)
+		}
+	}
+	runsAfter = cmd.After != nil
 	if err != nil {
 		return ctx, cmd.handleExitCoder(ctx, err)
 	}
@@ -205,6 +241,7 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 	}
 	isRoot := cmd.parent == nil
 
+	var stdinArgs []string
 	if isRoot {
 		osArgs = cmd.takeCompletionFlag(osArgs)
 		tracef("setting cmd.shellCompletion=%[1]v (cmd=%[2]q)", cmd.shellCompletion, cmd.Name)
@@ -214,11 +251,11 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 		// So would reading it for the completion command, which a shell runs
 		// when it starts, as in "source <(app completion bash)".
 		if cmd.ReadArgsFromStdin && !cmd.shellCompletion && !cmd.runsCompletionCommand(osArgs) {
-			args, err := cmd.parseArgsFromStdin()
+			var err error
+			stdinArgs, err = cmd.parseArgsFromStdin()
 			if err != nil {
 				return ctx, nil, err
 			}
-			osArgs = slices.Concat(osArgs, args) // osArgs is the caller's
 		}
 	}
 
@@ -226,18 +263,15 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 
 	if isRoot {
 		cmd.setupCommandGraph()
+		cmd.restoreFlagValues(running)
 		if err := cmd.Walk((*Command).checkDuplicateFlagNames); err != nil {
 			return ctx, nil, err
 		}
 	}
 
-	var inherited []Flag
-	for _, f := range cmd.persistentFlags() {
-		inherited = append(inherited, f)
-	}
 	for _, f := range cmd.allFlags() {
 		// An ancestor that shares the flag has set it up and may have set it.
-		if hasFlag(inherited, f) {
+		if isPersistent(f) && cmd.parent.definesFlag(f) {
 			continue
 		}
 		if err := f.PreParse(); err != nil {
@@ -245,7 +279,28 @@ func (cmd *Command) prepare(ctx context.Context, osArgs []string) (context.Conte
 		}
 	}
 
-	return ctx, (&stringSliceArgs{osArgs}).Tail(), nil
+	// Skip the program name before appending stdin. Tail returns a copy,
+	// so the append can't change the caller's slice.
+	args := (&stringSliceArgs{osArgs}).Tail()
+	return ctx, append(args, stdinArgs...), nil
+}
+
+// restoreFlagValues undoes what the last run changed in the objects that flags
+// parse into. Flags of different commands can share one, such as a
+// *slog.LevelVar, so this happens before any command parses its arguments, and
+// for commands that won't run this time too. If an action started this run, the
+// flags of the commands that are running are still in use, and another command
+// can have the same ones.
+func (cmd *Command) restoreFlagValues(running *Command) {
+	// A subcommand saves the value after its parent parsed, so undo that first.
+	for _, sub := range slices.Backward(cmd.Commands) {
+		sub.restoreFlagValues(running)
+	}
+	for _, f := range slices.Backward(cmd.allFlags()) {
+		if rf, ok := f.(restorableFlag); ok && !running.definesFlag(f) {
+			rf.restoreValue()
+		}
+	}
 }
 
 // readSources gives the flags that the command line did not set their value
@@ -255,7 +310,7 @@ func (cmd *Command) readSources(flags ...Flag) error {
 	for _, f := range flags {
 		// Not before the loop: if an earlier flag fails, this one keeps what a
 		// command that shares it has set, and help shows that.
-		cmd.setMultiValueParsingConfig(f)
+		cmd.useSeparators(f)
 		wasSet := f.IsSet()
 		if err := f.PostParse(); err != nil && !cmd.completing() {
 			return err
@@ -275,7 +330,7 @@ func (cmd *Command) readSources(flags ...Flag) error {
 func (cmd *Command) rereadParentSources() error {
 	setsParentFlag := false
 	for f := range cmd.setFlags {
-		if cmd.hasPersistentFlagOnAncestor(f) {
+		if isPersistent(f) && cmd.parent.definesFlag(f) {
 			setsParentFlag = true
 			break
 		}
@@ -289,7 +344,7 @@ func (cmd *Command) rereadParentSources() error {
 	for _, pCmd := range chain[:len(chain)-1] {
 		for _, f := range pCmd.allFlags() {
 			sf, ok := f.(sourceFlag)
-			if !ok || pCmd.hasPersistentFlagOnAncestor(f) {
+			if !ok || isPersistent(f) && pCmd.parent.definesFlag(f) {
 				continue
 			}
 			reset, err := sf.resetSource()
@@ -316,7 +371,7 @@ func (cmd *Command) showHelpOrVersion(ctx context.Context) (_ context.Context, s
 	// that wins over any source, even one that fails to parse.
 	if !cmd.checkHelp() && !cmd.checkVersion() {
 		for _, f := range []Flag{cmd.resolveHelpFlag(), cmd.versionFlag} {
-			if f == nil || f.IsSet() {
+			if !hasFlag(cmd.appliedFlags, f) || f.IsSet() {
 				continue
 			}
 			if err := cmd.readSources(f); err != nil {
